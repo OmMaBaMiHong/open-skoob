@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Skoob 授权</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: radial-gradient(circle at 50% 0%, #1a1a1a 0%, #050505 48%, #000 100%);
+    color: #f5f5f7;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  .card {
+    width: 100%;
+    max-width: 460px;
+    background: rgba(24, 24, 24, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 20px;
+    padding: 36px 32px 28px;
+    box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(18px);
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: #f5f5f7;
+    margin-bottom: 26px;
+  }
+  .brand svg { width: 28px; height: 28px; border-radius: 7px; }
+  .app {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 18px;
+    color: #a1a1aa;
+    font-size: 13px;
+  }
+  .app svg { width: 18px; height: 18px; }
+  h1 {
+    margin: 0 0 10px;
+    font-size: 26px;
+    line-height: 1.2;
+    font-weight: 700;
+  }
+  .desc {
+    margin: 0 0 22px;
+    color: #a1a1aa;
+    font-size: 14px;
+    line-height: 1.7;
+  }
+  .account {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+    margin-bottom: 20px;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 14px;
+  }
+  .avatar {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: #111;
+    color: #fff;
+    font-size: 16px;
+    font-weight: 700;
+    flex: 0 0 auto;
+  }
+  .account-info { min-width: 0; }
+  .account-info strong { display: block; font-size: 14px; }
+  .account-info span { display: block; color: #7c7c85; font-size: 12px; margin-top: 2px; }
+  .perms {
+    margin: 0 0 24px;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 10px;
+  }
+  .perms li {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    color: #d4d4d8;
+    font-size: 13px;
+    line-height: 1.6;
+  }
+  .perms .check {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: rgba(255, 255, 255, 0.08);
+    color: #a1a1aa;
+    flex: 0 0 auto;
+    margin-top: 1px;
+    font-size: 11px;
+  }
+  .actions { display: flex; gap: 12px; }
+  button {
+    flex: 1;
+    min-height: 44px;
+    border-radius: 11px;
+    border: 1px solid transparent;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .allow { background: #fff; color: #111; }
+  .allow:hover { background: #e5e5e5; }
+  .deny { background: transparent; color: #d4d4d8; border-color: rgba(255, 255, 255, 0.14); }
+  .deny:hover { background: rgba(255, 255, 255, 0.05); }
+  .note {
+    margin-top: 18px;
+    color: #6f6f78;
+    font-size: 11px;
+    line-height: 1.7;
+    text-align: center;
+  }
+  .error {
+    margin: 0 0 14px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: rgba(255, 59, 48, 0.12);
+    border: 1px solid rgba(255, 59, 48, 0.25);
+    color: #ff6b66;
+    font-size: 13px;
+    display: none;
+  }
+  .loading { text-align: center; color: #a1a1aa; padding: 60px 0; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="brand">
+    <svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512' role='img' aria-label='Skoob yin-yang cyclone mark'>
+  <g data-motif='yin-yang'>
+    <circle cx='256' cy='256' r='236' fill='#fff'/>
+    <circle cx='256' cy='256' r='220' fill='#000'/>
+    <path d='M256 36a220 220 0 0 1 0 440 110 110 0 0 1 0-220 110 110 0 0 0 0-220Z' fill='#fff'/>
+  </g>
+  <g data-motif='cyclone-eye' transform='translate(256 146)'>
+    <circle r='34' fill='#000'/>
+    <circle r='7' fill='#fff'/>
+    <path d='M0-25C15-25 27-14 27 0C18-8 9-10 0-7' fill='none' stroke='#fff' stroke-width='7' stroke-linecap='round'/>
+    <path d='M22 12C14 25-2 29-15 22C-3 18 3 12 6 3' fill='none' stroke='#fff' stroke-width='7' stroke-linecap='round'/>
+    <path d='M-22 12C-29-1-24-17-11-24C-13-11-10-3-3 3' fill='none' stroke='#fff' stroke-width='7' stroke-linecap='round'/>
+  </g>
+  <g data-motif='cyclone-eye' transform='translate(256 366) scale(-1 1)'>
+    <circle r='34' fill='#fff'/>
+    <circle r='7' fill='#000'/>
+    <path d='M0-25C15-25 27-14 27 0C18-8 9-10 0-7' fill='none' stroke='#000' stroke-width='7' stroke-linecap='round'/>
+    <path d='M22 12C14 25-2 29-15 22C-3 18 3 12 6 3' fill='none' stroke='#000' stroke-width='7' stroke-linecap='round'/>
+    <path d='M-22 12C-29-1-24-17-11-24C-13-11-10-3-3 3' fill='none' stroke='#000' stroke-width='7' stroke-linecap='round'/>
+  </g>
+</svg>
+
+    <span>Skoob</span>
+  </div>
+  <div class="app">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+    <span>授权给 Skoob Studio</span>
+  </div>
+  <h1>请求授权访问你的账号</h1>
+  <p class="desc">Skoob 需要你的授权才能使用 gaotk.com 账号登录，并同步会员状态与官方内容权限。</p>
+
+  <div class="account" id="accountBox" hidden>
+    <div class="avatar" id="avatarText">S</div>
+    <div class="account-info">
+      <strong id="userEmail">-</strong>
+      <span>gaotk.com 账号</span>
+    </div>
+  </div>
+
+  <ul class="perms">
+    <li><span class="check">✓</span><span>读取你的账号信息：邮箱、昵称、角色</span></li>
+    <li><span class="check">✓</span><span>读取会员订阅状态，用于解锁会员功能</span></li>
+    <li><span class="check">✓</span><span>下载你已解锁的官方模板与 Skill</span></li>
+  </ul>
+
+  <div class="error" id="errorBox"></div>
+
+  <div class="actions" id="actions" hidden>
+    <button type="button" class="deny" id="denyBtn">拒绝</button>
+    <button type="button" class="allow" id="allowBtn">授权并登录</button>
+  </div>
+
+  <div class="loading" id="loading">正在确认账号状态…</div>
+  <p class="note">授权即表示你同意 Skoob 通过 gaotk.com 账号登录。你的密码不会被 Skoob 读取或保存。</p>
+</div>
+
+<script>
+(function () {
+  var params = new URLSearchParams(window.location.search);
+  var clientId = params.get("client_id") || "";
+  var redirectUri = params.get("redirect_uri") || "";
+  var state = params.get("state") || "";
+  var token = localStorage.getItem("auth_token") || "";
+
+  var loading = document.getElementById("loading");
+  var actions = document.getElementById("actions");
+  var accountBox = document.getElementById("accountBox");
+  var userEmail = document.getElementById("userEmail");
+  var avatarText = document.getElementById("avatarText");
+  var errorBox = document.getElementById("errorBox");
+
+  function showError(msg) {
+    errorBox.textContent = msg;
+    errorBox.style.display = "block";
+    loading.style.display = "none";
+    actions.style.display = "none";
+  }
+
+  function showActions(email) {
+    loading.style.display = "none";
+    actions.style.display = "flex";
+    accountBox.hidden = false;
+    userEmail.textContent = email || "已登录账号";
+    avatarText.textContent = (email || "S").charAt(0).toUpperCase();
+  }
+
+  function redirectToLogin() {
+    var target = window.location.pathname + window.location.search;
+    window.location.href = "/login?redirect=" + encodeURIComponent(target);
+  }
+
+  function finish(url) {
+    if (url) window.location.href = url;
+    else showError("授权服务返回异常，请稍后重试。");
+  }
+
+  if (!token) {
+    redirectToLogin();
+    return;
+  }
+
+  fetch("/api/v1/auth/me", {
+    headers: { Authorization: "Bearer " + token }
+  })
+    .then(function (res) { return res.json().then(function (data) { return { ok: res.ok, data: data }; }); })
+    .then(function (result) {
+      if (!result.ok || !result.data || result.data.code !== 0) {
+        localStorage.removeItem("auth_token");
+        localStorage.removeItem("auth_user");
+        redirectToLogin();
+        return;
+      }
+      var user = result.data.data || result.data.user || null;
+      showActions(user ? (user.email || user.username) : "");
+    })
+    .catch(function () {
+      showError("无法连接授权服务，请检查网络后重试。");
+    });
+
+  document.getElementById("allowBtn").addEventListener("click", function () {
+    actions.style.display = "none";
+    loading.style.display = "block";
+    loading.textContent = "正在授权…";
+
+    fetch("/api/v1/oauth/authorize", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + token
+      },
+      body: JSON.stringify({
+        client_id: clientId,
+        redirect_uri: redirectUri,
+        state: state
+      })
+    })
+      .then(function (res) { return res.json().then(function (data) { return { ok: res.ok, data: data }; }); })
+      .then(function (result) {
+        var data = result.data || {};
+        if (result.ok && data.code === 0 && data.data && data.data.redirectUrl) {
+          finish(data.data.redirectUrl);
+        } else {
+          showError(data.message || "授权失败，请重试。");
+        }
+      })
+      .catch(function () {
+        showError("授权请求失败，请稍后重试。");
+      });
+  });
+
+  document.getElementById("denyBtn").addEventListener("click", function () {
+    if (redirectUri) {
+      var sep = redirectUri.indexOf("?") >= 0 ? "&" : "?";
+      window.location.href = redirectUri + sep + "error=access_denied&state=" + encodeURIComponent(state);
+    } else {
+      showError("缺少 redirect_uri 参数。");
+    }
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+{
+  "id": "tower-climber",
+  "type": "template",
+  "name": "Tower Climber",
+  "version": "1.0.0",
+  "description": "流派模板：Tower Climber",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "tower-climber.md"
+  ],
+  "sha256": {
+    "tower-climber.md": "ee23b69fb9ee8b8aac2cc40f7c9340d5d9ce0990bee06933970f437687d9b4a9"
+  }
+}

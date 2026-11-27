@@ -1,0 +1,17 @@
+{
+  "id": "genre-other",
+  "type": "skill",
+  "name": "通用",
+  "version": "1.0.0",
+  "description": "流派设定:通用(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "eb58cf7d958d9c23fc85b069f391b0e40b798b4a69dda5ee61c47a01ecdc0832"
+  }
+}

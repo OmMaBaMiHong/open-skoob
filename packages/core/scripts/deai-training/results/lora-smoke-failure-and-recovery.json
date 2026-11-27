@@ -1,0 +1,18 @@
+{
+  "modelId": "Qwen/Qwen2.5-0.5B",
+  "revision": "060db6499f32faf8b98477b0a26969ef7d8b9987",
+  "failedConfiguration": {
+    "device": "mps",
+    "dtype": "torch.bfloat16",
+    "attention": "sdpa",
+    "error": "ValueError: Non-finite loss; training stopped",
+    "status": "failed-fast-before-checkpoint"
+  },
+  "verifiedRecovery": {
+    "device": "mps",
+    "dtype": "torch.float32",
+    "attention": "eager",
+    "receipt": "lora-smoke-05b-long-v1.json"
+  },
+  "limitation": "This isolates a working configuration, not a proof that dtype alone was the root cause; CUDA and 7B training remain unverified."
+}

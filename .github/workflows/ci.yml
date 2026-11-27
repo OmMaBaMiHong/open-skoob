@@ -1,19 +1,75 @@
-name: Self-hosted application
+name: CI
+
 on:
   push:
-    branches: [main]
+    branches: [main, master]
   pull_request:
-permissions:
-  contents: read
+    branches: [main, master]
+
 jobs:
-  build-and-test:
+  # UI 守门（docs/design-system.md §14）：零依赖纯 Node 脚本，无需装包。
+  ui-guard:
     runs-on: ubuntu-latest
+
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '24'
-          cache: npm
-      - run: npm ci --ignore-scripts
-      - run: npm test
-      - run: npm run build
+          node-version: 26.10.0
+      - run: node scripts/ui-guard.mjs
+
+  build-and-typecheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: skoob_test
+          POSTGRES_PASSWORD: local-ci-tests
+          POSTGRES_DB: skoob_ci_test
+          POSTGRES_INITDB_ARGS: --locale=C --encoding=UTF8
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U skoob_test -d skoob_ci_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.15.1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.10.0
+          cache: pnpm
+
+      - name: Install CJK font prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fontconfig fonts-noto-cjk
+      - run: pnpm install --frozen-lockfile
+      - name: Install Chromium prerequisites for preview tests
+        run: pnpm --filter @skoob/studio exec playwright install --with-deps chromium
+      - run: pnpm typecheck
+      - name: Build isolated execution test image
+        run: docker build --file services/agent-runner/Dockerfile --tag skoob-agent-execution:2026-09-11 services/agent-runner
+      - run: pnpm test
+        env:
+          SKOOB_TEST_DATABASE_URL: postgresql://skoob_test:local-ci-tests@127.0.0.1:5432/skoob_ci_test
+      - run: pnpm test:workflow:integration
+        if: ${{ !cancelled() }}
+        env:
+          SKOOB_TEST_DATABASE_URL: postgresql://skoob_test:local-ci-tests@127.0.0.1:5432/skoob_ci_test
+      - run: pnpm build:app
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: workflow-integration-report
+          path: reports/workflow-integration*.json
+          if-no-files-found: warn

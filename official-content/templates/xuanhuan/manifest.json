@@ -1,0 +1,17 @@
+{
+  "id": "xuanhuan",
+  "type": "template",
+  "name": "Xuanhuan",
+  "version": "1.0.0",
+  "description": "流派模板：Xuanhuan",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "xuanhuan.md"
+  ],
+  "sha256": {
+    "xuanhuan.md": "f3ee4a294d9d7a055571cb048d0b85ed3cef40e6dd6427fca811318a9247b6f3"
+  }
+}

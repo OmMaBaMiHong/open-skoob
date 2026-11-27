@@ -1,0 +1,31 @@
+# 仅用于上线前在本机演练线上镜像（deploy/production/Dockerfile.app），不是开发环境。
+# 本地开发 = 源码直跑：packages/web `npm run dev`（9002）+ 仓库根
+# `npx tsx watch packages/studio/src/api/index.ts`（4579），连 local-infra 共享中间件；见 AGENTS.md「验证纪律」。
+name: skoob
+services:
+  app:
+    image: ${SKOOB_APP_IMAGE:-skoob-app:local-master}
+    build:
+      context: .
+      dockerfile: deploy/production/Dockerfile.app
+    container_name: skoob-app
+    env_file: .env
+    environment:
+      SKOOB_DATABASE_URL: ${SKOOB_CONTAINER_DATABASE_URL:?Set the shared database URL}
+      SKOOB_S3_ENDPOINT: http://local-minio:9000
+      SKOOB_NEO4J_URI: bolt://skoob-neo4j:7687
+      SKOOB_STUDIO_PORT: "9002"
+      SKOOB_SERVE_WEB: "1"
+      SKOOB_SERVE_LEGACY_UI: "0"
+      SKOOB_PROJECT_ROOT: /data
+      SKOOB_DATA_DIR: /data/.skoob
+    ports: ["127.0.0.1:9002:9002"]
+    volumes:
+      - ./.skoob:/data/.skoob
+      - ./skoob.json:/data/skoob.json:ro
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    networks: [shared]
+    restart: unless-stopped
+
+networks:
+  shared: {external: true, name: local-infra}

@@ -1,0 +1,17 @@
+{
+  "id": "rebirth-urban",
+  "type": "template",
+  "name": "Rebirth Urban",
+  "version": "1.0.0",
+  "description": "流派模板：Rebirth Urban",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "rebirth-urban.md"
+  ],
+  "sha256": {
+    "rebirth-urban.md": "9a08f5a0f94fbb03f9c6985a2629f3ccd8f8e0fb31bdcaba5fdaacc193cd2e45"
+  }
+}

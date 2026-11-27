@@ -1,0 +1,17 @@
+{
+  "id": "creation-worldview",
+  "type": "skill",
+  "name": "世界观生成",
+  "version": "1.0.0",
+  "description": "把一句话构思展开成世界观框架、故事基调、核心冲突与铁律。",
+  "author": "Skoob",
+  "category": "creation",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "712d56de235707ffe4114450c66035d56eea83e8f0f721bfc75ff76684a96f78"
+  }
+}

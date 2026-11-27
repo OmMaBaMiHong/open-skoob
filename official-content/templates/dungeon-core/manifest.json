@@ -1,0 +1,17 @@
+{
+  "id": "dungeon-core",
+  "type": "template",
+  "name": "Dungeon Core",
+  "version": "1.0.0",
+  "description": "流派模板：Dungeon Core",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "dungeon-core.md"
+  ],
+  "sha256": {
+    "dungeon-core.md": "0871046236f8437de65611aac04c642b067a9789193901d01b46f207f25ea58b"
+  }
+}

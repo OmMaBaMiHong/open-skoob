@@ -1,0 +1,13 @@
+{
+  "name": "@skoob/desktop",
+  "version": "0.2.6",
+  "private": true,
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "node scripts/build.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.11.4"
+  }
+}

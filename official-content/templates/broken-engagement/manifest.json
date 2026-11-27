@@ -1,0 +1,17 @@
+{
+  "id": "broken-engagement",
+  "type": "template",
+  "name": "Broken Engagement",
+  "version": "1.0.0",
+  "description": "流派模板：Broken Engagement",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "broken-engagement.md"
+  ],
+  "sha256": {
+    "broken-engagement.md": "f7bd7698e88f629d13b066a7378ebc0c8d3ab4b5fa3395c430fd8acf099b4d8b"
+  }
+}

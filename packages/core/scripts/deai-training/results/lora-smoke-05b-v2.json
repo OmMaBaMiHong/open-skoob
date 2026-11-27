@@ -1,0 +1,44 @@
+{
+  "model": {
+    "modelId": "Qwen/Qwen2.5-0.5B",
+    "revision": "060db6499f32faf8b98477b0a26969ef7d8b9987",
+    "license": "Apache-2.0",
+    "role": "local architecture and gradient smoke only; not the 7B candidate and not a production detector"
+  },
+  "config": {
+    "seed": 20260910,
+    "rank": 8,
+    "alpha": 16,
+    "dropout": 0.05,
+    "maxTokens": 512,
+    "gradientAccumulation": 16,
+    "learningRate": 0.0002,
+    "epochs": 3
+  },
+  "device": "mps",
+  "dtype": "torch.float32",
+  "versions": {
+    "torch": "2.11.0",
+    "transformers": "5.8.0",
+    "peft": "0.18.1"
+  },
+  "documents": 4,
+  "segments": 4,
+  "tokensPerEpoch": 1197,
+  "charactersPerEpoch": 1972,
+  "characterCoverage": 1.0,
+  "history": [
+    {
+      "epoch": 1,
+      "meanWeightedLoss": 1.4262514801712314
+    }
+  ],
+  "elapsedSeconds": 6.1963928749974,
+  "status": "smoke-only-not-calibrated",
+  "releaseGate": {
+    "status": "blocked",
+    "reasons": [
+      "research-only-commercial-rights-unresolved"
+    ]
+  }
+}

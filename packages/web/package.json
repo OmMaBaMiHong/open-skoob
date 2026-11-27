@@ -1,0 +1,50 @@
+{
+  "name": "@skoob/studio-v2",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:raw": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "serve": "npm run build && vite preview",
+    "typecheck": "tsc -b --noEmit",
+    "lint": "eslint .",
+    "postbuild": "node scripts/gen-seo-files.mjs && node scripts/prerender.mjs",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@antv/g6": "^5.1.1",
+    "@astryxdesign/core": "0.7.16",
+    "@skoob/core": "workspace:*",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.13.1",
+    "@xyflow/react": "12.11.2",
+    "d3": "7.9.0",
+    "eventsource": "3.0.7",
+    "lucide-react": "^0.451.0",
+    "marked": "^18.0.11",
+    "qrcode-generator": "^1.4.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-force-graph-2d": "^1.29.1",
+    "react-force-graph-3d": "^1.29.1",
+    "react-router-dom": "^6.26.2",
+    "shaders": "^4.0.4",
+    "three": "^0.180.0",
+    "three-spritetext": "^1.10.0",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/d3": "7.4.3",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@types/three": "^0.186.0",
+    "@vitejs/plugin-react": "^4.3.2",
+    "jsdom": "26.1.0",
+    "playwright-core": "^1.63.0",
+    "typescript": "^5.6.2",
+    "vite": "^5.4.8"
+  }
+}

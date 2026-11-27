@@ -1,0 +1,75 @@
+{
+  "source": "User-designated local Oii homepage reference on 9003; native page-home-C0EZ2Mmr.js rn array",
+  "assets": [
+    {
+      "name": "character",
+      "sourcePath": "/oii-media/v2/static-oiioii-sg.hogiai.cn/oii_agent_ip/20260924/homepage/character.png",
+      "byteSize": 12766,
+      "contentType": "image/png",
+      "file": "character.png",
+      "sha256": "30a3c2b27bfc1fa67f55849807b9ce974f854f3c16a2c87c5ebf5c038a3131d7",
+      "width": 144,
+      "height": 144
+    },
+    {
+      "name": "director",
+      "sourcePath": "/oii-media/v2/static-oiioii-sg.hogiai.cn/oii_agent_ip/20260924/homepage/director.png",
+      "byteSize": 17578,
+      "contentType": "image/png",
+      "file": "director.png",
+      "sha256": "986f8b1ab307634bc9c606800cc1e647f6aca9c0bec1d6ffe9a5a11cde2faa21",
+      "width": 160,
+      "height": 160
+    },
+    {
+      "name": "music",
+      "sourcePath": "/oii-media/v2/static-oiioii-sg.hogiai.cn/oii_agent_ip/20260924/homepage/music.png",
+      "byteSize": 16515,
+      "contentType": "image/png",
+      "file": "music.png",
+      "sha256": "c97f15c559c7ce29151d99b17b72c839b3210b2463b13c4a72aea28eec4112bd",
+      "width": 144,
+      "height": 144
+    },
+    {
+      "name": "product",
+      "sourcePath": "/oii-media/v2/static-oiioii-sg.hogiai.cn/oii_agent_ip/20260924/homepage/product.png",
+      "byteSize": 19134,
+      "contentType": "image/png",
+      "file": "product.png",
+      "sha256": "a0cceefce039019098bd933063e3f90df9327a466eaba309a28008a6fdb24e9b",
+      "width": 160,
+      "height": 160
+    },
+    {
+      "name": "storyboard",
+      "sourcePath": "/oii-media/v2/static-oiioii-sg.hogiai.cn/oii_agent_ip/20260924/homepage/storyboard.png",
+      "byteSize": 12680,
+      "contentType": "image/png",
+      "file": "storyboard.png",
+      "sha256": "8a00122440faaa305c08ff78dbc2f3350981585b4828803d709334821a4533bc",
+      "width": 144,
+      "height": 144
+    },
+    {
+      "name": "scene",
+      "sourcePath": "/oii-media/v2/static-oiioii-sg.hogiai.cn/oii_agent_ip/20261008/homepage/scene.png",
+      "byteSize": 10224,
+      "contentType": "image/png",
+      "file": "scene.png",
+      "sha256": "a6e649ffc2b68fc653ffb29d4e8277deee0fbe350cb3880e8c7e9e15ef5580f4",
+      "width": 144,
+      "height": 144
+    },
+    {
+      "name": "writer",
+      "sourcePath": "/oii-media/v2/static-oiioii-sg.hogiai.cn/oii_agent_ip/20261008/homepage/writer.png",
+      "byteSize": 14809,
+      "contentType": "image/png",
+      "file": "writer.png",
+      "sha256": "3d6d0c6026077f8be9946edd4c182f9c12e6b3b990b19b1f2ca9091e8422716d",
+      "width": 144,
+      "height": 144
+    }
+  ]
+}

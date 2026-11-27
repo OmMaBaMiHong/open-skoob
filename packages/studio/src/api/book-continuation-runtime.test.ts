@@ -1,0 +1,41 @@
+import { afterEach,expect,it } from "vitest";
+import { mkdtemp,mkdir,readFile,writeFile,rm,symlink,stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { exportContinuationRuntime,importContinuationRuntime } from "./book-continuation-runtime.js";
+let dir:string;
+afterEach(async()=>{if(dir)await rm(dir,{recursive:true,force:true});});
+it("copies checkpoint and round database bytes to the renamed book directory",async()=>{
+ dir=await mkdtemp(join(tmpdir(),"skoob-transfer-runtime-"));const source={dataDir:join(dir,"cloud"),profilesDir:join(dir,"profiles")};const local={dataDir:join(dir,"local"),profilesDir:join(dir,"local-profiles")};
+ const hash=(book:string)=>createHash("sha256").update(JSON.stringify(["u1",book])).digest("hex");
+ const checkpoint=join(source.dataDir,"tianyan-creation",hash("cloud-book"),"outline");await mkdir(checkpoint,{recursive:true});
+ const bytes=Buffer.from([0,255,1,2,3]);await writeFile(join(checkpoint,"checkpoint.bin"),bytes);await writeFile(join(checkpoint,"twitter.db"),bytes);
+ const files=await exportContinuationRuntime(source,"u1","cloud-book","","",[]);
+ await importContinuationRuntime(files,local,"u1","cloud-book","local-book","","");
+ expect(await readFile(join(local.dataDir,"tianyan-creation",hash("local-book"),"outline/checkpoint.bin"))).toEqual(bytes);
+ expect(await readFile(join(local.dataDir,"tianyan-creation",hash("local-book"),"outline/twitter.db"))).toEqual(bytes);
+ await expect(importContinuationRuntime([{...files[0]!,path:"../../outside"}],local,"u1","cloud-book","local-book","","")).rejects.toThrow("TRANSFER_SIMULATION_SCOPE_INVALID");
+ const updated=files.map(f=>({...f,base64:Buffer.from("新检查点").toString("base64"),sha256:createHash("sha256").update("新检查点").digest("hex")}));
+ await expect(importContinuationRuntime(updated,local,"u1","cloud-book","local-book","","")).rejects.toThrow("TRANSFER_SIMULATION_COLLISION");
+ await importContinuationRuntime(updated,local,"u1","cloud-book","local-book","","",files);
+ expect(await readFile(join(local.dataDir,"tianyan-creation",hash("local-book"),"outline/checkpoint.bin"),"utf8")).toBe("新检查点");
+ await symlink(dir,join(checkpoint,"escape"));await expect(exportContinuationRuntime(source,"u1","cloud-book","","",[])).rejects.toThrow("TRANSFER_SYMLINK_UNSUPPORTED");
+});
+
+it("retains durable profiles when the engine's temporary simulation directory has expired",async()=>{
+ dir=await mkdtemp(join(tmpdir(),"skoob-transfer-runtime-"));
+ const source={dataDir:join(dir,"cloud"),profilesDir:join(dir,"profiles")};
+ const local={dataDir:join(dir,"local"),profilesDir:join(dir,"local-profiles")};
+ const id=`sim_${createHash("sha256").update(dir).digest("hex").slice(0,12)}`;
+ const profiles=join(source.profilesDir,id);await mkdir(profiles,{recursive:true});
+ await writeFile(join(profiles,"state.json"),JSON.stringify({graph_id:"book-graph"}));
+ await writeFile(join(profiles,"twitter_profiles.json"),JSON.stringify([{name:"原角色"}]));
+ const files=await exportContinuationRuntime(source,"u1","cloud-book","book-graph",join(tmpdir(),"skoob-tianyan-runs",id),[]);
+ expect(files.filter(f=>f.group==="profiles").map(f=>f.path).sort()).toEqual(["state.json","twitter_profiles.json"]);
+ await importContinuationRuntime(files,local,"u1","cloud-book","local-book","book-graph","book-graph");
+ expect((await stat(join(local.dataDir,"tianyan-runs",id))).isDirectory()).toBe(true);
+ expect(await exportContinuationRuntime(local,"u1","local-book","book-graph",join(local.dataDir,"tianyan-runs",id),[])).toEqual(files);
+ await expect(exportContinuationRuntime(source,"u1","cloud-book","other-graph",join(tmpdir(),"skoob-tianyan-runs",id),[])).rejects.toThrow("TRANSFER_SIMULATION_SCOPE_INVALID");
+ await expect(exportContinuationRuntime(source,"u1","cloud-book","book-graph",join(dir,"outside",id),[])).rejects.toThrow("TRANSFER_SIMULATION_SCOPE_INVALID");
+});

@@ -1,0 +1,17 @@
+{
+  "id": "invincible-flow",
+  "type": "template",
+  "name": "Invincible Flow",
+  "version": "1.0.0",
+  "description": "流派模板：Invincible Flow",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "invincible-flow.md"
+  ],
+  "sha256": {
+    "invincible-flow.md": "7ee61c0b3f434bc7e42823f6e612ac6edf6118a9d9891cc2b4dda23d2462dd3c"
+  }
+}

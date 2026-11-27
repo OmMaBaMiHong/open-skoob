@@ -1,0 +1,17 @@
+{
+  "id": "genre-urban-comedy",
+  "type": "skill",
+  "name": "都市搞笑",
+  "version": "1.0.0",
+  "description": "流派设定:都市搞笑(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "81bf30f4d987d65ff699ec4a1a7d8bc840ac11a4e722e3f9d94f0795dcc2e99d"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "modelId": "Qwen/Qwen2.5-0.5B",
+  "revision": "060db6499f32faf8b98477b0a26969ef7d8b9987",
+  "license": "Apache-2.0",
+  "role": "local architecture and gradient smoke only; not the 7B candidate and not a production detector"
+}

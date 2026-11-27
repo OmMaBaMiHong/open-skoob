@@ -1,0 +1,1479 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>焚诀 · 浅色液态玻璃样张</title>
+  <style>
+    @property --mx {
+      syntax: "<length-percentage>";
+      inherits: true;
+      initial-value: 50%;
+    }
+    @property --my {
+      syntax: "<length-percentage>";
+      inherits: true;
+      initial-value: 0%;
+    }
+    @property --spot {
+      syntax: "<length>";
+      inherits: true;
+      initial-value: 220px;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html {
+      color-scheme: light;
+      font-synthesis: weight;
+      background: #F7E3D8;
+      scroll-padding-top: 92px;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: #211B16;
+      background: #F7E3D8;
+      font-family: "PingFang SC", "Noto Sans SC", "Source Han Sans SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+      font-size: 16px;
+      line-height: 1.55;
+    }
+
+    button, input { font: inherit; color: inherit; }
+    button { border: 0; background: none; padding: 0; cursor: pointer; }
+    p, h1, h2, h3, ul, ol { margin: 0; }
+    ul, ol { padding: 0; list-style: none; }
+    a { color: inherit; }
+    img { display: block; }
+    mark, blockquote, em, i { font-style: normal; }
+
+    :focus-visible {
+      outline: 2px solid #E8590C;
+      outline-offset: 3px;
+    }
+
+    ::selection {
+      background: rgba(232, 89, 12, 0.22);
+      color: #1A120B;
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    .atmosphere {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      overflow: hidden;
+      pointer-events: none;
+      background: #F7E3D8;
+    }
+
+    .pool {
+      position: absolute;
+      border-radius: 50%;
+    }
+
+    .pool-cream {
+      width: 720px;
+      height: 560px;
+      left: -40px;
+      top: -80px;
+      background: radial-gradient(circle at 42% 42%, #FFF6DC 0%, rgba(255, 246, 220, 0.55) 46%, rgba(255, 246, 220, 0) 72%);
+    }
+
+    .pool-apricot {
+      width: 860px;
+      height: 720px;
+      right: -140px;
+      top: -40px;
+      background: radial-gradient(circle at 40% 42%, #FFB273 0%, #FFC89A 38%, rgba(255, 178, 115, 0) 70%);
+    }
+
+    .pool-rose {
+      width: 920px;
+      height: 760px;
+      left: -180px;
+      bottom: -200px;
+      background: radial-gradient(circle at 48% 46%, #E78990 0%, #F2B4B4 40%, rgba(231, 137, 144, 0) 72%);
+    }
+
+    .pool-peach {
+      width: 780px;
+      height: 620px;
+      right: 6%;
+      bottom: -80px;
+      background: radial-gradient(circle at 50% 48%, #F8C4A6 0%, rgba(248, 196, 166, 0.7) 42%, rgba(248, 196, 166, 0) 72%);
+    }
+
+    .page {
+      position: relative;
+      z-index: 1;
+      width: min(1240px, calc(100% - 80px));
+      margin: 22px auto 80px;
+    }
+
+    .glass {
+      position: relative;
+      isolation: isolate;
+      --spot: 220px;
+      background: rgba(255, 250, 245, 0.42);
+      -webkit-backdrop-filter: blur(28px) saturate(165%);
+      backdrop-filter: blur(28px) saturate(165%);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.92),
+        0 0 0 1px rgba(33, 27, 22, 0.08);
+      transition:
+        transform 160ms ease,
+        --spot 160ms ease,
+        --mx 70ms linear,
+        --my 70ms linear;
+    }
+
+    .glass > * { position: relative; z-index: 1; }
+
+    .glass::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: 0;
+      border-radius: inherit;
+      pointer-events: none;
+      opacity: 0;
+      background: radial-gradient(
+        var(--spot) circle at var(--mx) var(--my),
+        rgba(255, 255, 255, 0.78) 0%,
+        rgba(255, 255, 255, 0.16) 38%,
+        rgba(255, 255, 255, 0) 68%
+      );
+      transition: opacity 160ms linear;
+    }
+
+    .glass:hover::before,
+    .glass:focus-within::before { opacity: 1; }
+
+    .glass:active { --spot: 72px; }
+
+    .cta {
+      --spot: 140px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 44px;
+      padding: 10px 18px;
+      border-radius: 999px;
+      background: rgba(232, 89, 12, 0.78);
+      color: #1A120B;
+      font-weight: 650;
+      font-size: 15px;
+      line-height: 1.2;
+      text-decoration: none;
+      cursor: pointer;
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.7),
+        0 0 0 1px rgba(33, 27, 22, 0.08);
+    }
+
+    .cta:hover,
+    .cta:focus-visible {
+      background: rgba(194, 65, 12, 0.86);
+      color: #1A120B;
+    }
+
+    .cta:active {
+      transform: translateY(1px);
+      color: #1A120B;
+    }
+
+    .ghost {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 44px;
+      padding: 10px 18px;
+      border-radius: 999px;
+      color: #211B16;
+      font-weight: 600;
+      font-size: 15px;
+      line-height: 1.2;
+      text-decoration: none;
+    }
+
+    .ghost:active { transform: translateY(1px); }
+
+    .paper {
+      background: #FAF7F2;
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+      box-shadow: inset 0 0 0 1px rgba(33, 27, 22, 0.06);
+    }
+
+    .nav-slot {
+      position: sticky;
+      top: 14px;
+      z-index: 30;
+    }
+
+    .nav {
+      --spot: 380px;
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 12px;
+      min-height: 64px;
+      padding: 8px 8px 8px 10px;
+      border-radius: 999px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      justify-self: start;
+      padding: 4px 12px 4px 4px;
+      border-radius: 999px;
+      color: #211B16;
+      font-weight: 650;
+      font-size: 17px;
+      letter-spacing: 0.04em;
+      text-decoration: none;
+    }
+
+    .mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }
+
+    .nav-links a {
+      padding: 8px 14px;
+      border-radius: 999px;
+      color: #211B16;
+      font-size: 15px;
+      text-decoration: none;
+    }
+
+    .nav-links a:hover,
+    .nav-links a[aria-current="location"] {
+      background: rgba(33, 27, 22, 0.06);
+    }
+
+    .nav-links a:active { transform: translateY(1px); }
+
+    .nav .cta { justify-self: end; }
+
+    .hero { margin-top: 64px; }
+
+    .eyebrow {
+      display: block;
+      margin-bottom: 10px;
+      color: #8A4B32;
+      font-size: 13px;
+      font-weight: 650;
+      letter-spacing: 0.12em;
+    }
+
+    h1, h2, .story-title {
+      color: #211B16;
+      font-family: "Songti SC", "Noto Serif SC", "Source Han Serif SC", "STSong", serif;
+      font-weight: 600;
+      font-style: normal;
+      letter-spacing: 0.01em;
+    }
+
+    h1 {
+      max-width: 14em;
+      font-size: 68px;
+      line-height: 1.16;
+    }
+
+    .ember { color: #E8590C; font-style: normal; }
+
+    .support {
+      display: block;
+      width: fit-content;
+      max-width: min(40em, 100%);
+      margin-top: 22px;
+      padding: 12px 16px;
+      border-radius: 14px;
+      color: #211B16;
+      font-size: 17px;
+      line-height: 1.65;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 22px;
+    }
+
+    .frame {
+      --spot: 420px;
+      margin-top: 36px;
+      padding: 12px;
+      border-radius: 28px;
+    }
+
+    .titlebar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-height: 36px;
+      padding: 2px 8px 10px;
+      color: #211B16;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .dots { display: inline-flex; gap: 6px; }
+    .dots i {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: rgba(33, 27, 22, 0.28);
+      display: block;
+    }
+    .dots i:first-child { background: #E8590C; }
+
+    .titlebar .grow { margin-right: auto; }
+    .demo-tag {
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(255, 250, 245, 0.55);
+      color: #5C534C;
+      font-weight: 500;
+      font-size: 12px;
+    }
+
+    .frame-body {
+      display: grid;
+      grid-template-columns: 210px minmax(0, 1fr) 250px;
+      gap: 10px;
+      min-height: 460px;
+    }
+
+    .sheet {
+      border-radius: 18px;
+      padding: 16px 16px 14px;
+      color: #211B16;
+    }
+
+    .book-name {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid rgba(33, 27, 22, 0.08);
+    }
+
+    .book-name strong { font-size: 16px; }
+    .book-name small, .muted { color: #5C534C; font-size: 12px; line-height: 1.45; }
+
+    .overline {
+      margin: 14px 0 8px;
+      color: #8A4B32;
+      font-size: 12px;
+      font-weight: 650;
+      letter-spacing: 0.08em;
+    }
+
+    .toc li {
+      display: grid;
+      grid-template-columns: 28px 1fr auto;
+      gap: 6px;
+      align-items: center;
+      padding: 6px 0;
+      border-bottom: 1px solid rgba(33, 27, 22, 0.05);
+      font-size: 13px;
+    }
+
+    .toc span { color: #8A4B32; font-variant-numeric: tabular-nums; }
+    .toc .is-current { color: #1A120B; font-weight: 650; }
+    .toc .is-current span { color: #E8590C; }
+    .tick { width: 14px; height: 14px; color: #E8590C; }
+
+    .canvas-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .canvas-bar strong { font-size: 14px; }
+
+    .modes { display: flex; gap: 4px; padding: 3px; border-radius: 999px; background: rgba(33, 27, 22, 0.04); }
+    .modes button {
+      padding: 5px 10px;
+      border-radius: 999px;
+      color: #5C534C;
+      font-size: 13px;
+    }
+    .modes button[aria-pressed="true"] {
+      background: rgba(232, 89, 12, 0.12);
+      color: #1A120B;
+      font-weight: 650;
+    }
+    .modes button:active { transform: translateY(1px); }
+
+    .chapter-kicker {
+      color: #8A4B32;
+      font-size: 12px;
+      font-weight: 650;
+      letter-spacing: 0.14em;
+    }
+
+    .story-title {
+      margin: 8px 0 12px;
+      font-size: 28px;
+      line-height: 1.3;
+    }
+
+    .manuscript p, .story p { margin-top: 10px; font-size: 15px; line-height: 1.85; }
+    .manuscript {
+      font-family: "Songti SC", "Noto Serif SC", "Source Han Serif SC", "STSong", serif;
+    }
+
+    .quote {
+      margin-top: 14px;
+      padding: 4px 0 4px 12px;
+      border-left: 2px solid #E8590C;
+      color: #1A120B;
+      font-size: 16px;
+      line-height: 1.7;
+    }
+
+    .caret {
+      display: inline-block;
+      width: 2px;
+      height: 1em;
+      margin-left: 3px;
+      background: #E8590C;
+      vertical-align: -2px;
+    }
+
+    .masters {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 18px;
+    }
+
+    .masters span, .chips li, .signal span, .team span {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 8px;
+      border-radius: 999px;
+      background: rgba(33, 27, 22, 0.05);
+      color: #211B16;
+      font-family: "PingFang SC", "Noto Sans SC", sans-serif;
+      font-size: 12px;
+      font-style: normal;
+      line-height: 1.4;
+    }
+
+    .line {
+      display: grid;
+      grid-template-columns: 32px 1fr;
+      gap: 10px;
+      margin-top: 12px;
+    }
+
+    .line b {
+      display: grid;
+      place-items: center;
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background: rgba(232, 89, 12, 0.12);
+      color: #1A120B;
+      font-size: 13px;
+      font-weight: 650;
+    }
+
+    .line p { margin: 0; font-size: 14px; line-height: 1.65; }
+    .line strong { margin-right: 6px; }
+
+    .director {
+      margin-top: 16px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: rgba(232, 89, 12, 0.08);
+      color: #1A120B;
+      font-size: 13px;
+    }
+
+    .choices {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 16px;
+    }
+
+    .choices article {
+      padding: 12px;
+      border-radius: 14px;
+      background: #FFF9F3;
+      box-shadow: inset 0 0 0 1px rgba(33, 27, 22, 0.06);
+    }
+
+    .choices span {
+      display: inline-grid;
+      place-items: center;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: rgba(232, 89, 12, 0.12);
+      color: #1A120B;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .choices strong, .choices small { display: block; }
+    .choices strong { margin-top: 8px; font-size: 15px; }
+    .choices small { margin-top: 4px; color: #5C534C; font-size: 12px; }
+
+    .agent .overline { margin-top: 0; }
+
+    .assist {
+      padding-bottom: 12px;
+      font-size: 15px;
+      font-weight: 650;
+      line-height: 1.45;
+    }
+
+    .ref {
+      margin-top: 12px;
+      padding: 12px;
+      border-radius: 14px;
+      background: #FFF9F3;
+      box-shadow: inset 0 0 0 1px rgba(232, 89, 12, 0.18);
+    }
+
+    .ref small { color: #8A4B32; font-size: 12px; }
+    .ref strong { display: block; margin: 4px 0; font-size: 16px; }
+    .ref p { margin-top: 0; font-size: 13px; line-height: 1.6; color: #211B16; }
+    .ref em {
+      display: inline-block;
+      margin-top: 8px;
+      color: #5C534C;
+      font-size: 12px;
+      font-style: normal;
+    }
+
+    .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+    .tags span {
+      padding: 4px 8px;
+      border-radius: 999px;
+      background: rgba(33, 27, 22, 0.05);
+      font-size: 12px;
+    }
+
+    .slash {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      color: #5C534C;
+      font-size: 13px;
+    }
+
+    .section { margin-top: 92px; }
+    .section-head { max-width: 40em; margin-bottom: 28px; }
+    .section-head h2 { font-size: 40px; line-height: 1.25; }
+    .section-head .paper {
+      display: block;
+      width: fit-content;
+      max-width: 100%;
+      margin-top: 14px;
+      padding: 12px 14px;
+      border-radius: 14px;
+      font-size: 16px;
+      line-height: 1.7;
+    }
+
+    .caps {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .cap {
+      --spot: 200px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      min-height: 228px;
+      padding: 20px 20px 18px;
+      border-radius: 24px;
+      color: #211B16;
+      text-decoration: none;
+    }
+
+    .cap:active { transform: translateY(1px); }
+
+    .cap h3 {
+      margin-top: 16px;
+      font-family: "PingFang SC", "Noto Sans SC", sans-serif;
+      font-size: 20px;
+      font-weight: 650;
+      line-height: 1.3;
+    }
+
+    .cap p {
+      margin-top: 8px;
+      font-size: 14.5px;
+      line-height: 1.65;
+    }
+
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 16px; }
+
+    .well {
+      display: grid;
+      place-items: center;
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      color: #211B16;
+      background: rgba(255, 252, 248, 0.72);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.95),
+        0 0 0 1px rgba(33, 27, 22, 0.08);
+      transition: background-color 160ms ease, transform 160ms ease;
+    }
+
+    .cap:hover .well,
+    .step:hover .well,
+    .doc:hover .well { background: rgba(255, 252, 248, 0.95); }
+
+    .cap:active .well,
+    .step:active .well,
+    .doc:active .well { background: rgba(232, 89, 12, 0.12); }
+
+    .icon {
+      display: block;
+      width: 22px;
+      height: 22px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.75;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .steps {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .step {
+      --spot: 180px;
+      display: flex;
+      flex-direction: column;
+      min-height: 320px;
+      padding: 18px 18px 16px;
+      border-radius: 24px;
+      color: #211B16;
+      text-decoration: none;
+    }
+
+    .step:active { transform: translateY(1px); }
+
+    .step-no {
+      color: #E8590C;
+      font-family: "Songti SC", "Noto Serif SC", serif;
+      font-size: 28px;
+      font-weight: 600;
+      line-height: 1;
+    }
+
+    .step h3 {
+      margin-top: 14px;
+      font-family: "PingFang SC", "Noto Sans SC", sans-serif;
+      font-size: 18px;
+      font-weight: 650;
+    }
+
+    .step .role { margin-top: 4px; color: #8A4B32; font-size: 12px; font-weight: 650; }
+    .step p { margin-top: 10px; font-size: 14px; line-height: 1.65; }
+
+    .artifact {
+      margin-top: auto;
+      padding: 12px;
+      border-radius: 14px;
+    }
+
+    .artifact small { color: #8A4B32; font-size: 12px; }
+    .artifact strong { display: block; margin-top: 4px; font-size: 14px; line-height: 1.5; }
+
+    .dive {
+      display: grid;
+      grid-template-columns: minmax(280px, 0.86fr) minmax(0, 1.14fr);
+      gap: 22px;
+      align-items: stretch;
+    }
+
+    .prose {
+      padding: 28px 26px;
+      border-radius: 28px;
+    }
+
+    .prose h2 { font-size: 36px; line-height: 1.28; }
+    .prose p { margin-top: 14px; font-size: 16px; line-height: 1.75; }
+    .prose a {
+      display: inline-flex;
+      margin-top: 18px;
+      color: #E8590C;
+      font-weight: 650;
+      text-decoration: none;
+    }
+    .prose a:hover { color: #C2410C; }
+
+    .stage {
+      --spot: 360px;
+      padding: 12px;
+      border-radius: 28px;
+    }
+
+    .tabs {
+      display: flex;
+      gap: 6px;
+      padding: 4px;
+      margin-bottom: 10px;
+    }
+
+    .tabs button {
+      flex: 1;
+      min-height: 40px;
+      padding: 8px 12px;
+      border-radius: 999px;
+      color: #211B16;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .tabs button[aria-selected="true"] {
+      background: rgba(232, 89, 12, 0.12);
+      color: #1A120B;
+    }
+
+    .tabs button:active { transform: translateY(1px); }
+
+    .pane { padding: 16px; border-radius: 18px; }
+    .pane h3 {
+      margin: 6px 0 12px;
+      font-family: "Songti SC", "Noto Serif SC", serif;
+      font-size: 26px;
+      font-weight: 600;
+      font-style: normal;
+    }
+
+    .bars {
+      display: flex;
+      align-items: flex-end;
+      gap: 5px;
+      height: 84px;
+      margin: 8px 0 14px;
+      padding: 10px;
+      border-radius: 12px;
+      background: #FFF9F3;
+    }
+
+    .bars i {
+      flex: 1;
+      height: var(--h);
+      border-radius: 3px 3px 0 0;
+      background: #E8590C;
+      opacity: 0.38;
+    }
+
+    .bars i:nth-child(8),
+    .bars i:nth-child(11),
+    .bars i:nth-child(15) { opacity: 0.92; }
+
+    .findings {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .findings article {
+      padding: 10px;
+      border-radius: 12px;
+      background: #FFF9F3;
+      box-shadow: inset 0 0 0 1px rgba(33, 27, 22, 0.06);
+    }
+
+    .findings small { color: #8A4B32; font-size: 12px; }
+    .findings strong { display: block; margin-top: 4px; font-size: 14px; line-height: 1.45; }
+
+    .settings {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .settings div {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: rgba(33, 27, 22, 0.04);
+      font-size: 13px;
+    }
+
+    .settings b { font-weight: 650; }
+    .settings span { color: #8A4B32; font-size: 12px; }
+
+    .team { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+
+    .para {
+      font-family: "Songti SC", "Noto Serif SC", serif;
+      font-size: 18px;
+      line-height: 1.8;
+    }
+
+    mark {
+      background: rgba(232, 89, 12, 0.18);
+      color: #1A120B;
+      border-radius: 4px;
+      padding: 0 3px;
+    }
+
+    .verdicts {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 14px 0;
+    }
+
+    .verdicts span {
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: rgba(33, 27, 22, 0.05);
+      font-size: 13px;
+    }
+
+    .verdicts .is-on {
+      background: rgba(232, 89, 12, 0.14);
+      color: #1A120B;
+      font-weight: 650;
+    }
+
+    .rewrite small { color: #8A4B32; font-size: 12px; }
+    .rewrite p {
+      margin-top: 6px;
+      font-family: "Songti SC", "Noto Serif SC", serif;
+      font-size: 17px;
+      line-height: 1.7;
+    }
+
+    .signal { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+    .fine { margin-top: 12px; color: #5C534C; font-size: 12px; line-height: 1.55; }
+
+    .docs {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .doc {
+      --spot: 200px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      min-height: 210px;
+      padding: 20px;
+      border-radius: 24px;
+      text-decoration: none;
+    }
+
+    .doc:active { transform: translateY(1px); }
+    .doc h3 { margin-top: 16px; font-size: 20px; font-weight: 650; }
+    .doc p { margin-top: 8px; font-size: 15px; line-height: 1.6; }
+    .doc small { margin-top: auto; padding-top: 16px; color: #5C534C; font-size: 12px; letter-spacing: 0.04em; }
+
+    .close {
+      margin-top: 92px;
+      padding: 48px 32px;
+      border-radius: 28px;
+      text-align: center;
+    }
+
+    .close h2 { font-size: 40px; line-height: 1.25; }
+    .close .support { margin-inline: auto; text-align: left; }
+    .close .hero-actions { justify-content: center; }
+    .close .fine { margin-top: 18px; }
+
+    .foot {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 18px 32px;
+      align-items: end;
+      margin-top: 28px;
+      padding: 22px 8px 8px;
+      color: #4E463F;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .foot-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      color: #211B16;
+    }
+
+    .foot-brand strong { display: block; font-size: 15px; }
+    .foot-links { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+    .foot-links a { color: #211B16; text-decoration: none; font-weight: 600; }
+    .foot-links a:hover { color: #E8590C; }
+    .foot-legal { grid-column: 1 / -1; }
+
+    @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+      .glass { background: rgba(255, 250, 245, 0.88); }
+      .cta { background: rgba(232, 89, 12, 0.92); }
+    }
+
+    @media (max-width: 1100px) {
+      .page { width: min(1240px, calc(100% - 40px)); }
+      h1 { font-size: 54px; }
+      .section-head h2, .close h2, .prose h2 { font-size: 34px; }
+      .steps { grid-template-columns: 1fr 1fr; }
+      .dive { grid-template-columns: 1fr; }
+      .frame-body { grid-template-columns: 180px minmax(0, 1fr) 220px; }
+    }
+
+    @media (max-width: 799px) {
+      .page { width: min(1240px, calc(100% - 24px)); margin-top: 12px; }
+      .nav {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-rows: auto auto;
+        width: 100%;
+        border-radius: 28px;
+        padding: 10px;
+      }
+      .brand { grid-column: 1; grid-row: 1; min-width: 0; }
+      .nav .cta {
+        grid-column: 2;
+        grid-row: 1;
+        justify-self: end;
+        margin-left: 8px;
+      }
+      .nav-links {
+        grid-column: 1 / -1;
+        grid-row: 2;
+        width: auto;
+        min-width: 0;
+        flex-wrap: wrap;
+      }
+      .nav-links a { padding: 8px 10px; }
+      h1 { font-size: 40px; }
+      .hero { margin-top: 36px; }
+      .caps, .steps, .docs, .frame-body, .findings, .choices { grid-template-columns: 1fr; }
+      .frame-body { min-height: 0; }
+      .section { margin-top: 64px; }
+      .foot { grid-template-columns: 1fr; }
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      html { scroll-behavior: smooth; }
+      .pool-apricot { animation: drift 28s ease-in-out infinite; }
+      .pool-rose { animation: drift 36s ease-in-out infinite reverse; }
+      .pool-peach { animation: drift 32s ease-in-out infinite; }
+    }
+
+    @keyframes drift {
+      0%, 100% { transform: translate3d(0, 0, 0); }
+      50% { transform: translate3d(22px, -14px, 0); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .pool-apricot, .pool-rose, .pool-peach { animation: none; }
+      .glass, .glass::before, .well, .cta, .ghost, .nav-links a {
+        transition: none;
+      }
+      .glass:hover::before,
+      .glass:focus-within::before,
+      .glass::before { opacity: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="atmosphere" aria-hidden="true">
+    <div class="pool pool-cream"></div>
+    <div class="pool pool-apricot"></div>
+    <div class="pool pool-rose"></div>
+    <div class="pool pool-peach"></div>
+  </div>
+
+  <div class="page">
+    <div class="nav-slot">
+      <nav class="nav glass" data-glass aria-label="主导航">
+        <a class="brand" href="#product">
+          <img class="mark" src="../public/brand/c-book-spark-color.svg" width="34" height="34" alt="">
+          <span>焚诀</span>
+        </a>
+        <div class="nav-links">
+          <a href="#product">产品</a>
+          <a href="#capabilities">能力</a>
+          <a href="#workbench">工作台</a>
+          <a href="#docs">文档</a>
+        </div>
+        <a class="cta glass" data-glass href="#write">开始写</a>
+      </nav>
+    </div>
+
+    <main>
+      <section class="hero" id="product">
+        <p class="eyebrow">焚诀 · 小说 Agent 与知识库</p>
+        <h1>写好故事，<br><span class="ember">沉淀</span>世界。</h1>
+        <p class="support paper">从灵感、拆书到仿真创作，让故事设定沉淀为可复用的知识。</p>
+        <div class="hero-actions">
+          <a class="cta glass" data-glass href="#write">开始写</a>
+          <a class="ghost glass" data-glass href="#workbench">看工作台</a>
+        </div>
+
+        <article class="frame glass" data-glass id="write" aria-label="创作工作台示意，示例作品雾港来信">
+          <div class="titlebar">
+            <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="grow">焚诀 · 雾港来信</span>
+            <span class="demo-tag">交互示意</span>
+          </div>
+          <div class="frame-body">
+            <aside class="sheet paper">
+              <div class="book-name">
+                <strong>雾港来信</strong>
+                <small>悬疑 · 奇幻 / 示例作品</small>
+              </div>
+              <p class="overline">作品目录</p>
+              <ol class="toc">
+                <li><span>01</span>意图卡<svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg></li>
+                <li><span>02</span>世界观生成<svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg></li>
+                <li><span>03</span>书名与简介<svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg></li>
+                <li><span>04</span>全书大纲<svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg></li>
+                <li><span>05</span>卷与循环<svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg></li>
+                <li class="is-current"><span>06</span>章节正文</li>
+              </ol>
+            </aside>
+
+            <div class="sheet paper">
+              <div class="canvas-bar">
+                <strong>第一章</strong>
+                <div class="modes" role="group" aria-label="创作模式示意">
+                  <button type="button" data-mode="guide" aria-pressed="true">引导</button>
+                  <button type="button" data-mode="theater" aria-pressed="false">剧场</button>
+                  <button type="button" data-mode="game" aria-pressed="false">互动影游</button>
+                </div>
+              </div>
+
+              <div data-mode-pane="guide">
+                <p class="chapter-kicker">CHAPTER 01</p>
+                <p class="story-title">一封迟到的信</p>
+                <div class="manuscript">
+                  <p>钟楼敲过十二下，沈照在门缝里发现了那封信。</p>
+                  <p>纸张带着海盐的气味。信封上的邮戳，落在三天之后。</p>
+                  <p>他翻过信封。背面只有一句话：</p>
+                  <p class="quote">天亮之前，不要让灯塔熄灭。<span class="caret" aria-hidden="true"></span></p>
+                </div>
+              </div>
+
+              <div data-mode-pane="theater" hidden>
+                <p class="chapter-kicker">角色互动示意</p>
+                <p class="story-title">潮声停了</p>
+                <div class="line"><b>沈</b><p><strong>沈照</strong>这封信，为什么知道明天的事？</p></div>
+                <div class="line"><b>守</b><p><strong>守灯人</strong>先别问信是谁写的。你听，潮声停了。</p></div>
+                <p class="director">以导演身份，参与下一次选择</p>
+              </div>
+
+              <div data-mode-pane="game" hidden>
+                <p class="chapter-kicker">互动影游 · 分支示意</p>
+                <p class="story-title">灯塔即将熄灭。</p>
+                <p>沈照握紧铜钥匙，走到岔路口。</p>
+                <div class="choices">
+                  <article><span>A</span><strong>前往灯塔</strong><small>追寻那封信的来源</small></article>
+                  <article><span>B</span><strong>留在雾港</strong><small>找到最后一位守灯人</small></article>
+                </div>
+              </div>
+
+              <div class="masters" aria-label="六师协作">
+                <span>规划师</span><span>编排师</span><span>执笔师</span><span>审校师</span><span>修订师</span><span>结算师</span>
+              </div>
+            </div>
+
+            <aside class="sheet paper agent">
+              <p class="overline">随行助手</p>
+              <p class="assist" data-mode-note="guide">从设定中接续故事</p>
+              <p class="assist" data-mode-note="theater" hidden>以导演身份，参与下一次选择</p>
+              <p class="assist" data-mode-note="game" hidden>作者决定下一条岔路</p>
+              <div class="ref">
+                <small>当前引用</small>
+                <strong>铜钥匙</strong>
+                <p>旧灯塔的钥匙。每次转动，持有者会忘记一段往事。</p>
+                <em>器物 · 基础档案</em>
+              </div>
+              <div class="tags">
+                <span>悬疑大纲</span>
+                <span>黄金一章</span>
+                <span>黄金三章</span>
+                <span>冷峻叙事</span>
+              </div>
+              <div class="slash paper">/ 选择模板、风格或技能</div>
+            </aside>
+          </div>
+        </article>
+      </section>
+
+      <section class="section" id="capabilities">
+        <div class="section-head">
+          <p class="eyebrow">能力</p>
+          <h2>从一个念头，到一整个世界。</h2>
+          <p class="paper">写一章、拆一本、把句子交给工匠 AI 检测，再把人物和器物留在知识图谱里。智能体和书库就在旁边。</p>
+        </div>
+        <div class="caps">
+          <a class="cap glass" data-glass href="#write">
+            <span class="well" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            </span>
+            <h3>创作</h3>
+            <p>从意图卡写到章节正文。引导往下成文，剧场听角色说话，互动影游走到岔路。</p>
+            <ul class="chips"><li>意图卡</li><li>六师协作</li><li>剧场</li></ul>
+          </a>
+          <a class="cap glass" data-glass href="#workbench">
+            <span class="well" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg>
+            </span>
+            <h3>拆书</h3>
+            <p>八师逆向拆书。章纲、骨架、设定和原文溯源沉淀下来，留给下一次创作。</p>
+            <ul class="chips"><li>八师</li><li>逆向大纲</li><li>原文溯源</li></ul>
+          </a>
+          <a class="cap glass" data-glass href="#detect">
+            <span class="well" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/></svg>
+            </span>
+            <h3>工匠 AI 检测</h3>
+            <p>标出机器味重的句子，看文体、指纹和困惑度，再决定要不要改写。</p>
+            <ul class="chips"><li>文体与指纹</li><li>困惑度</li><li>定位改写</li></ul>
+          </a>
+          <a class="cap glass" data-glass href="#workbench">
+            <span class="well" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24"><circle cx="6" cy="7" r="2.25"/><circle cx="18" cy="7" r="2.25"/><circle cx="12" cy="17" r="2.25"/><path d="M8 8.2 10.8 15"/><path d="M16 8.2 13.2 15"/><path d="M8.2 7h7.6"/></svg>
+            </span>
+            <h3>知识图谱</h3>
+            <p>人物、地点、势力、器物各自有档案。拆完的书和流派会在图上长出来。</p>
+            <ul class="chips"><li>人物</li><li>势力</li><li>器物</li></ul>
+          </a>
+          <a class="cap glass" data-glass href="#write">
+            <span class="well" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="3"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a3 3 0 0 1 0 5.75"/></svg>
+            </span>
+            <h3>智能体</h3>
+            <p>六师随写作走。书里的角色也能沉淀成档案，召唤后带着这套写法起新书。</p>
+            <ul class="chips"><li>专家团</li><li>角色档案</li><li>召唤</li></ul>
+          </a>
+          <a class="cap glass" data-glass href="#flow">
+            <span class="well" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+            </span>
+            <h3>书库</h3>
+            <p>我的作品和我的拆书分开放。要二创，先有一本拆完、能挂上的母本。</p>
+            <ul class="chips"><li>我的作品</li><li>我的拆书</li><li>二创</li></ul>
+          </a>
+        </div>
+      </section>
+
+      <section class="section" id="flow">
+        <div class="section-head">
+          <p class="eyebrow">怎么用</p>
+          <h2>先有意图，再有一章能改的正文。</h2>
+          <p class="paper">工作台的目录就是这条路：意图卡、世界观生成、书名与简介、全书大纲、卷与循环，然后才是章节正文。</p>
+        </div>
+        <div class="steps">
+          <a class="step glass" data-glass href="#write">
+            <span class="step-no">01</span>
+            <h3>写下意图卡</h3>
+            <p class="role">天魔 · 发现灵感</p>
+            <p>题材、读者、想守住的那口气。热点和脑洞收成故事种子，展开哪一条由作者选。</p>
+            <div class="artifact paper">
+              <small>故事种子</small>
+              <strong>一封邮戳落在三天后的信</strong>
+            </div>
+          </a>
+          <a class="step glass" data-glass href="#workbench">
+            <span class="step-no">02</span>
+            <h3>拆一本参照</h3>
+            <p class="role">天王 · 积累知识</p>
+            <p>上传小说，或从书库挑一本待拆的。八师把章纲、人物、势力和逆向大纲写进知识图谱。</p>
+            <div class="artifact paper">
+              <small>开篇钩子</small>
+              <strong>来自三天后的信</strong>
+            </div>
+          </a>
+          <a class="step glass" data-glass href="#write">
+            <span class="step-no">03</span>
+            <h3>在工作台写下一章</h3>
+            <p class="role">引导 · 剧场 · 互动影游</p>
+            <p>引导模式直接成文。剧场里听沈照和守灯人说话。影游走到岔路，作者做下一次选择。</p>
+            <div class="artifact paper">
+              <small>第一章 · 引导</small>
+              <strong>一封迟到的信</strong>
+            </div>
+          </a>
+          <a class="step glass" data-glass href="#detect">
+            <span class="step-no">04</span>
+            <h3>用工匠 AI 检测打磨</h3>
+            <p class="role">定位，再改写</p>
+            <p>空泛的情绪句被标出来。改写参考回到人物的动作。改不改，作者自己定。</p>
+            <div class="artifact paper">
+              <small>改写参考</small>
+              <strong>沈照把信折了两次，手指却还在抖。</strong>
+            </div>
+          </a>
+        </div>
+      </section>
+
+      <section class="section" id="workbench">
+        <div class="dive">
+          <div class="prose paper">
+            <p class="eyebrow">工作台</p>
+            <h2>故事的一切，在这里发生。</h2>
+            <p>写故事、拆作品、召唤设定、打磨文字。右侧是同一本示例《雾港来信》：先看拆出来的结构，再看工匠 AI 检测怎么标一句空话。</p>
+            <p>逆向拆书留下章节卡、逆向大纲和设定档案。邮戳、铜钥匙、潮声是一条证据链，也是图谱上的人物、地点和器物。</p>
+            <p>检测看的是表达，不是另起一篇。问题句留在原文里，改写参考放在旁边，作者决定替换哪一句。</p>
+            <a href="#docs">查看完整能力</a>
+          </div>
+
+          <div class="stage glass" data-glass id="detect">
+            <div class="tabs" role="tablist" aria-label="工作台能力展示">
+              <button type="button" id="tab-read" role="tab" aria-selected="true" aria-controls="pane-read">逆向拆书</button>
+              <button type="button" id="tab-detect" role="tab" aria-selected="false" aria-controls="pane-detect" tabindex="-1">工匠 AI 检测</button>
+            </div>
+
+            <div class="pane paper" id="pane-read" role="tabpanel" aria-labelledby="tab-read">
+              <p class="chapter-kicker">天王 · 逆向拆解示意</p>
+              <h3>一本小说，拆成创作的素材。</h3>
+              <div class="bars" aria-hidden="true">
+                <i style="--h:24%"></i><i style="--h:38%"></i><i style="--h:32%"></i><i style="--h:57%"></i>
+                <i style="--h:43%"></i><i style="--h:68%"></i><i style="--h:51%"></i><i style="--h:85%"></i>
+                <i style="--h:63%"></i><i style="--h:76%"></i><i style="--h:92%"></i><i style="--h:65%"></i>
+                <i style="--h:49%"></i><i style="--h:78%"></i><i style="--h:100%"></i><i style="--h:72%"></i>
+              </div>
+              <p class="muted">章节节奏示意 · 高峰落在铜钥匙出现之后</p>
+              <div class="findings">
+                <article><small>开篇钩子</small><strong>来自三天后的信</strong></article>
+                <article><small>核心悬念</small><strong>谁让灯塔熄灭？</strong></article>
+                <article><small>伏笔与证据</small><strong>邮戳 → 铜钥匙 → 潮声</strong></article>
+              </div>
+              <div class="settings">
+                <div><b>沈照</b><span>人物</span></div>
+                <div><b>雾港</b><span>地点</span></div>
+                <div><b>守灯人</b><span>势力</span></div>
+                <div><b>铜钥匙</b><span>器物</span></div>
+              </div>
+              <div class="team" aria-label="八师">
+                <span>入库师</span><span>测绘师</span><span>开卷师</span><span>本体师</span><span>纪事师</span><span>脉络师</span><span>设定师</span><span>验收师</span>
+              </div>
+            </div>
+
+            <div class="pane paper" id="pane-detect" role="tabpanel" aria-labelledby="tab-detect" hidden>
+              <p class="chapter-kicker">工匠 AI 检测 · 文本打磨示意</p>
+              <h3>保留故事，打磨表达。</h3>
+              <p class="muted">待调整的表达</p>
+              <p class="para">他的心中<mark>不禁涌起一股难以言喻的复杂情绪</mark>。</p>
+              <div class="verdicts" aria-label="检测分档示意">
+                <span>人工特征</span>
+                <span class="is-on">疑似 AI</span>
+                <span>AI 特征</span>
+              </div>
+              <div class="rewrite">
+                <small>改写参考</small>
+                <p>沈照把信折了两次，手指却还在抖。</p>
+              </div>
+              <div class="signal">
+                <span>文体与指纹</span>
+                <span>困惑度评分</span>
+                <span>定位与改写</span>
+              </div>
+              <p class="fine">示例仅演示修改方式；实际检测由作者发起，结果供参考。</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="docs">
+        <div class="section-head">
+          <p class="eyebrow">文档</p>
+          <h2>先读懂，再上手。</h2>
+          <p class="paper">产品手册讲小说 Agent、知识库和创作流程。用户指南从零开始。开发者平台写引擎 API 和计费口径。</p>
+        </div>
+        <div class="docs">
+          <a class="doc glass" data-glass id="doc-manual" href="#doc-manual">
+            <span class="well" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m16.2 7.8-2.3 6.4-6.1 2.1 2.3-6.4z"/></svg></span>
+            <h3>产品手册</h3>
+            <p>小说 Agent · 知识库 · 引擎与创作流程</p>
+            <small>PRODUCT · ENGINES · PIPELINE</small>
+          </a>
+          <a class="doc glass" data-glass id="doc-guide" href="#doc-guide">
+            <span class="well" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg></span>
+            <h3>用户指南</h3>
+            <p>从零开始创作 · 引擎使用 · 会员权益</p>
+            <small>QUICKSTART · WORKFLOW · FAQ</small>
+          </a>
+          <a class="doc glass" data-glass id="doc-api" href="#doc-api">
+            <span class="well" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/></svg></span>
+            <h3>开发者平台</h3>
+            <p>引擎 API 能力 · 计费口径 · 接入指南</p>
+            <small>ENGINE API · PRICING · INTEGRATION</small>
+          </a>
+        </div>
+      </section>
+
+      <section class="close paper" id="close">
+        <p class="eyebrow">开始</p>
+        <h2>写好故事，<span class="ember">沉淀</span>世界。</h2>
+        <p class="support">从灵感、拆书到仿真创作，让故事设定沉淀为可复用的知识。</p>
+        <div class="hero-actions">
+          <a class="cta glass" data-glass href="#write">开始写</a>
+          <a class="ghost glass" data-glass href="#doc-manual">产品手册</a>
+        </div>
+        <p class="fine">套餐展示供选购参考，成交价格与模型用量以结算页为准。</p>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <div class="foot-brand">
+        <img class="mark" src="../public/brand/c-book-spark-color.svg" width="34" height="34" alt="">
+        <div>
+          <strong>焚诀 Skoob</strong>
+          <span>小说 Agent 与知识库</span>
+        </div>
+      </div>
+      <div class="foot-links">
+        <a href="#product">产品</a>
+        <a href="#capabilities">能力</a>
+        <a href="#workbench">工作台</a>
+        <a href="#docs">文档</a>
+      </div>
+      <p class="foot-legal">焚诀 Skoob · 浅色液态玻璃样张<br>© 2026 Skoob · 焚诀（Burn Art）.</p>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      var motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+      var logo = "../public/brand/c-book-spark-color.svg";
+      var fallback = '<svg class="mark" viewBox="0 0 512 512" aria-hidden="true"><path fill="#ED5A2B" d="M296 36c-37 58 36 71 78 128 28 38 34 78 12 106-10 13-27 18-44 10-18-9-30-30-55-28-43 3-65 49-60 88 5 45 38 73 77 87-83 13-168-17-203-76-30-51-22-107 13-157-4 32 13 51 32 38 30-19-11-60 17-104-1 33 33 56 53 34 17-19 0-65 80-126Z"/><ellipse fill="#302923" cx="348" cy="218" rx="11" ry="17"/><path fill="#FAF7F0" d="M254 285q42 3 78 35 33-28 81-34l12 15-92 37-86-34Z"/><path fill="#ED5A2B" stroke="#FAF7F0" stroke-width="10" stroke-linejoin="round" d="m251 307 82 29-5 91-91-41 14-79Zm82 29 111-34-21 87-95 38 5-91Z"/></svg>';
+
+      document.querySelectorAll("img.mark").forEach(function (img) {
+        img.addEventListener("error", function () {
+          img.outerHTML = fallback;
+        });
+        if (img.getAttribute("src") !== logo) img.src = logo;
+      });
+
+      document.querySelectorAll("[data-glass]").forEach(function (el) {
+        el.addEventListener("pointermove", function (event) {
+          if (motion.matches) return;
+          var rect = el.getBoundingClientRect();
+          el.style.setProperty("--mx", (event.clientX - rect.left) + "px");
+          el.style.setProperty("--my", (event.clientY - rect.top) + "px");
+        });
+      });
+
+      document.querySelectorAll("[data-mode]").forEach(function (button) {
+        button.addEventListener("click", function () {
+          var mode = button.getAttribute("data-mode");
+          document.querySelectorAll("[data-mode]").forEach(function (item) {
+            item.setAttribute("aria-pressed", item === button ? "true" : "false");
+          });
+          document.querySelectorAll("[data-mode-pane]").forEach(function (pane) {
+            pane.hidden = pane.getAttribute("data-mode-pane") !== mode;
+          });
+          document.querySelectorAll("[data-mode-note]").forEach(function (note) {
+            note.hidden = note.getAttribute("data-mode-note") !== mode;
+          });
+        });
+      });
+
+      var tabRead = document.getElementById("tab-read");
+      var tabDetect = document.getElementById("tab-detect");
+      var paneRead = document.getElementById("pane-read");
+      var paneDetect = document.getElementById("pane-detect");
+
+      function selectTab(which) {
+        var detect = which === "detect";
+        tabRead.setAttribute("aria-selected", detect ? "false" : "true");
+        tabDetect.setAttribute("aria-selected", detect ? "true" : "false");
+        tabRead.tabIndex = detect ? -1 : 0;
+        tabDetect.tabIndex = detect ? 0 : -1;
+        paneRead.hidden = detect;
+        paneDetect.hidden = !detect;
+      }
+
+      tabRead.addEventListener("click", function () { selectTab("read"); });
+      tabDetect.addEventListener("click", function () { selectTab("detect"); });
+
+      function onTabKey(event) {
+        if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+        event.preventDefault();
+        var next = event.target === tabRead ? tabDetect : tabRead;
+        selectTab(next === tabDetect ? "detect" : "read");
+        next.focus();
+      }
+      tabRead.addEventListener("keydown", onTabKey);
+      tabDetect.addEventListener("keydown", onTabKey);
+
+      function syncHash() {
+        if (location.hash === "#detect") selectTab("detect");
+        if (location.hash === "#workbench") selectTab("read");
+      }
+      window.addEventListener("hashchange", syncHash);
+      syncHash();
+
+      var navLinks = Array.prototype.slice.call(document.querySelectorAll(".nav-links a"));
+      var sections = navLinks.map(function (link) {
+        return document.querySelector(link.getAttribute("href"));
+      });
+
+      function markNav() {
+        var line = 120;
+        var current = sections[0];
+        sections.forEach(function (section) {
+          if (section && section.getBoundingClientRect().top <= line) current = section;
+        });
+        navLinks.forEach(function (link, index) {
+          if (sections[index] === current) link.setAttribute("aria-current", "location");
+          else link.removeAttribute("aria-current");
+        });
+      }
+      document.addEventListener("scroll", markNav, { passive: true });
+      markNav();
+    })();
+  </script>
+</body>
+</html>

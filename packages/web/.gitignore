@@ -1,0 +1,10 @@
+node_modules
+dist
+dist-platform
+.vite.pid
+*.log
+
+# npm 残留：本仓库是 pnpm workspace，node_modules 是指向 ../../node_modules/.pnpm 的软链。
+# 在这里跑 npm install 会用扁平树覆盖软链，装出第二份 React，表现为 hook 报错。
+# 一律从仓库根跑 pnpm install。
+package-lock.json

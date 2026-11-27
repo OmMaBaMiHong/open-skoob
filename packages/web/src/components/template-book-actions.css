@@ -1,0 +1,21 @@
+.ch-gate-box.ch-gate-box--actions { max-width: 628px; max-height: calc(100dvh - 40px); overflow-y: auto; padding: 28px; border-radius: 24px; }
+.template-book-actions { position: relative; }
+.template-book-actions .ch-gate-close { position: absolute; inset: var(--spacing-3, 0.75rem) var(--spacing-3, 0.75rem) auto auto; width: 2rem; height: 2rem; display: grid; place-items: center; border-radius: var(--radius-pill); }
+.template-book-actions .ch-gate-close:hover { background: var(--panel2); }
+.template-book-actions header { display: flex; align-items: center; gap: 12px; padding: 0 32px 20px 0; border-bottom: 1px solid var(--line); }
+.template-book-actions-cover { width: 42px; height: 56px; flex: 0 0 42px; border-radius: 6px; object-fit: cover; }
+.template-book-actions header strong { font-size: 17px; font-weight: 500; }
+.template-book-actions small { display: block; color: var(--muted); font-size: 13px; line-height: 1.5; margin-top: 3px; }
+.template-book-actions fieldset { border: 0; margin: 24px 0 0; padding: 0; min-width: 0; }
+.template-book-actions legend { font-size: 22px; font-weight: 500; margin-bottom: 16px; padding: 0; }
+.template-book-action { display: flex; align-items: center; gap: 12px; border: 1px solid var(--line); border-radius: 14px; padding: 16px; cursor: pointer; }
+.template-book-action + .template-book-action { margin-top: 10px; }
+.template-book-action:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--panel)); }
+.template-book-action:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
+.template-book-action:has(input:disabled) { opacity: .55; cursor: default; }
+.template-book-action input { width: 17px; height: 17px; margin: 0; accent-color: var(--accent); flex-shrink: 0; }
+.template-book-action > svg { flex-shrink: 0; color: var(--muted); }
+.template-book-action strong { font-size: 16px; font-weight: 500; }
+.template-book-actions footer { display: flex; justify-content: flex-end; border-top: 1px solid var(--line); margin-top: 24px; padding-top: 20px; }
+.template-book-actions [role="alert"] { color: var(--danger); font-size: 13px; }
+@media (max-width: 520px) { .ch-gate-box.ch-gate-box--actions { padding: 20px; } .template-book-action { padding: 12px; } }

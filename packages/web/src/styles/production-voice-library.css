@@ -1,0 +1,52 @@
+.production-voices { min-width: 0; }
+.production-voices__toolbar, .production-voices__filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.production-voices__toolbar > select {
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--production-border, var(--border));
+  background: var(--production-panel, var(--paper));
+  color: inherit;
+}
+.production-voices__filters { margin: 0; }
+.production-voices__toolbar .production-library-search {
+  display: flex;
+  flex: 1 1 11rem;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+}
+.production-voices__toolbar .production-library-search input {
+  width: 100%;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  color: inherit;
+}
+.production-voices__list { list-style: none; margin: 0 0 12px; padding: 0; }
+.production-voices__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 4px;
+  border-bottom: 1px solid var(--production-border, var(--border));
+}
+.production-voices__row > svg { flex: none; color: var(--muted); }
+.production-voices__row > button { flex: none; }
+.production-voices__name { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.production-voices__name small { display: block; color: var(--muted); }
+.production-use-project-dialog .production-voices__list { max-height: min(42vh, 28rem); overflow: auto; }
+.production-use-project-dialog .production-voices .production-library-search { margin-left: 0; }
+.production-voices__toolbar > a { text-decoration: underline; text-underline-offset: .2em; }
+.production-voices__source { flex: none; color: inherit; font-size: .8125rem; text-underline-offset: .2em; }
+.production-voices__identification { display: flex; align-items: center; flex-wrap: wrap; }
+.production-voices__actions { display: flex; flex: none; align-items: center; }
+[aria-label="音色目录"] > button { margin-bottom: .75rem; }

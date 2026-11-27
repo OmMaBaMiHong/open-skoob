@@ -1,0 +1,17 @@
+{
+  "id": "creation-chapter-write",
+  "type": "skill",
+  "name": "章节正文写作",
+  "version": "1.0.0",
+  "description": "按章纲写作正文，执行规划、写作、审校、修订、结算。",
+  "author": "Skoob",
+  "category": "creation",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "f4269d7eac1ed9a43295bfbbaab688107018a61a0312e8e321106864b357d614"
+  }
+}

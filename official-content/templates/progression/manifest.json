@@ -1,0 +1,17 @@
+{
+  "id": "progression",
+  "type": "template",
+  "name": "Progression",
+  "version": "1.0.0",
+  "description": "流派模板：Progression",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "progression.md"
+  ],
+  "sha256": {
+    "progression.md": "84fab0c26567b0be765163c656288586a2eac85b0219b53e305abc9edd5abb74"
+  }
+}

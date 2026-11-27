@@ -1,0 +1,17 @@
+{
+  "id": "genre-simulator-flow",
+  "type": "skill",
+  "name": "模拟器流",
+  "version": "1.0.0",
+  "description": "流派设定:模拟器流(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "31e507cf6ba01c8ef4c8a2c0935452ca11a729dce9cfb3b770c1fdc00c188f7a"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "id": "sci-fi",
+  "type": "template",
+  "name": "Sci Fi",
+  "version": "1.0.0",
+  "description": "流派模板：Sci Fi",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "sci-fi.md"
+  ],
+  "sha256": {
+    "sci-fi.md": "fc246d3b553501ad058e2bbba5525226e35f57982b0d692422eb9002fb505a57"
+  }
+}

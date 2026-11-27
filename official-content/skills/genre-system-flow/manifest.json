@@ -1,0 +1,17 @@
+{
+  "id": "genre-system-flow",
+  "type": "skill",
+  "name": "系统流",
+  "version": "1.0.0",
+  "description": "流派设定:系统流(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "7bcea5b1719cee8b2529e33388d4388d454eeffcb41b80164291cd38f57093fb"
+  }
+}

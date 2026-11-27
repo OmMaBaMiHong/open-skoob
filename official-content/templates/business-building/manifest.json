@@ -1,0 +1,17 @@
+{
+  "id": "business-building",
+  "type": "template",
+  "name": "Business Building",
+  "version": "1.0.0",
+  "description": "流派模板：Business Building",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "business-building.md"
+  ],
+  "sha256": {
+    "business-building.md": "6d0f46b2fa0d549a1558374c31bf431699221719111e577d0812b03ae558ec85"
+  }
+}

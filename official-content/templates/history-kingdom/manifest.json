@@ -1,0 +1,17 @@
+{
+  "id": "history-kingdom",
+  "type": "template",
+  "name": "History Kingdom",
+  "version": "1.0.0",
+  "description": "流派模板：History Kingdom",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "history-kingdom.md"
+  ],
+  "sha256": {
+    "history-kingdom.md": "15d189f5cb5934eb28b70159de50a04412e6515ee0c050a26084bd97dca68b6e"
+  }
+}

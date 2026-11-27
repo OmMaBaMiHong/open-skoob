@@ -1,0 +1,559 @@
+/* ════════════════════════════════════════════════════════════════════════
+   液态玻璃设计系统 · html[data-ui="liquid"]
+   规范与设计板：原 design/candidate-styles/liquid-system-20261005/（已删，归档提交 acdaaeae1 可恢复；本文件为现行落地实现）。
+   令牌在 tokens.css 末尾；开关见 main.tsx（?ui=liquid / ?ui=classic，记在 localStorage）。
+
+   五条规则——新组件先过这五条：
+   1. 材质分四层：凹槽 well → 内容玻璃 L1 → 浮层玻璃 L2 → 模态 L3。越上越不透明。
+   2. 控件是胶囊：按钮 / 分段 / 筛选 / 导航全圆角；方角只给内容（卡片 24、弹窗 28）。
+   3. 图标同笔画：lucide 三档 16 / 20 / 24，实际笔画固定 1.25px。
+   4. 字重三档：400 / 500 / 600（在字体层封顶，写了 700/800 也落到 Semibold）。
+   5. 强调色只给动作：主按钮、选中、焦点。文字用 --accent-deep。
+
+   按钮四变体：primary 焰色果冻 · glass 玻璃 · plain 文字 · danger 玻璃底红字。
+   尺寸 sm 32 / md 40 / lg 48；只放图标时是正圆，直径等于同档高度。
+   页面手写的按钮在第 6 节按变体收编；新代码直接用 components/ui 的 Button / IconButton / Chip。
+
+   第 5–8 节（控件）用 #skoob-liquid（main.tsx 打开液态外观时挂在 <html> 上）起头：
+   各页旧样式常是 .ch-home.create-home--web .create-workspace .cw-card .cp-model 这种五层类名，
+   控件规则必须稳定压过它们，而不是逐个比拼类名长度。
+   ════════════════════════════════════════════════════════════════════════ */
+
+/* ── 0. 字 ───────────────────────────────────────────────────────────── */
+@font-face { font-family: "Skoob UI"; font-weight: 1 450; src: local("PingFangSC-Regular"), local("PingFang SC Regular"); }
+@font-face { font-family: "Skoob UI"; font-weight: 451 550; src: local("PingFangSC-Medium"), local("PingFang SC Medium"); }
+@font-face { font-family: "Skoob UI"; font-weight: 551 1000; src: local("PingFangSC-Semibold"), local("PingFang SC Semibold"); }
+html[data-ui="liquid"] :is(button, input, select, textarea) { font-family: inherit; }
+html[data-ui="liquid"] .ch-hero-title { letter-spacing: -0.01em; line-height: 1.18; }
+
+/* ── 1. 图标：尺寸三档，笔画固定 1.25px ─────────────────────────────── */
+html[data-ui="liquid"] svg.lucide { stroke-width: 1.25px; }
+html[data-ui="liquid"] svg.lucide :is(path, line, circle, rect, polyline, polygon, ellipse) { vector-effect: non-scaling-stroke; }
+/* 页面里写的 size={11…17} 收到 16，{18…22} 收到 20，{23…26} 收到 24；更大的是插画级，保留 */
+html[data-ui="liquid"] svg.lucide:is([width="11"], [width="12"], [width="13"], [width="14"], [width="15"], [width="17"]) { width: 16px; height: 16px; }
+html[data-ui="liquid"] svg.lucide:is([width="18"], [width="19"], [width="21"], [width="22"]) { width: 20px; height: 20px; }
+html[data-ui="liquid"] svg.lucide:is([width="23"], [width="25"], [width="26"]) { width: 24px; height: 24px; }
+
+/* ── 2. 光场 ─────────────────────────────────────────────────────────── */
+html[data-ui="liquid"] { background: var(--lg-base); }
+html[data-ui="liquid"] body { background: transparent; }
+
+html[data-ui="liquid"]::before {
+  content: "";
+  position: fixed;
+  inset: -12vmax;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(34vmax 28vmax at 18% 14%, var(--lg-glow-1), transparent 70%),
+    radial-gradient(30vmax 24vmax at 82% 16%, var(--lg-glow-2), transparent 70%),
+    radial-gradient(34vmax 30vmax at 14% 84%, var(--lg-glow-3), transparent 70%),
+    radial-gradient(38vmax 30vmax at 86% 80%, var(--lg-glow-4), transparent 70%),
+    radial-gradient(26vmax 20vmax at 52% 56%, var(--lg-glow-5), transparent 72%);
+  animation: lg-drift 48s ease-in-out infinite alternate;
+  will-change: transform;
+}
+@keyframes lg-drift {
+  0%   { transform: translate3d(0, 0, 0) scale(1); }
+  50%  { transform: translate3d(-2.5vmax, 1.5vmax, 0) scale(1.04); }
+  100% { transform: translate3d(2vmax, -1.5vmax, 0) scale(1.02); }
+}
+
+/* 页面根容器原来铺满 --bg，会把光场盖住 */
+html[data-ui="liquid"] :is(
+  .page, .chat-shell, .am, .st, .rl-screen, .pr, .lib, .bd, .ex, .wb2, .dc, .dcw,
+  .sim-chat, .share-page, .film-player, .dcw-chat, .kg-page, .cloud-consent,
+  .shared-book-page, .shared-deconstruction-page
+) { background: transparent; }
+
+/* ── 3. 内容玻璃 L1 ──────────────────────────────────────────────────── */
+/* 客户端壳（.app-layout--desktop）保留 B 写作台的主配方：书桌背景、玻璃卡片、输入台材质都用它自己的，
+   这里的大面规则带 :not(.app-layout--desktop *) 不进去；按钮、图标、字重等细节规则照常生效。 */
+html[data-ui="liquid"] :is(
+  .ch-home .cw-card, .ch-home .brainstorm-shelf, .ch-home .hb-card, .ch-home .hb-matches,
+  .hb-card, .hb-rail-card, .hb-case__panel, .rl-card, .ex-card, .ex-master,
+  .wb-stage, .wb-card, .wb-simfeed, .wb2-card, .wb2-gcard, .wb2-scene, .wb2-gbook,
+  .am-rail, .am-panel, .am-draft, .st-list, .st-detail, .st-card, .pr-plan, .pr-benefit,
+  .cast, .cop, .dcw-card, .dcw-askbox, .dc-row, .dc-step, .lib-row, .bd-file, .bd-chap,
+  .deai-panel, .deai-editor, .deai-card, .deai-aigc, .deai-arch-panel, .deai-rec,
+  .film-create, .film-card, .prof-card, .share-card, .persona-card, .membership-card,
+  .me-report-card, .me-model-detail, .me-state, .me-rec-card, .me-chart:not(.me-chart--compact), .me-history-report,
+  .scan-report, .sr-ranking, .tr-card, .form-section, .kg-unlock-card,
+  .tadm-group, .tadm-editor, .wb-task-entry, .wr-panel, .sdc-card, .ga-onboarding,
+  .inspiration-card, .showcase-context-card
+):not(.app-layout--desktop *) {
+  background-image: var(--lg-fill);
+  border-color: var(--lg-rim);
+  box-shadow: var(--lg-edge), var(--lg-drop);
+}
+/* 大面板用卡片圆角 24 */
+html[data-ui="liquid"] :is(.deai-panel, .brainstorm-shelf, .ch-home .hb-card, .sr-ranking, .scan-report, .pr-plan, .film-create, .wb-stage, .am-panel, .st-detail) {
+  border-radius: var(--radius-lg);
+}
+
+/* 可点的卡片：悬停更亮、上浮 2px */
+html[data-ui="liquid"] :is(.hb-card, .hb-rail-card, .rl-card, .ex-card, .film-card, .lib-row, .me-rec-card, .tr-card, .persona-card, .inspiration-card) {
+  transition: box-shadow 160ms ease, transform 220ms var(--ui-ease-spring), border-color 160ms ease;
+}
+html[data-ui="liquid"] :is(.hb-rail-card, .rl-card, .ex-card, .film-card, .me-rec-card, .tr-card, .persona-card, .inspiration-card):hover {
+  transform: translateY(-2px);
+  box-shadow: var(--lg-edge), var(--lg-drop-hover);
+}
+
+/* 输入框：凹槽 well */
+html[data-ui="liquid"] :is(input[type="text"], input[type="search"], input[type="email"], input[type="password"], input[type="number"], input:not([type]), textarea, select):not(.app-layout--desktop *) {
+  background-color: var(--ui-well);
+  border-color: transparent;
+  box-shadow: var(--ui-well-edge);
+}
+html[data-ui="liquid"] :is(input[type="text"], input[type="search"], input[type="email"], input[type="password"], input[type="number"], input:not([type]), textarea):not(.app-layout--desktop *):focus {
+  background-color: var(--ui-glass-hover);
+  box-shadow: var(--ui-well-edge), 0 0 0 3px var(--accent-soft);
+}
+html[data-ui="liquid"] ::placeholder { color: var(--faint); }
+/* 写字区本身在玻璃里，不再叠凹槽（选择器带同样的 :not，特异性才压得过上面的凹槽规则） */
+html[data-ui="liquid"] :is(.cp-box, .cw-card, .dcw-askbox, .deai-editor) :is(textarea, [contenteditable="true"]):not(.app-layout--desktop *),
+html[data-ui="liquid"] :is(.cp-box, .cw-card, .dcw-askbox, .deai-editor) :is(textarea, [contenteditable="true"]):not(.app-layout--desktop *):focus,
+html[data-ui="liquid"] .app-header-language select {
+  background: transparent;
+  box-shadow: none;
+}
+
+/* 搜索框：外壳是凹槽胶囊（放图标），里面的 input 不再叠一层 */
+html[data-ui="liquid"] [class*="search"]:has(> input):not(input) {
+  border-color: transparent;
+  border-radius: var(--ui-r-ctl);
+  background: var(--ui-well);
+  box-shadow: var(--ui-well-edge);
+}
+html[data-ui="liquid"] [class*="search"]:has(> input):focus-within { background: var(--ui-glass-hover); box-shadow: var(--ui-well-edge), 0 0 0 3px var(--accent-soft); }
+html[data-ui="liquid"] [class*="search"] > input,
+html[data-ui="liquid"] [class*="search"] > input:focus { background: transparent; box-shadow: none; }
+
+/* 创作输入台：全站最重要的一块玻璃，圆角 28 */
+html[data-ui="liquid"] :is(.ch-home .cw-card, .cp-box):not(.app-layout--desktop *) {
+  border-radius: var(--radius-xl);
+  background-image: var(--lg-fill);
+  backdrop-filter: var(--lg-blur-soft);
+  -webkit-backdrop-filter: var(--lg-blur-soft);
+  transition: box-shadow 220ms ease, border-color 220ms ease;
+}
+/* 菜单展开时父级不做背景模糊：父级模糊会截断子菜单自己的模糊 */
+html[data-ui="liquid"] .ch-home .cw-card:has(.composer-selector, .cp-model-menu, .cp-menu) {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+html[data-ui="liquid"] :is(.ch-home .cw-card, .cp-box):not(.app-layout--desktop *):focus-within {
+  border-color: rgba(255, 255, 255, 0.95);
+  box-shadow: var(--lg-edge), 0 0 0 4px var(--accent-soft), var(--lg-drop-hover);
+}
+/* 玻璃里再套玻璃会发白：内层只留透明 */
+html[data-ui="liquid"] .cw-card .cp-box:not(.app-layout--desktop *),
+html[data-ui="liquid"] .ch-home .cw-card .cp-box:not(.app-layout--desktop *):focus-within {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* ── 4. 浮层玻璃 L2 / 模态 L3 ────────────────────────────────────────── */
+html[data-ui="liquid"] .app-header {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.34));
+  border-bottom: 1px solid rgba(255, 255, 255, 0.6);
+  box-shadow: 0 1px 0 rgba(26, 20, 16, 0.04), 0 10px 30px -20px rgba(48, 28, 16, 0.25);
+  backdrop-filter: var(--lg-blur-float);
+  -webkit-backdrop-filter: var(--lg-blur-float);
+}
+html[data-ui="liquid"][data-theme="dark"] .app-header {
+  background: linear-gradient(180deg, rgba(30, 26, 36, 0.66), rgba(20, 17, 24, 0.44));
+  border-bottom-color: rgba(255, 255, 255, 0.07);
+}
+
+/* 菜单、下拉、气泡、抽屉、手机底栏 */
+html[data-ui="liquid"] :is(
+  .dcr-menu, .agent-history, .composer-selector, .composer-flyout, .lib-menu, .cop-tools-menu,
+  .sb-menu, .cp-model-menu, .cp-menu, .tipbox, .app-dropdown, .app-menu, .deai-run-menu,
+  .deai-ann-pop, .sim-engine-menu, .app-nav-drawer, .ga-artifact-panel, .wb-task-panel,
+  .app-tabbar, .announce-bar, .pr-top, .ex-top, .skd-topbar, .scan-report-drawer,
+  .wb-stage.is-chapter .wb-stage-head, .so-chapter-head, .deai-chapter-header, .hb-case__close,
+  .dcw-gpop, .dcw-foot, .app-conversation-back, .wb-follow-output, .wb2-install, .kg-info,
+  .kg3d-hover-card, .kg3d-controls-hint
+) {
+  background-color: transparent;
+  background-image: var(--lg-fill-strong);
+  border-color: var(--lg-rim);
+  box-shadow: var(--lg-edge), var(--lg-drop-float);
+  backdrop-filter: var(--lg-blur-float);
+  -webkit-backdrop-filter: var(--lg-blur-float);
+}
+html[data-ui="liquid"] :is(.agent-history, .composer-selector, .composer-flyout, .lib-menu, .cop-tools-menu, .sb-menu, .cp-model-menu, .cp-menu, .app-dropdown, .app-menu, .deai-run-menu, .sim-engine-menu, .dcr-menu) {
+  border-radius: 20px;
+  animation: ui-pop-in 180ms var(--ui-ease-out);
+}
+/* 用独立的 translate / scale，不碰菜单自己用来定位的 transform */
+@keyframes ui-pop-in { from { opacity: 0; translate: 0 -4px; scale: 0.96; } }
+
+/* 模态：更实，圆角 28 */
+html[data-ui="liquid"] :is(
+  .dsb-dialog, .dcr-dialog, .dtm-dialog, .wb2-modal-box, .ch-gate-box, .sim-dialog, .sr-dialog,
+  .tr-dialog, .fgate-card, .work-delete-dialog, .onb-card, .scan-history-dialog, dialog
+) {
+  background-color: transparent;
+  background-image: var(--lg-fill-modal);
+  border: 1px solid var(--lg-rim);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--lg-edge), var(--lg-drop-modal);
+  backdrop-filter: blur(32px) saturate(1.8);
+  -webkit-backdrop-filter: blur(32px) saturate(1.8);
+}
+/* 遮罩：糊掉背后的页面，而不是盖一层灰 */
+html[data-ui="liquid"] :is(
+  .fgate-backdrop, .sim-dialog-mask, .ginfo-mask, .tr-overlay, .app-nav-mask, .onb-overlay,
+  .insp-preview-overlay, .modal-overlay, .ch-gate, .hb-case, .wb2-modal, .film-map-overlay,
+  .chat-shell[data-drawer]::after, .wb-body[data-drawer]::after
+),
+html[data-ui="liquid"] dialog::backdrop {
+  background-color: rgba(26, 20, 16, 0.18);
+  backdrop-filter: blur(6px) saturate(1.2);
+  -webkit-backdrop-filter: blur(6px) saturate(1.2);
+}
+
+/* ── 5. 按钮四变体（统一组件 Button / IconButton） ───────────────────── */
+#skoob-liquid :is(.skoob-btn, .skoob-icon-btn) {
+  border-radius: var(--ui-r-ctl);
+  border-color: transparent;
+  transition: transform 220ms var(--ui-ease-spring), box-shadow 160ms ease, background-color 160ms ease, color 160ms ease, filter 160ms ease;
+}
+#skoob-liquid .skoob-btn { gap: 6px; font-weight: 500; }
+#skoob-liquid .skoob-btn.size-sm { height: 32px; padding: 0 14px; font-size: 13px; }
+#skoob-liquid .skoob-btn.size-md { height: 40px; padding: 0 18px; font-size: 14px; }
+#skoob-liquid .skoob-btn.size-lg { height: 48px; padding: 0 24px; font-size: 15px; font-weight: 600; gap: 8px; }
+#skoob-liquid .skoob-btn.size-lg svg.lucide { width: 20px; height: 20px; }
+#skoob-liquid .skoob-icon-btn.size-xs { width: 28px; height: 28px; }
+#skoob-liquid .skoob-icon-btn.size-sm { width: 32px; height: 32px; }
+
+/* primary：焰色果冻 */
+#skoob-liquid :is(
+  .skoob-btn.is-primary, .am-btn.is-primary, .wb-foot-action.is-primary, .bd-btn.is-primary,
+  .cp-send, .idraft-go, .lib-empty-go, .ex-go, .hb-case__go, .sim-send, .sim-gate-ok, .sim-dialog-ok,
+  .scan-run, .cop-field button, .dcw-ask-input button, .deai-run-caret, .ch-home .bs-preview > button
+):not(:disabled) {
+  background: var(--ui-primary-fill);
+  border-color: transparent;
+  color: var(--on-accent);
+  font-weight: 600;
+  box-shadow: var(--ui-primary-edge);
+  text-shadow: 0 1px 0 rgba(120, 30, 0, 0.22);
+}
+#skoob-liquid :is(
+  .skoob-btn.is-primary, .am-btn.is-primary, .wb-foot-action.is-primary, .bd-btn.is-primary,
+  .cp-send, .idraft-go, .lib-empty-go, .ex-go, .hb-case__go, .sim-send, .sim-gate-ok, .sim-dialog-ok,
+  .scan-run, .cop-field button, .dcw-ask-input button, .deai-run-caret, .ch-home .bs-preview > button
+):not(:disabled):hover {
+  filter: brightness(1.06) saturate(1.05);
+  box-shadow: var(--ui-primary-edge-hover);
+}
+#skoob-liquid :is(.skoob-btn.is-primary, .cp-send, .sim-send, .scan-run, .deai-run-caret):not(:disabled):active {
+  box-shadow: var(--ui-primary-edge-press);
+}
+
+/* glass：玻璃底 */
+#skoob-liquid :is(.skoob-btn.is-secondary, .skoob-icon-btn.is-secondary) {
+  background: var(--ui-glass);
+  color: var(--text);
+  box-shadow: var(--ui-glass-edge);
+  backdrop-filter: blur(12px) saturate(1.6);
+  -webkit-backdrop-filter: blur(12px) saturate(1.6);
+}
+#skoob-liquid :is(.skoob-btn.is-secondary, .skoob-icon-btn.is-secondary):hover:not(:disabled) { background: var(--ui-glass-hover); }
+
+/* plain：无底，悬停出浅底 */
+#skoob-liquid :is(.skoob-btn.is-ghost, .skoob-icon-btn.is-ghost) { background: transparent; color: var(--muted); box-shadow: none; }
+#skoob-liquid :is(.skoob-btn.is-ghost, .skoob-icon-btn.is-ghost):hover:not(:disabled) { background: var(--ui-plain-hover); color: var(--text); }
+#skoob-liquid :is(.skoob-btn.is-ghost, .skoob-icon-btn.is-ghost):active:not(:disabled) { background: var(--ui-plain-press); }
+
+/* danger：列表里玻璃底红字；二次确认弹窗里才实底 */
+#skoob-liquid .skoob-btn.is-danger { background: var(--ui-glass); color: var(--danger); box-shadow: var(--ui-glass-edge); }
+#skoob-liquid .skoob-btn.is-danger:hover:not(:disabled) { background: var(--ui-glass-hover); filter: none; }
+#skoob-liquid :is(dialog, .work-delete-dialog, .dsb-dialog, .sim-dialog, .tr-dialog) .skoob-btn.is-danger { background: var(--danger); color: #FFFFFF; font-weight: 600; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 6px 16px -6px rgba(217, 45, 32, 0.55); }
+#skoob-liquid .skoob-icon-btn.is-danger { color: var(--danger); }
+
+/* 禁用：统一浅凹底 + 浅字，不用半透明灰块 */
+#skoob-liquid :is(.skoob-btn, .skoob-icon-btn.is-secondary, .cp-send, .idraft-go, .sim-send, .scan-run, .deai-run-caret):disabled {
+  background: var(--ui-disabled-bg);
+  color: var(--faint);
+  box-shadow: none;
+  text-shadow: none;
+  filter: none;
+  opacity: 1;
+}
+#skoob-liquid :is(.skoob-icon-btn.is-ghost):disabled { opacity: 0.4; }
+
+/* ── 6. 各页手写按钮收编 ─────────────────────────────────────────────── */
+/* 6a. glass · 32 */
+#skoob-liquid :is(
+  .agent-history-trigger, .sim-engine-trigger, .hb-refresh, .deai-arch-toggle, .pr-plan-btn, .page-refresh
+) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--ui-r-ctl);
+  background: var(--ui-glass);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: var(--ui-glass-edge);
+  transition: transform 220ms var(--ui-ease-spring), background-color 160ms ease;
+}
+#skoob-liquid :is(.agent-history-trigger, .sim-engine-trigger, .hb-refresh, .deai-arch-toggle, .pr-plan-btn, .page-refresh):hover { background: var(--ui-glass-hover); }
+#skoob-liquid .sim-engine-trigger.is-current { background: var(--accent-soft); color: var(--accent); }
+
+/* 工具条里与 md 按钮并排的刷新：同 40 高 */
+#skoob-liquid .page-refresh { min-height: 40px; padding: 0 16px; font-size: 14px; }
+
+/* 6b. plain · 圆形图标钮与行内文字钮 */
+#skoob-liquid :is(.cp-add, .hb-preview-btn, .app-bell-trigger) {
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  box-shadow: none;
+  transition: transform 220ms var(--ui-ease-spring), background-color 160ms ease, color 160ms ease;
+}
+#skoob-liquid :is(.cp-add, .hb-preview-btn, .app-bell-trigger):hover { background: var(--ui-plain-hover); color: var(--text); }
+#skoob-liquid .hb-preview-btn { width: 32px; height: 32px; }
+#skoob-liquid .cp-model {
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--ui-r-ctl);
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+#skoob-liquid .cp-model:hover { background: var(--ui-plain-hover); color: var(--text); }
+
+/* 6c. 创作输入台主按钮：md 40 胶囊 */
+#skoob-liquid .cp-send { height: 40px; min-height: 40px; padding: 0 20px; border-radius: var(--ui-r-ctl); font-size: 14px; }
+#skoob-liquid .cp-send:not(.has-label) { width: 40px; padding: 0; }
+
+/* 6d. 分体按钮（AI 检测：开始检测 + 引擎切换）：左右各半个胶囊 */
+#skoob-liquid .deai-run > .skoob-btn { border-radius: var(--ui-r-ctl) 0 0 var(--ui-r-ctl); }
+#skoob-liquid .deai-run > .deai-run-caret { height: 40px; width: 36px; border-radius: 0 var(--ui-r-ctl) var(--ui-r-ctl) 0; border-left: 1px solid rgba(255, 255, 255, 0.28); }
+
+/* 6e. 顶栏工具：账户头像正圆 40，会员入口金色胶囊 32 */
+#skoob-liquid .app-account-trigger { border-radius: 50%; background: var(--ui-glass); box-shadow: var(--ui-glass-edge); border: 0; }
+#skoob-liquid .app-member-entry { min-height: 32px; padding: 0 12px; border-radius: var(--ui-r-ctl); font-size: 13px; }
+#skoob-liquid :is(.app-header-utility, .app-header-language) { border-radius: var(--ui-r-ctl); }
+@media (min-width: 769px) {
+  #skoob-liquid .app-bell-trigger { width: 32px; height: 32px; }
+  #skoob-liquid .app-account-trigger { width: 40px; height: 40px; min-height: 40px; padding: 0; }
+}
+
+/* ── 7. 选择控件 ─────────────────────────────────────────────────────── */
+/* 7a. 分段：凹槽 + 滑动珍珠（SegmentThumb）。
+   顶部导航、"工作形式"、书库分类、设置页签、仪表盘筛选共用；新页签直接套 .page-tabs + <SegmentThumb /> */
+#skoob-liquid :is(.app-nav, .ch-home .cw-forms, .page-tabs, .library-tabs, .filter-tabs, .wb2-zones, .wb2-subtabs, .sr-boards) {
+  position: relative;
+  gap: 0;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--ui-r-ctl);
+  background: var(--ui-well);
+  box-shadow: var(--ui-well-edge);
+  backdrop-filter: blur(12px) saturate(1.4);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+}
+/* 官网壳把 .cw-forms 设成 display: contents，凹槽要它自己成盒；顶栏导航的 display 留给原样式（窄屏隐藏） */
+#skoob-liquid .ch-home .cw-forms { display: inline-flex; flex: none; }
+#skoob-liquid .skoob-seg-thumb {
+  display: block;
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 0;
+  border-radius: var(--ui-r-ctl);
+  background: var(--ui-pearl);
+  box-shadow: var(--ui-pearl-edge);
+  pointer-events: none;
+}
+#skoob-liquid .skoob-seg-thumb[data-ready] { transition: transform 260ms var(--ui-ease-thumb), width 260ms var(--ui-ease-thumb), opacity 160ms ease; }
+#skoob-liquid :is(.app-nav-link, .ch-home .cw-forms .cw-chip, .page-tabs > :is(a, button), .library-tabs > a, .filter-tabs > button, .wb2-zones > button, .wb2-subtabs > button, .sr-boards > button) {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--ui-r-ctl);
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transform: none;
+  transition: color 160ms ease, background-color 160ms ease;
+}
+#skoob-liquid :is(.app-nav-link, .ch-home .cw-forms .cw-chip, .page-tabs > :is(a, button), .library-tabs > a, .filter-tabs > button, .wb2-zones > button, .wb2-subtabs > button, .sr-boards > button):hover:not(.is-active, .is-on) { color: var(--text); background: var(--ui-plain-hover); transform: none; }
+#skoob-liquid :is(.app-nav-link.is-active, .ch-home .cw-forms .cw-chip.is-on, .page-tabs > .is-on, .library-tabs > .is-active, .filter-tabs > .is-active, .wb2-zones > .is-on, .wb2-subtabs > .is-on, .sr-boards > [aria-pressed="true"]) {
+  color: var(--text);
+  font-weight: 600;
+  background: transparent;
+  box-shadow: none;
+}
+#skoob-liquid .ch-home .cw-forms .cw-chip svg { color: inherit; }
+#skoob-liquid .ch-home .cw-forms .cw-chip.is-on svg { color: var(--accent-deep); }
+/* 珍珠还没就位（首帧、经典外观切过来）时，当前项自己先垫一颗 */
+#skoob-liquid :is(.app-nav, .ch-home .cw-forms, .page-tabs, .library-tabs, .filter-tabs, .wb2-zones, .wb2-subtabs, .sr-boards):not(:has(.skoob-seg-thumb[data-ready])) :is(.app-nav-link.is-active, .cw-chip.is-on, .page-tabs > .is-on, .library-tabs > .is-active, .filter-tabs > .is-active, .wb2-zones > .is-on, .wb2-subtabs > .is-on, .sr-boards > [aria-pressed="true"]) {
+  background: var(--ui-pearl);
+  box-shadow: var(--ui-pearl-edge);
+}
+/* 与分段并排的"天工封面"是路由入口，不是分段项：glass 胶囊，高度对齐凹槽 44 */
+#skoob-liquid .ch-home .cw-tool {
+  height: 44px;
+  min-height: 44px;
+  padding: 0 18px;
+  gap: 6px;
+  border: 0;
+  border-radius: var(--ui-r-ctl);
+  background: var(--ui-glass);
+  color: var(--text);
+  font-size: 14px;
+  box-shadow: var(--ui-glass-edge);
+}
+#skoob-liquid .ch-home .cw-tool svg { color: var(--muted); }
+
+/* 7b. 筛选胶囊：Chip 组件 + 各页手写的同类 */
+#skoob-liquid :is(
+  .skoob-chip, .deai-sample-chip, .cp-chip, .sb-chip, .cc-chip, .fgate-chip, .deai-filter-chip,
+  .wb2-chips button, .page-tabs > button, .hb-cat
+) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--ui-r-ctl);
+  background: var(--ui-chip);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: inset 0 0 0 1px var(--ui-chip-line);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition: background-color 160ms ease, color 160ms ease, box-shadow 160ms ease, transform 220ms var(--ui-ease-spring);
+}
+#skoob-liquid :is(.skoob-chip, .deai-sample-chip, .cp-chip, .sb-chip, .cc-chip, .fgate-chip, .deai-filter-chip, .wb2-chips button, .hb-cat, .wb2-grow):hover {
+  color: var(--text);
+  background: var(--ui-glass-hover);
+}
+#skoob-liquid :is(
+  .skoob-chip[aria-pressed="true"], .cp-chip.is-on, .sb-chip.is-on, .cc-chip.is-on, .fgate-chip.is-on,
+  .deai-filter-chip.is-on, .wb2-chips button.is-on, .hb-cat.is-on, .wb2-grow.is-on, .wb2-grow[aria-pressed="true"]
+) {
+  color: var(--accent-deep);
+  background: var(--accent-soft);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+#skoob-liquid .skoob-chip-count { color: var(--faint); opacity: 1; }
+#skoob-liquid .skoob-chip[aria-pressed="true"] .skoob-chip-count { color: var(--accent-deep); opacity: 0.75; }
+#skoob-liquid .hb-cats { display: flex; gap: 8px; border: 0; }
+#skoob-liquid .hb-cat::after { display: none; }
+
+/* 7c. 能力入口：唯一允许出现类别色的地方——只进 24px 图标底片 */
+#skoob-liquid .ch-home .ch-tab {
+  --cap-hue: #FF6A2B;
+  --cap-glyph: #C2410C;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 16px 0 8px;
+  border: 0;
+  border-radius: var(--ui-r-ctl);
+  background: var(--ui-glass);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  box-shadow: var(--ui-glass-edge);
+  backdrop-filter: blur(12px) saturate(1.6);
+  -webkit-backdrop-filter: blur(12px) saturate(1.6);
+  transition: transform 220ms var(--ui-ease-spring), background-color 160ms ease, box-shadow 160ms ease;
+}
+#skoob-liquid .ch-home .ch-tab[data-tab="scan"]  { --cap-hue: #3B82F6; --cap-glyph: #1D4ED8; }
+#skoob-liquid .ch-home .ch-tab[data-tab="eval"]  { --cap-hue: #8B5CF6; --cap-glyph: #6D28D9; }
+#skoob-liquid .ch-home .ch-tab[data-tab="book"]  { --cap-hue: #14B8A6; --cap-glyph: #0F766E; }
+#skoob-liquid .ch-home .ch-tab[data-tab="agent"] { --cap-hue: #F43F5E; --cap-glyph: #BE123C; }
+#skoob-liquid .ch-home .ch-tab[data-tab="genre"] { --cap-hue: #F59E0B; --cap-glyph: #B45309; }
+#skoob-liquid .ch-home .ch-tab .ch-dot { display: none; }
+#skoob-liquid .ch-home .ch-tab svg.lucide {
+  box-sizing: content-box;
+  width: 16px;
+  height: 16px;
+  padding: 4px;
+  border-radius: 8px;
+  color: var(--cap-glyph);
+  background: linear-gradient(150deg, color-mix(in srgb, var(--cap-hue) 24%, #FFFFFF), color-mix(in srgb, var(--cap-hue) 10%, #FFFFFF));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), inset 0 0 0 1px color-mix(in srgb, var(--cap-hue) 18%, transparent);
+}
+#skoob-liquid .ch-home .ch-tab:hover { background: var(--ui-glass-hover); }
+/* 当前选中：焰色实底，底片变成白色半透 */
+#skoob-liquid .ch-home .ch-tab[aria-pressed="true"],
+#skoob-liquid .ch-home .ch-tab[data-tab="scan"][aria-pressed="true"] {
+  background: var(--ui-primary-fill);
+  color: var(--on-accent);
+  font-weight: 600;
+  box-shadow: var(--ui-primary-edge);
+  text-shadow: 0 1px 0 rgba(120, 30, 0, 0.22);
+}
+#skoob-liquid .ch-home .ch-tab[aria-pressed="true"] svg.lucide {
+  color: #FFFFFF;
+  background: rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+#skoob-liquid[data-theme="dark"] .ch-home .ch-tab:not([aria-pressed="true"]) svg.lucide {
+  color: color-mix(in srgb, var(--cap-hue) 70%, #FFFFFF);
+  background: color-mix(in srgb, var(--cap-hue) 18%, transparent);
+  box-shadow: none;
+}
+
+/* ── 8. 动作与焦点 ───────────────────────────────────────────────────── */
+/* 按下 0.97，90ms 进；松开由各控件的 220ms 回弹曲线带回 */
+#skoob-liquid :is(button, a[role="button"], .skoob-btn, .ch-tab, .cw-tool):not(:disabled):active {
+  transform: scale(0.97);
+  transition-duration: 90ms;
+  transition-timing-function: ease-out;
+}
+#skoob-liquid :is(.app-nav-link, .cw-forms .cw-chip, .page-tabs > *, .library-tabs > a, .filter-tabs > button, .wb2-zones > button, .wb2-subtabs > button, .sr-boards > button):active { transform: none; }
+#skoob-liquid :is(.page-tabs, .library-tabs, .filter-tabs, .wb2-zones, .wb2-subtabs, .sr-boards) { flex: none; width: fit-content; max-width: 100%; overflow-x: auto; scrollbar-width: none; border-bottom: 0; }
+#skoob-liquid :is(.page-tabs > *, .library-tabs > a, .wb2-subtabs > button)::after { display: none; }
+#skoob-liquid ::selection { background: rgba(240, 83, 28, 0.22); }
+#skoob-liquid :focus-visible { outline: 2px solid rgba(240, 83, 28, 0.55); outline-offset: 2px; }
+/* 输入框聚焦一律有焦点态（文本框总匹配 :focus-visible），不再叠一圈描边；
+   创作输入台由外层卡片的柔光表示聚焦 */
+#skoob-liquid :is(textarea, input, [contenteditable="true"]):focus-visible { outline: none; }
+
+/* ── 9. 降级 ─────────────────────────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  html[data-ui="liquid"]::before { animation: none; }
+  html[data-ui="liquid"] :is(button, a[role="button"], .skoob-btn, .ch-tab, .cw-tool):active { transform: none; }
+  html[data-ui="liquid"] :is(.hb-rail-card, .rl-card, .ex-card, .film-card, .me-rec-card, .tr-card, .persona-card, .inspiration-card):hover { transform: none; }
+  html[data-ui="liquid"] .skoob-seg-thumb[data-ready] { transition: none; }
+  html[data-ui="liquid"] :is(.agent-history, .composer-selector, .composer-flyout, .lib-menu, .cop-tools-menu, .sb-menu, .cp-model-menu, .cp-menu, .app-dropdown, .app-menu, .deai-run-menu, .sim-engine-menu, .dcr-menu) { animation: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  html[data-ui="liquid"] * { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+}

@@ -1,0 +1,8 @@
+numpy==2.4.4
+scikit-learn==1.8.0
+joblib==1.5.3
+torch==2.11.0
+transformers==5.8.0
+huggingface-hub==1.14.0
+peft==0.18.1
+accelerate==1.15.0

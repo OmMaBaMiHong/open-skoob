@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>焚诀</title>
+<style>
+  :root { --paper: #f7f3ee; --ink: #2b2620; --muted: #8a8177; --ember: #e2531d; }
+  @media (prefers-color-scheme: dark) { :root { --paper: #1c1916; --ink: #f1ebe4; --muted: #9a9087; } }
+  html, body { height: 100%; margin: 0; }
+  body { display: grid; place-items: center; background: var(--paper); color: var(--ink);
+    font: 400 15px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  main { text-align: center; max-width: 420px; padding: 0 24px; }
+  h1 { font-size: 22px; font-weight: 500; margin: 0 0 8px; }
+  p { color: var(--muted); margin: 0; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ember); margin-right: 8px;
+    animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  @media (prefers-reduced-motion: reduce) { .dot { animation: none; } }
+</style>
+</head>
+<body>
+<main>
+  <h1><span class="dot"></span>焚诀正在启动</h1>
+  <p id="status">正在准备本地书库与知识图谱，首次启动需要一点时间。</p>
+</main>
+</body>
+</html>

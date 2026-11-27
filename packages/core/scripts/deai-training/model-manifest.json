@@ -1,0 +1,15 @@
+{
+  "modelId": "Qwen/Qwen2.5-7B",
+  "revision": "d149729398750b98c0af14eb82c78cfe92750796",
+  "license": "Apache-2.0",
+  "source": "https://huggingface.co/Qwen/Qwen2.5-7B",
+  "role": "research candidate; never automatically promoted to production",
+  "dataset": {
+    "id": "NLP2CT/NLPCC-2025-Task1",
+    "revision": "8496a447b432aac1801041d4b543cd6b863c4c56",
+    "source": "https://github.com/NLP2CT/NLPCC-2025-Task1",
+    "rightsStatus": "research-only-commercial-unresolved",
+    "license": "No explicit commercial dataset license found in repository root",
+    "missingMetadata": ["authorId", "bookId", "promptFamily", "parentId"]
+  }
+}

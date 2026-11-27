@@ -1,0 +1,17 @@
+{
+  "id": "golden-three-chapters",
+  "type": "skill",
+  "name": "黄金三章",
+  "version": "1.0.0",
+  "description": "写书侧前三章纪律的能力库形态：前三章决定一本书的生死，逐章落实冲突、人设、金手指与章末钩子，并按平台调节节奏。",
+  "author": "Skoob",
+  "category": "writing-craft",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "0e0f7af7f74a499bb5453c1fb71fdde685664f552eed0e320caa5ce6d6df6444"
+  }
+}

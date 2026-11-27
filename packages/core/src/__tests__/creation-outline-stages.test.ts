@@ -1,0 +1,24 @@
+import { beforeEach, expect, it, vi } from 'vitest';
+import { CreationFoundationAgent, type CreationFoundationAgentContext } from '../agents/creation-foundation.js';
+import { chatCompletion } from '../llm/provider.js';
+import { __resetBookPersistence, getBookPersistence } from '../state/book-persistence.js';
+vi.mock('../llm/provider.js',async original=>({...await original<typeof import('../llm/provider.js')>(),chatCompletion:vi.fn()}));
+vi.mock('../creation-loop/skill-assembly.js',async original=>({...await original<typeof import('../creation-loop/skill-assembly.js')>(),getStepSkillProtocol:vi.fn().mockResolvedValue({markdown:'总纲规划故事方向和循环概念。'})}));
+beforeEach(()=>{__resetBookPersistence();vi.mocked(chatCompletion).mockReset();});
+it('resumes the saved summary after an archive failure without expanding chapter detail',async()=>{
+ const input={bookId:'summary-recovery',strategy:'fast',platform:'tomato',language:'zh',inspiration:'旧城寻人',genreId:'horror',style:'克制',templateIds:[],targetChapters:30,chapterWordCount:2000};
+ const summary={storyOverview:'主角进入旧城寻人，查明规则来源后救出失踪者。',bigCycles:[{title:'旧城',goal:'破局',smallCycles:[{title:'破门',goal:'打开城门',setting:'城门只在夜间出现'},{title:'守城',goal:'保护失踪者'}]}],entities:[{name:'旧城',type:'地点',description:'受契约约束的城市'}]};
+ vi.mocked(chatCompletion).mockResolvedValue({content:JSON.stringify(summary),usage:{promptTokens:1,completionTokens:1,totalTokens:2}});
+ const agent=new CreationFoundationAgent({model:'test',client:{},projectRoot:'/tmp',skills:{}} as CreationFoundationAgentContext);
+ vi.spyOn(agent as never,'buildCommonContext' as never).mockResolvedValue({input,text:'旧城'} as never);
+ const characters=vi.spyOn(agent,'generateCharacters').mockRejectedValueOnce(new Error('角色阶段失败')).mockResolvedValue({output:{roles:[{name:'旧城',tier:'minor',content:'旧城档案：受契约约束，只在夜间开放。'}]},usage:{tokens:1,costUsd:0}});
+ const request={input,signal:new AbortController().signal,worldview:{storyFrame:'旧城',bookRules:'城门只在夜间开放'},titleSynopsis:{title:'旧城',synopsis:'寻人'}};
+ await expect(agent.generateOutline(request)).rejects.toThrow('角色阶段失败');
+ const calls=vi.mocked(chatCompletion).mock.calls.length;
+ const result=await agent.generateOutline(request);
+ expect(chatCompletion).toHaveBeenCalledTimes(calls);expect(characters).toHaveBeenCalledTimes(2);
+ expect(result.output.volumeMap).toContain('城门只在夜间出现');
+ expect(result.output.bigCycles?.[0]).toMatchObject({smallCycles:[{title:'破门',goal:'打开城门'},{title:'守城',goal:'保护失踪者'}]});
+ expect(result.output.roles?.[0].name).toBe('旧城');
+ expect((await getBookPersistence().listFiles(input.bookId)).some(p=>p.includes('summary-v1'))).toBe(true);
+});

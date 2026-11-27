@@ -1,0 +1,17 @@
+{
+  "id": "face-slapping",
+  "type": "template",
+  "name": "Face Slapping",
+  "version": "1.0.0",
+  "description": "流派模板：Face Slapping",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "face-slapping.md"
+  ],
+  "sha256": {
+    "face-slapping.md": "964a792942a1771dd8484234f8e750d4c7de719c4a66b56e2bb75313f4d9efe5"
+  }
+}

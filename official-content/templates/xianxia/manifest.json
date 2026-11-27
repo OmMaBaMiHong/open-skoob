@@ -1,0 +1,17 @@
+{
+  "id": "xianxia",
+  "type": "template",
+  "name": "Xianxia",
+  "version": "1.0.0",
+  "description": "流派模板：Xianxia",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "xianxia.md"
+  ],
+  "sha256": {
+    "xianxia.md": "894606e832dda474205cd82ec0d1e7cfe1ae25cba9fdadbf08988a03b471d335"
+  }
+}

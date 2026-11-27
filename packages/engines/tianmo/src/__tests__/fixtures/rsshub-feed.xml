@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Skoob captured RSS contract</title>
+    <link>https://rsshub.example.invalid/novel/ranking</link>
+    <description>Sanitized fixture derived from the RSS 2.0 contract.</description>
+    <item>
+      <guid>rss-item-001</guid>
+      <title>热点样本甲</title>
+      <link>https://source.example.invalid/items/1</link>
+      <description>用于固定 RSS 字段与时间解析。</description>
+      <pubDate>Sat, 25 Jul 2026 01:00:00 GMT</pubDate>
+    </item>
+  </channel>
+</rss>

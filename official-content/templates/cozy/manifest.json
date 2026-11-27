@@ -1,0 +1,17 @@
+{
+  "id": "cozy",
+  "type": "template",
+  "name": "Cozy",
+  "version": "1.0.0",
+  "description": "流派模板：Cozy",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "cozy.md"
+  ],
+  "sha256": {
+    "cozy.md": "b9fdcfcc577b612ca2e582b32e9a0bc39d969d3ce6d944c31bc7b494754240af"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "id": "cultivation",
+  "type": "template",
+  "name": "Cultivation",
+  "version": "1.0.0",
+  "description": "流派模板：Cultivation",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "cultivation.md"
+  ],
+  "sha256": {
+    "cultivation.md": "1bf317efe1117cfab362b90064d4f31634b23aafc440067c91156fe909200fbb"
+  }
+}

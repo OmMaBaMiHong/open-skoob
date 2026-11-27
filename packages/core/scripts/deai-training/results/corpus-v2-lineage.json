@@ -1,0 +1,61 @@
+{
+  "version": "deai-corpus-v2-official-lineage",
+  "source": {
+    "id": "NLP2CT/NLPCC-2025-Task1",
+    "revision": "8496a447b432aac1801041d4b543cd6b863c4c56",
+    "source": "https://github.com/NLP2CT/NLPCC-2025-Task1",
+    "rightsStatus": "research-only-commercial-unresolved",
+    "license": "No explicit commercial dataset license found in repository root",
+    "missingMetadata": [
+      "authorId",
+      "bookId",
+      "promptFamily",
+      "parentId"
+    ]
+  },
+  "inputHashes": {
+    "train.json": "d8059a6c1673ddeb44e535867d6e1eb0013d39b5a6c341eaf2fa8122ab9ad838",
+    "dev.json": "716393b915f0a19d6d3a60dc35dfd5684642de95ff467a1893d1e9c089b25c7c",
+    "test_with_label.json": "41aff290f20d8cd55dd400abf71b6269858561b85db2c8eda12b025ccf47ba7d"
+  },
+  "inputRows": 46200,
+  "retainedRows": 45866,
+  "nearDuplicatePairs": 4618,
+  "quarantineReasons": {
+    "within-train-exact-duplicate": 244,
+    "cross-official-split-connected-group": 90
+  },
+  "splits": {
+    "train": {
+      "rows": 25875,
+      "human": 6345,
+      "ai": 19530,
+      "groups": 6305
+    },
+    "calibration": {
+      "rows": 6221,
+      "human": 1515,
+      "ai": 4706,
+      "groups": 1504
+    },
+    "validation": {
+      "rows": 2786,
+      "human": 1086,
+      "ai": 1700,
+      "groups": 2783
+    },
+    "test": {
+      "rows": 10984,
+      "human": 5485,
+      "ai": 5499,
+      "groups": 3996
+    }
+  },
+  "limitations": [
+    "Author/book/prompt identifiers unavailable; independence is not certified",
+    "Near-duplicate retrieval is approximate and does not detect all paraphrases",
+    "Official evaluation rows with cross-split leakage are quarantined; metrics are on filtered corpus",
+    "Research benchmark is not representative of modern authorized novels"
+  ],
+  "commercialRelease": "blocked"
+}

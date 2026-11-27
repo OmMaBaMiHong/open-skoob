@@ -1,0 +1,17 @@
+{
+  "id": "litrpg",
+  "type": "template",
+  "name": "Litrpg",
+  "version": "1.0.0",
+  "description": "流派模板：Litrpg",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "litrpg.md"
+  ],
+  "sha256": {
+    "litrpg.md": "b0ba3c7f98fcfd446979ba23e11ee41f4db3bd75ee98eb556222c8d57e0922f8"
+  }
+}

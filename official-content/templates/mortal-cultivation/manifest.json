@@ -1,0 +1,17 @@
+{
+  "id": "mortal-cultivation",
+  "type": "template",
+  "name": "Mortal Cultivation",
+  "version": "1.0.0",
+  "description": "流派模板：Mortal Cultivation",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "mortal-cultivation.md"
+  ],
+  "sha256": {
+    "mortal-cultivation.md": "5a7da9b026e158ef8b879f0dd1c339166ca5aa06a2c44cf2b6f9ae3456b952ac"
+  }
+}

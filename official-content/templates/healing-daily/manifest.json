@@ -1,0 +1,17 @@
+{
+  "id": "healing-daily",
+  "type": "template",
+  "name": "Healing Daily",
+  "version": "1.0.0",
+  "description": "流派模板：Healing Daily",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "healing-daily.md"
+  ],
+  "sha256": {
+    "healing-daily.md": "78b27d67b06fa18e898ad18ab85120eb508001ab0f4551f141b61d552557affa"
+  }
+}

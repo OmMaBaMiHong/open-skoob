@@ -1,0 +1,17 @@
+{
+  "id": "shenhao-flow",
+  "type": "template",
+  "name": "Shenhao Flow",
+  "version": "1.0.0",
+  "description": "流派模板：Shenhao Flow",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "shenhao-flow.md"
+  ],
+  "sha256": {
+    "shenhao-flow.md": "a0e22d5fe5d2a07c34b17f923ee67def643e16ec41bc41bd540dd3a36f2cad26"
+  }
+}

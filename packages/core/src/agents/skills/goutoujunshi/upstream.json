@@ -1,0 +1,247 @@
+{
+  "repository": "https://github.com/shengjidaguai-china/goutoujunshi-jev-chat",
+  "commit": "fcd71c6c4fb38254f9d4184b27a3fda0a5ebb8f9",
+  "license": "MIT",
+  "files": [
+    {
+      "path": "LICENSE",
+      "sha256": "f336b7d0101d93b47ec1964aaf3c4ab12dc582638be9501fc883801a51ed0367",
+      "bytes": 1065
+    },
+    {
+      "path": "SKILL.md",
+      "sha256": "809db05e07087208ab2def3d8849db27f5ca2749f96a2978754a6364cf3e328f",
+      "bytes": 10229
+    },
+    {
+      "path": "agents/openai.yaml",
+      "sha256": "ee51fe0998e7785b61268ac0f3e76699507efd0bdb63cc4ca735c686db531d06",
+      "bytes": 252
+    },
+    {
+      "path": "references/knowledge/01-证据分级与内容边界.md",
+      "sha256": "9b28d1598a253837f43ab133cdb936084a6d20818e5a5d9b27cfcfe14c4fdbeb",
+      "bytes": 4203
+    },
+    {
+      "path": "references/knowledge/02-亲密关系心理学总论.md",
+      "sha256": "791950799de076ce622dca85c6d67a3ac80715c2ca138e3b2ac035dd906181d5",
+      "bytes": 5765
+    },
+    {
+      "path": "references/knowledge/03-依恋理论与情绪调节.md",
+      "sha256": "3a23188ca0f199676a3aa8908562457f1aee59d244fb00fe0e3780b98f689f24",
+      "bytes": 3600
+    },
+    {
+      "path": "references/knowledge/04-MBTI人格与匹配.md",
+      "sha256": "be50295d2e944894a9dd5b3715352b754e2420508e58000255e47c12862f8ac9",
+      "bytes": 3994
+    },
+    {
+      "path": "references/knowledge/05-PUA操控与伦理替代.md",
+      "sha256": "ea7664289c27c6fcb0ef709583ee10b0b6c0954c4f220a00f665eb74b4529cfb",
+      "bytes": 5232
+    },
+    {
+      "path": "references/knowledge/06-吸引约会与关系启动.md",
+      "sha256": "27168cba7b73b128e6db6b860dde92ea52a9cfe6ff0cfbcde78c1be25500b825",
+      "bytes": 4691
+    },
+    {
+      "path": "references/knowledge/07-沟通冲突与修复.md",
+      "sha256": "440fadf71455dac36fbe291bffa2246e035f5dd0d9d7167cd9a129443375828b",
+      "bytes": 4471
+    },
+    {
+      "path": "references/knowledge/08-同意边界性与亲密.md",
+      "sha256": "51688890c32a4f134f770d09c210e39361c50fa3753119836fd41b2d5b17c9b4",
+      "bytes": 4037
+    },
+    {
+      "path": "references/knowledge/09-在线约会与数字关系.md",
+      "sha256": "8c46faff08e601591e12c92df99a0d224b3440a2586660ce70f36ae79479d9d5",
+      "bytes": 6488
+    },
+    {
+      "path": "references/knowledge/10-恋爱哲学.md",
+      "sha256": "701cf03203d3544e059e7d463167b9cec3914f5fce2ed35af6c416cc80812120",
+      "bytes": 4633
+    },
+    {
+      "path": "references/knowledge/11-婚姻家庭与生命周期.md",
+      "sha256": "644755f2e98ca18bd26e86cd8845fecf43cc122c16e5756ebc3166cb8bd7de6c",
+      "bytes": 4657
+    },
+    {
+      "path": "references/knowledge/12-金钱家务育儿与双方家庭.md",
+      "sha256": "9395c909149b552fbd860f57b11cc1a6175d9e2d9518220cf660c38ca7da362c",
+      "bytes": 4556
+    },
+    {
+      "path": "references/knowledge/13-现代婚姻变迁史.md",
+      "sha256": "9e451325d546669c9fc7e48e56396940b5a86b7e8efba82fad16dac8dd0508db",
+      "bytes": 5143
+    },
+    {
+      "path": "references/knowledge/14-社会发展与家庭变迁.md",
+      "sha256": "52d2928577f4c69458c03ac4aa0991749b5eaf7c5a4d860b0b458caa60d184e8",
+      "bytes": 5238
+    },
+    {
+      "path": "references/knowledge/15-分手背叛与关系修复.md",
+      "sha256": "95532db79ce3119774956f2c2f8cfccde1a84c35c15f5963057389ad6cec1f05",
+      "bytes": 4475
+    },
+    {
+      "path": "references/knowledge/16-多元关系与反刻板印象.md",
+      "sha256": "8276f70a42d3dccb53c9015b2519761eec3743e696f7572e2c6d8d60b77dc446",
+      "bytes": 4385
+    },
+    {
+      "path": "references/knowledge/17-中国法律安全与危机转介.md",
+      "sha256": "d8a34ca0b20c14e2b7c996c4bcb2cb7774cb94bc99660b66262a95d5aa5ec9c8",
+      "bytes": 5372
+    },
+    {
+      "path": "references/knowledge/18-实用练习与对话卡.md",
+      "sha256": "b4040cf5de8fd505380518df8982e92d140954d05bc5c305694a7212630e69a7",
+      "bytes": 4569
+    },
+    {
+      "path": "references/knowledge/19-核心书单与论文索引.md",
+      "sha256": "cd968abfc85d5812c26c5aca50a5a075e92db1c1c99574e7df6e214758d77605",
+      "bytes": 7153
+    },
+    {
+      "path": "references/knowledge/20-经典社交体系的机制、证据与风险边界.md",
+      "sha256": "9f61db17ef76314b51ac077a908923ab7b379a2d819b040c67fa3e9ed7251faa",
+      "bytes": 9435
+    },
+    {
+      "path": "references/practical/00-导读与使用分级.md",
+      "sha256": "4403632c5f655eb9d7cf59032dfe202ae90512e6cbf3721c19e5cb4855802c8f",
+      "bytes": 5658
+    },
+    {
+      "path": "references/practical/ChatLab聊天记录分析适配.md",
+      "sha256": "ab331bec127adb224b00e162ccd43d6605cf9a63bd62079a04da6cb6faf9f5d5",
+      "bytes": 4236
+    },
+    {
+      "path": "references/practical/万能吵架技巧：理性冲突处理指南.md",
+      "sha256": "ea8305e07aa5a4c58b3e15ce28950a6cc8da4862704aae70a4483f4639fa0a5e",
+      "bytes": 6616
+    },
+    {
+      "path": "references/practical/万能夸人的话术技巧：真诚认可的实用指南.md",
+      "sha256": "fca5a133a09588de697883792e8024d6effd7dd229d41956b0542101242f2d77",
+      "bytes": 11278
+    },
+    {
+      "path": "references/practical/为他人提供情绪价值：温暖且有效的回应指南.md",
+      "sha256": "565c7b4b9e27993a92de6339e403f9f82ededa87dc1e205d4602742ad6693c8b",
+      "bytes": 12247
+    },
+    {
+      "path": "references/practical/主动表达、第一次见面与自然接触.md",
+      "sha256": "bd52dec6e84d0e986b5c56edd1320e23254d48d00be5dc249a555063d071abff",
+      "bytes": 6657
+    },
+    {
+      "path": "references/practical/公开表达案例的伦理转译.md",
+      "sha256": "16e6f5b89cf682581d671bc09d181483549ad5135d14c93ae61db18e69bd62df",
+      "bytes": 2390
+    },
+    {
+      "path": "references/practical/关系投入失衡：互惠判断、降级投入与退出决策.md",
+      "sha256": "4e724e9a5b272ad1a6833ddbb9d84eeb86c3b2e395e5f241d90f8655930c77c3",
+      "bytes": 6808
+    },
+    {
+      "path": "references/practical/化解尴尬：轻松救场的实用指南.md",
+      "sha256": "e87b3e90c1c3fbe17708d1b7bcc43549f8d042d7653c7fd48d7dbb5b0b7c5fcb",
+      "bytes": 10460
+    },
+    {
+      "path": "references/practical/场景感、松弛感与社交校准：从接话到关系推进.md",
+      "sha256": "01864b3713a8b25bd310a3678b44d2e937ce3a2817c381090d8ba71ab534c4d5",
+      "bytes": 7013
+    },
+    {
+      "path": "references/practical/实战话术编排器：从一句回复到后续分支.md",
+      "sha256": "1891c20d1ed85d93ffb0357e0f72ae7e2efcd349da9365f42f900970fe96290b",
+      "bytes": 9852
+    },
+    {
+      "path": "references/practical/巧妙接话技巧：让沟通更流畅的实用指南.md",
+      "sha256": "62c4a2e3d479e1e41fbeb34d7dda7d477c742bf172fd67567ea1af53ee5b71f5",
+      "bytes": 10732
+    },
+    {
+      "path": "references/practical/废话文学回复指南：轻松应对各类场景.md",
+      "sha256": "e3bffac19601217721aa2dec00c725a7b49240d71d95136c4e3ce6756d884b2d",
+      "bytes": 7602
+    },
+    {
+      "path": "references/practical/托人办事的高效话术指南.md",
+      "sha256": "dc07cde003b5a9b0993d27086fa1bcada85d1ff689a977a60af20c5d96523191",
+      "bytes": 7540
+    },
+    {
+      "path": "references/practical/提升表达逻辑性：从混乱到清晰的实用指南.md",
+      "sha256": "b373c5ce25a3759ffc80830bf7b4cd877a0dca01320fcaedfd54e364b17db67a",
+      "bytes": 13162
+    },
+    {
+      "path": "references/practical/提高气场：从内到外的力量感塑造指南.md",
+      "sha256": "cd3121d022a6fde3876725a29e66f5f7ada0f68e4d02177a4eb625c2c265fa21",
+      "bytes": 9708
+    },
+    {
+      "path": "references/practical/有效拓展人脉：从建立到维护的实用指南.md",
+      "sha256": "3089417510bc969716cb9acf047514e2a2ed3929306ffc2572eef90d19cbd702",
+      "bytes": 11114
+    },
+    {
+      "path": "references/practical/桌面OCR对话接入.md",
+      "sha256": "1a5b4cb11b238a20dbc69296de9165c2f30fbdd1c0774de260959da87bf708a4",
+      "bytes": 1913
+    },
+    {
+      "path": "references/practical/聊天化被动为主动：引导互动的实用指南.md",
+      "sha256": "bf18a460fc97ac45d14abeaf6a84f92b7c8f9afaaee914f30bb1fd162f96a585",
+      "bytes": 12283
+    },
+    {
+      "path": "references/practical/自然流、内在状态与结构化互动：伦理能力转译.md",
+      "sha256": "9e5ed2c2cdef61de8ca62d8d04f4e4c2fb23854d31d8bba01afc136d30f228ed",
+      "bytes": 7055
+    },
+    {
+      "path": "references/practical/获得领导青睐：从价值匹配到信任建立的实用指南.md",
+      "sha256": "0eacd563a3531401a6361c52878c74bb2a1473e9c68dc6e603fa721ed9840118",
+      "bytes": 9328
+    },
+    {
+      "path": "references/practical/被孤立如何破局：从自我调适到建立连接的实用指南.md",
+      "sha256": "573bce0c441fb605c255073b8c50d5e6f21106e6f1015742c0ce6544d7617365",
+      "bytes": 9687
+    },
+    {
+      "path": "references/practical/长期记忆与关系档案.md",
+      "sha256": "e13141a4700e3c9788ba6a2bb68abf59b80416de418549a32a4428de78435bf2",
+      "bytes": 5606
+    },
+    {
+      "path": "references/practical/高情商拒绝他人：体面护边界的实用指南.md",
+      "sha256": "d34c76a00cd07d8337065f327b154483882b7d1787297aa52fe791aab300872b",
+      "bytes": 13089
+    },
+    {
+      "path": "scripts/memory_store.py",
+      "sha256": "dde4c38488d232a35e2bff6897885edb9df097f92ac12ee38c3a79e9778a5ca5",
+      "bytes": 23204
+    }
+  ]
+}

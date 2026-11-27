@@ -1,0 +1,17 @@
+{
+  "id": "simulator-flow",
+  "type": "template",
+  "name": "Simulator Flow",
+  "version": "1.0.0",
+  "description": "流派模板：Simulator Flow",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "simulator-flow.md"
+  ],
+  "sha256": {
+    "simulator-flow.md": "4c6eef1f499ad1701e2066321ca4329ea17548c350b8062f65acfd225b5596ad"
+  }
+}

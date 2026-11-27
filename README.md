@@ -1,317 +1,82 @@
-![焚诀 Skoob 创作工作台：一个小说智能体 · 四大引擎](docs/assets/hero-home.png)
+# 焚诀 (Burn Art) · Skoob
 
+焚诀（Burn Art，项目代号 Skoob）是小说领域的 Agent 与持续积累的知识库。四大引擎共同服务创作：天魔负责灵感，天王负责拆解与知识模板，天衍负责世界仿真，天工提供 AI 生图、小说封面、AI 检测与改写等工具。
 
+核心要求：**每一个生成或提取的设定，都成为带档案的智能体**，只有详细程度不同。设定既服务本书，也可在获得权限后供其他作品召唤参考。
 
-![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial-8b5f29?style=flat-square)
+本仓库从 pi-monorepo 中的 TiMo 产品独立抽取而来，可独立部署，通过 npm 引用 PI 生态包。开源版聚焦小说创作链路（含互动影游与桌面客户端）；剧本、短剧与漫剧制作不在开源范围。
 
-## 这是什么
+## 能力
 
-焚诀 Skoob 是一个面向长篇与连载网文的 **AI 多智能体创作工作室**。它不是让一个 AI 从头编到尾，而是让一队各有分工的智能体，像专业编辑部一样接力创作：规划、执笔、审校、修订，每一环都有专门的智能体负责、校验与交接。
+- 六步创作：意图卡 → 世界观生成 → 书名与简介 → 全书大纲 → 卷与循环 → 章节正文
+- 长大纲先骨架后细化，分批校验、检查点保存和恢复；快速直出也保留创作编排
+- 天王拆书、知识检索、多步骤多模板、风格组合与策略路由
+- 设定档案、实体关系、天衍仿真与按需知识参考
+- 小说聊天、引导、剧场与独立互动影游入口
+- 桌面客户端在本机运行整套后端（见 [客户端说明](packages/desktop/README.md)）
+- 支付、订单和余额由中转站维护
 
-围绕作者最常遇到的**卡文、AI 味、拆书与写书**问题，把灵感、知识积累和正文创作连接起来。一本书留下的不只是正文，还有世界规则、实体关系与可参考的设定档案。
+“有实现”与“整条链路已通过上线验收”不同，状态以对应专题和注明版本的验收记录为准。
 
-这个仓库是它的**完整创作工作台**：前端、可独立运行的本地后端、六步创作流水线与多智能体编排。配置自己的模型后即可开始创作，四大引擎通过官方云端 API 持续提供完整能力。
+## 包结构
 
-## 怎么使用
+- packages/core — 创作引擎（@skoob/core）
+- packages/engines/tianwang — 天王语义检索与索引（@skoob/tianwang）
+- packages/engines/tianyan — 天衍世界模拟（@skoob/tianyan）
+- packages/engines/tianmo — 天魔热榜（@skoob/tianmo）
+- packages/engines/tiangong — 天工工具引擎（检测 / 指纹 / 改写；生图与封面服务亦归属天工）（@skoob/tiangong）
+- packages/studio — 后端服务（@skoob/studio）
+- packages/web — Web 前端（包名仍为 @skoob/studio-v2）
+- packages/desktop — Tauri 桌面客户端打包（@skoob/desktop）
+- packages/memory、packages/engine-contracts、packages/web-research — 记忆、引擎契约与联网检索支撑包
 
-去 [gaotk.com/keys](https://gaotk.com/keys) 中转站授权登录，创建一把属于你的 Key；回到 Skoob 填入 Key，即可调用大模型开始创作——写书、拆书、知识图谱、仿真、AI 检测……一把 Key 全部用上。
+## 依赖的 PI 包（锁定 1.2.0）
 
-<p align="center">
-  <img src="docs/assets/usage-key.jpg" alt="gaotk.com/keys 中转站：创建密钥——选择厂商与分组，设置额度与有效期" width="820"/>
-  <br/>
-  <em>中转站创建密钥：选择模型厂商（Anthropic / OpenAI / 国产模型），随用随配</em>
-</p>
+- @earendil-works/pi-ai
+- @earendil-works/pi-agent-core
 
-不用自建模型服务，不用配环境——Key 就是你的通行证。
+## 快速开始
 
-## 多智能体协作创作
+环境要求：Node.js >= 26.10.0，pnpm >= 11.15.1，Docker。版本以根 package.json 为准。
 
-> 一本书，就是一支配得上的专家团。
+本地开发直接跑源码：前端 Vite（9002）+ 后端 tsx watch（4579），数据库、图谱和对象存储用 Docker。
 
-焚诀不是让一个 AI 从头编到尾，而是让一队各有分工的智能体像专业编辑部一样接力创作。**每一本书都有自己的创作团队，每一个设定都有自己的档案身份。**
+    pnpm install --frozen-lockfile
+    cp .env.example .env          # 填入自己的数据库、对象存储与模型连接；绝不提交 .env
+    docker network create local-infra            # compose 使用的共享网络，已存在则跳过
+    docker compose --profile standalone up -d postgres minio
+    docker compose up -d neo4j
+    npm run db:migrate            # 应用数据库迁移
+    npm run dev:backend           # 后端 http://localhost:4579（改代码自动重启）
+    npm run dev                   # 前端 http://localhost:9002
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/agents-dark.svg">
-  <img src="docs/assets/agents-light.svg" alt="多智能体协作：一句话灵感经写书六师接力，沉淀为一本书的作品专家团；设定即智能体，拆书八师逆流程" width="100%">
-</picture>
+沿用已有 `.env` 时不要覆盖账号、模型、数据库和对象存储配置。机器上已有兼容的 PostgreSQL / S3 服务就直接指过去，不必起 compose 里那份。
 
+**Postgres 是必需的**：智能体名册、聊天消息、工作流事件、资产登记都在里面。
+服务启动时会自检「连得上 + 迁移跑齐了」，不满足会直接失败并告诉你怎么修 ——
+而不是先起来、再在某个功能里崩一句 `relation "..." does not exist`。
 
+迁移相关：
 
-* **设定即智能体。** 创作或拆解一本书时，每一个人物、地点、势力、器物、能力与世界规则，都会成为带档案的智能体 —— 拥有稳定标识、类别、定义、来源与作品关系。角色不是提示词里的一段描述，而是书里持续存在、可被随时召唤的知识实体；跨章节、跨作品复用时有据可查、有源可溯。
+    npm run db:migrate            # 应用未跑过的
+    npm run db:migrate -- --dry   # 只看有哪些待应用
+    npm run db:migrate -- --force # 重跑全部（迁移都写成幂等的）
 
-* **作品专家团。** 一本书完成创作或拆解后，会沉淀为这本书的专家团：整支团队或单个成员都可以被召唤进创作会话，读取完整档案与沉淀资产。写作时六师接力（规划师 → 编排师 → 执笔师 → 审校师 → 修订师 → 结算师），拆书时八师逆流程（入库师 → 测绘师 → 开卷师 → 本体师 → 纪事师 → 脉络师 → 设定师 → 验收师），每个环节都由专门智能体负责、校验与交接。
+## 桌面客户端
 
-* **向子智能体执行演进。** 基础设定智能体已随版本落地；正在开发的是把设定智能体升级为**可执行任务的子智能体** —— 由主创作流程指派具体角色智能体去执行任务、汇报结果，实现更深度的多智能体编排（对标通用 Agent 框架的子代理 / 委派模式）。这是 Skoob 区别于 "单提示词生成" 的关键能力，也是下一阶段的主线。
+桌面壳在本机运行整套后端与知识图谱，界面与网页共用 packages/web。只能在目标平台上构建（后端依赖含原生模块）：
 
-## 四大引擎
+    pnpm --filter @skoob/desktop build
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/engines-dark.svg">
-  <img src="docs/assets/engines-light.svg" alt="四大引擎：天魔发现灵感、天王积累知识、天衍推演世界、天工创作工具" width="100%">
-</picture>
+随包内容、运行方式与调试方法见 [客户端说明](packages/desktop/README.md)。GitHub Actions 的 `Desktop packages` 工作流可分平台产出安装包。
 
-| 引擎                | 定位   | 提供什么能力                                 |
-| ----------------- | ---- | -------------------------------------- |
-| **天魔** `TIANMO`   | 发现灵感 | 多平台热点聚合与趋势聚类・脑洞与故事种子・书名与简介参考           |
-| **天王** `TIANWANG` | 积累知识 | 八师逆向拆书・章节级全文索引与知识检索・模板与风格资产・策略路由・设定智能体 |
-| **天衍** `TIANYAN`  | 推演世界 | 世界本体与实体关系建图・角色画像与信念轨迹・智能体互动与多轮事件仿真     |
-| **天工** `TIANGONG` | 创作工具 | AI 生图与小说封面・AI 检测・文本改写                  |
+## 文档导航
 
-## 创作流水线
+- [设计系统](docs/design-system.md) — UI 规范与守门规则。
+- [客户端说明](packages/desktop/README.md) — 桌面随包内容与本地运行。
+- [执行沙箱](deploy/agent-runner/README.md) — Agent 隔离执行镜像。
+- [贡献指南](CONTRIBUTING.md) · [第三方许可](THIRD_PARTY_NOTICES.md)
 
-**六步创作**：意图卡 → 世界观 → 书名与简介 → 全书大纲 → 卷与循环 → 章节正文
+## 许可证
 
-人物、地点、势力、器物与世界规则的设定档案贯穿创作全程。快速直出保留基础创作流程；需要更深入的剧情推演时，再调用天衍仿真。
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/pipeline-dark.svg">
-  <img src="docs/assets/pipeline-light.svg" alt="六步创作：意图卡、世界观、书名与简介、全书大纲、卷与循环、章节正文，设定档案贯穿全程" width="100%">
-</picture>
-
-**一章的写书六师接力**：
-
-
-
-```
-规划师(CHAPTER MEMO) → 编排师(CONTEXT PACKAGE) → 执笔师(CHAPTER DRAFT)
-→ 审校师(AUDIT REPORT) → 修订师(REVISED DRAFT) → 结算师(TRUTH STATE)
-```
-
-**拆书八师逆流程**：
-
-
-
-```
-入库师(SOURCE MANIFEST) → 测绘师(BOOK INDEX) → 开卷师(OPENING PROFILE)
-→ 本体师(GRAPH SKELETON) → 纪事师(CHAPTER CARDS) → 脉络师(REVERSE OUTLINE)
-→ 设定师(AGENT PROFILES) → 验收师(QUALITY GATES)
-```
-
-## 综合实例：这些能力都在真实界面里
-
-下面全部来自 Skoob 的真实产品界面——一本书从拆解、建图、仿真、检测到同人二创的完整链路。
-
-### 知识图谱：整本书的实体关系网
-
-拆书与创作全程建图：人物、势力、器物与世界规则都成为图谱节点，一本书就是一张可以点开的关系网。
-
-<p align="center">
-  <img src="docs/assets/knowledge-graph-overview.jpg" alt="知识图谱概览：28 部书以卡片织成关联图谱" width="820"/>
-  <br/>
-  <em>知识图谱概览：28 部书 · 拖动旋转 · 滚轮缩放</em>
-</p>
-
-<p align="center">
-  <img src="docs/assets/knowledge-graph-node.jpg" alt="知识图谱节点：混元宗档案——剧情权重、出场轨迹、敌对关联" width="820"/>
-  <br/>
-  <em>点开节点即是档案：剧情权重 86 · 出场 544 次 · HOSTILE_TO 敌对关联一目了然</em>
-</p>
-
-### 拆书：八师逆向拆一本书
-
-入库师 → 测绘师 → 开卷师 → 本体师 → 纪事师 → 脉络师 → 设定师 → 验收师，八步把一本书拆解成题材、世界底子、开篇手法、世界观总纲与文风画像——一部《大道独行》（校对版全本）生成 5856 个智能体。
-
-<p align="center">
-  <img src="docs/assets/deconstruction-overview.jpg" alt="拆书成果：《大道独行》题材、世界底子、开篇手法、世界观总纲、文风画像" width="820"/>
-  <br/>
-  <em>拆书成果页：一部书被拆成可检索、可复用的创作资产</em>
-</p>
-
-### 拆书资产：一本书沉淀成专家团
-
-拆完即得资产：每个角色都成为带完整档案的智能体（性格 / 背景 / 目标 / 能力 / 关系），整本书沉淀为可召唤的专家团——写续篇、外传时直接调用。
-
-<p align="center">
-  <img src="docs/assets/character-archive.jpg" alt="角色档案：洛离——性格、外貌、背景、目标、冲突、能力、关系" width="820"/>
-  <br/>
-  <em>角色智能体档案：1596 个角色 · 6361 条关系 · 813 件器物……每一条都可追溯</em>
-</p>
-
-<p align="center">
-  <img src="docs/assets/agents-expert-team.jpg" alt="智能体·专家团·技能：每本书的专家团，汇集人物与设定资料" width="820"/>
-  <br/>
-  <em>每本书都有自己的专家团：召唤它们讨论剧情，或参考资料写续篇外传</em>
-</p>
-
-### 仿真模拟：天衍推演一章
-
-写章节正文前，先用天衍仿真跑几轮：可配置轮次、仿真方式（讨论场 / 舆情场 / 热榜场）与参演智能体权重，六师随行协作同步建图、画像与正文。
-
-<p align="center">
-  <img src="docs/assets/simulation-workbench.jpg" alt="天衍仿真：第 3 章仿真模拟——6 轮仿真、17 位参演、62 条发言" width="820"/>
-  <br/>
-  <em>仿真模拟：17 位参演 · 62 条发言 · 智能体权重可调，图谱 74 节点 / 185 边同步建好</em>
-</p>
-
-### 天工 AI 检测：AI 味一眼看穿
-
-把章节丢进天工检测：三路信号融合（规则与文体统计 / 困惑度 / AI 特征审校师），全文逐段计分、文体指标对照人类小说区间，并定位每一处值得打磨的地方。
-
-<p align="center">
-  <img src="docs/assets/ai-detection-report.jpg" alt="天工 AI 检测：70% AI 风险，人工特征 55%、疑似 AI 45%、AI 特征 0%" width="820"/>
-  <br/>
-  <em>2,670 字章节检测：70% AI 风险 · 全文 100% 计分 · 指标权重可解释</em>
-</p>
-
-一份完整的检测报告长这样——全文逐段计分、三路信号融合判定、文体指标对照人类小说区间，并列出每一处值得打磨的地方：
-
-<p align="center">
-  <img src="docs/assets/ai-report-1.jpg" width="270" alt="检测报告 1/3：全文统计覆盖与分段判定"/>
-  <img src="docs/assets/ai-report-2.jpg" width="270" alt="检测报告 2/3：70% AI 风险与评估维度权重"/>
-  <img src="docs/assets/ai-report-3.jpg" width="270" alt="检测报告 3/3：文体指标与检测发现清单"/>
-</p>
-
-<sub>完整报告样例（可直接打开）：[docs/examples/ai-detection-report.html](docs/examples/ai-detection-report.html)</sub>
-
-### 同人二创：基于母本开一条支线
-
-选定正史分歧点、继承母本世界观与资产、注入新主角，六师协调者按 fanfic-policy 约束生成意图卡——同人支线明确标记，不冒充正史、不默认续接原作结局。
-
-<p align="center">
-  <img src="docs/assets/fanfic-creation.jpg" alt="同人二创：《我在神秘复苏里抢剧本》——分歧点锁定、保留与改造范围、新主角" width="820"/>
-  <br/>
-  <em>同人二创：锁定「七中之后」分歧点，正史事实原样保留，支线独立展开</em>
-</p>
-
-### 三种创作模式
-
-引导模式从意图卡到正文逐步确认，每个关键决策都有你在场；剧场模式通过对话观察、参与和调整故事；互动影游以分支体验参与故事，探索不同选择带来的走向。
-
-<p align="center">
-  <img src="docs/assets/creation-modes.png" alt="三种创作模式：引导模式、剧场模式、互动影游" width="820"/>
-  <br/>
-  <em>引导模式 · 剧场模式 · 互动影游</em>
-</p>
-
-## 你会得到什么
-
-
-
-|                 |                                                                                                |
-| --------------- | ---------------------------------------------------------------------------------------------- |
-| **三种创作模式**      | 引导模式从意图卡到正文逐步确认，每个关键决策都有你在场；剧场模式通过对话观察、参与和调整故事；互动影游以分支体验参与故事，探索不同选择带来的走向。全自动是减少逐步确认的运行策略，仍保留校验 |
-| **作品与设定档案**     | 一本书沉淀出世界规则、实体关系与角色档案，跨章节、跨作品复用时有据可查、有源可溯                                                       |
-| **本地创作工作台**     | 网页与本地后端完整公开，作品、会话、配置存本地，用自己的模型 Key 即可完成从灵感、大纲到正文的完整创作                                          |
-| **官方 Free Key** | 领取官方 Key 即可体验免费的 Token 与云端能力；四大引擎由官方实时校验权益                                                     |
-| **桌面客户端**       | Tauri 2 封装的 Windows /macOS 客户端，无需安装 Node 或 Docker                                              |
-| **开放 API**      | 首批开放：天魔扫榜、脑洞、热点；天工 AI 检测；天衍仿真模拟；天王模板、设定                                                        |
-
-## 跑起来
-
-推荐 **Node.js 24 LTS**（最低 22.13）和 npm。一个命令同时启动网页与本地 API，SQLite 数据库自动初始化：
-
-
-
-```
-git clone https://github.com/OmMaBaMiHong/open-skoob.git
-cd open-skoob
-npm ci
-npm run dev
-```
-
-打开 `http://127.0.0.1:1688`：
-
-
-
-1. **连官方 Key（推荐，最快体验）**：直接填写官方 API Key，或选择「官方账号授权登录」，无需本地访问密码。没有 Key？点击「前往官方领取 Free Key」，在 [中转站密钥页](https://gaotk.com/keys) 创建 `openskoob-free` 分组的 Key，回来粘贴并验证。验证后首页按当前 Free 权益展示真实官方脑洞、热点及模板。
-
-2. **用自己的模型**：在「设置 → 模型配置」添加 OpenAI 兼容服务，本地基础创作不要求购买套餐。
-
-3. **开始写**：首页输入灵感，点「以此灵感开始六步创作」。确认意图卡后，按步骤生成、确认或重写，正文保存到本地作品库。普通问题可直接点「发送」进行对话。
-
-点顶部「官方连接与 Key」可管理接入；在连接面板中可以把本地智能体模板或技能「上传到云端」保存到自己的官方账号。Free Key 不等于付费会员，四大引擎仍由官方实时校验权益；接入 Key 不会覆盖自己的服务或自动切换模型。
-
-**部署运行：**
-
-
-
-```
-npm run build
-npm start
-```
-
-**Docker 部署：**
-
-
-
-```
-docker compose up --build -d
-docker compose logs skoob
-```
-
-Docker 数据保存在 `skoob-data` 卷，默认仅开放本机 `1688` 端口，启动不需要密码。远程部署请在 HTTPS 反向代理配置访问控制，并设置 `SKOOB_ALLOWED_ORIGINS` 为实际访问源地址。
-
-本机安装的数据默认位于 `data/`，包含作品、会话、配置和加密凭证；备份时停止服务并完整备份该目录，保留其中的 `secrets.key`。不要上传数据目录或 `.env`。本地附件支持 UTF-8 文本、Markdown、JSON 和 CSV；二进制文档请先转换为文本。
-
-**桌面客户端**：直接安装 [Windows /macOS 客户端测试版](https://github.com/OmMaBaMiHong/open-skoob/releases/tag/desktop-v0.1.0-beta.1)（Apple Silicon 和 Intel Mac 分别选择对应安装包）。运行时随安装包提供，不需要安装 Node 或 Docker；作品和配置保存在系统应用数据目录，升级安装包不会覆盖本地作品。开发者安装 [Tauri 构建环境](https://v2.tauri.app/start/prerequisites/) 后运行 `npm ci`、`npm run desktop:build`。
-
-**官方模型与 Free 权益**：官方模型统一使用「OpenSkoob 中转站」入口，先领取并验证自己的 Key，再加载该 Key 获授权的模型；项目不内置公共 Key 或免费模型目录。标注「Free・本机直连」的模型由本地后端直接请求上游，不经过代理池或中转站推理，不发送官方 Key；免费额度和限流由上游按出口 IP 决定。付费模型仍按中转站计费；自带服务商和本地模型不依赖官方 Free 权益。
-
-## 文档
-
-
-
-| 文档                                                | 内容                    |
-| ------------------------------------------------- | --------------------- |
-| [产品手册](https://skoob.cc/site/docs/product-manual) | 完整产品能力与使用说明           |
-| [API 文档](https://skoob.cc/site/docs/api)          | 接口与能力说明，商用接入需另行确认可用版本 |
-| [接入说明](docs/api-integration.md)                   | 模型与云端引擎的接入细节          |
-| [许可证](LICENSE) / [商用授权说明](COMMERCIAL-LICENSE.md)  | 许可协议与商用授权方式           |
-
-开放平台首批能力：**天魔扫榜、脑洞、热点；天工 AI 检测；天衍仿真模拟；天王模板、设定**。正式开放范围、接口版本、价格与授权以开通资料为准。API 接入与商业合作：[1651055684@qq.com](mailto:1651055684@qq.com)。
-
-## 赞助商
-
-
-
-| 赞助商                     | 说明                                                                             | 链接                             |
-| ----------------------- | ------------------------------------------------------------------------------ | ------------------------------ |
-| **Gaotk・OpenSkoob 中转站** | 官方推荐的大模型 API 中转站：一个 Key 接入多种模型，Skoob 模型配置中可选择官方中转站与已有 Key；具体模型、价格及活动额度以中转站页面为准 | [gaotk.com](https://gaotk.com) |
-
-> 想成为赞助商？联系 
->
-> [1651055684@qq.com](mailto:1651055684@qq.com)
->
-> 。
-
-## 交流与贡献
-
-QQ 群：**1107955676**（焚决 skoob・小说 Agent 创作群）
-
-
-
-![QQ 交流群二维码](.github/assets/qq-group.jpg) 点击链接加入群聊【焚决skoob-小说agent交流群】：https://qm.qq.com/q/fyQbsikYfK
-
-如果这个项目对你有帮助，欢迎请作者喝杯奶茶 ☕（微信支付）
-
-
-
-![微信赞赏码](.github/assets/wechat-pay.jpg)
-
-发现 Bug 或有功能建议，欢迎提 Issue 或进群交流。
-
-## 最后
-
-一本书，就是一支配得上的专家团。
-
-剩下的故事，就交给你们来写了。
-
-## 许可
-
-本项目采用 **PolyForm Noncommercial 1.0.0（非商业使用许可）**；商业用途须另行购买书面商业授权：
-
-
-
-* ✅ 免费：许可证允许的非商业使用，包括学习、研究、个人非商业部署与修改。
-
-* 💼 商业使用：以商业目的使用本软件，包括对外提供产品／服务、集成进商业产品、托管或转售，**必须付费取得作者的书面商业授权**。
-
-* 本版本没有到期自动转为免费商用许可证的安排。
-
-商业授权联系：[1651055684@qq.com](mailto:1651055684@qq.com)。完整协议文本见 [LICENSE](LICENSE)，商业授权方式见 [商业授权说明](COMMERCIAL-LICENSE.md)。源码商业授权、官方引擎 API 服务和模型用量分别约定，购买其中一项不自动获得另外两项的授权或额度。
-
-
-
-***
-
-**In English:** Skoob is an AI multi-agent fiction writing studio for long-form and serialized web novels. It doesn't generate a whole book with one prompt — a team of specialized agents works like a professional editorial office, passing each chapter through planning, drafting, reviewing and revision. Every character, location and world rule becomes an agent with its own profile; a finished book becomes its own expert team. This repository is the complete open workspace: frontend, self-hosted backend and the six-step creation pipeline. The four engines (inspiration, knowledge, world simulation and creation tools) are provided through the official cloud API. The documentation is in Chinese.
+AGPL-3.0-only，详见 LICENSE。

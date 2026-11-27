@@ -1,0 +1,17 @@
+{
+  "id": "waste-comeback",
+  "type": "template",
+  "name": "Waste Comeback",
+  "version": "1.0.0",
+  "description": "流派模板：Waste Comeback",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "waste-comeback.md"
+  ],
+  "sha256": {
+    "waste-comeback.md": "ef4d4ff2fb1cb081d340a96fafeb221f7a7d4f9a697ef0288859c25b4394d233"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "id": "genre-urban",
+  "type": "skill",
+  "name": "都市",
+  "version": "1.0.0",
+  "description": "流派设定:都市(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "356615e9db2d6feda306a14df0d69611ca0dcc603548be59c0453336477ac31d"
+  }
+}

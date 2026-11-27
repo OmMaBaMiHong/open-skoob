@@ -1,0 +1,17 @@
+{
+  "id": "无限流",
+  "type": "template",
+  "name": "无限流",
+  "version": "1.0.0",
+  "description": "流派模板：无限流",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "无限流.md"
+  ],
+  "sha256": {
+    "无限流.md": "26372021038871712758d89631d1f66768757100016dcac59f230d51f4413e54"
+  }
+}

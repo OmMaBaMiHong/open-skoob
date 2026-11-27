@@ -1,0 +1,17 @@
+{
+  "id": "genre-horror",
+  "type": "skill",
+  "name": "恐怖",
+  "version": "1.0.0",
+  "description": "流派设定:恐怖(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "95fbf0c1c2efeeb5f028f59748fcd5dbad585834820962867eb47f58468e2904"
+  }
+}

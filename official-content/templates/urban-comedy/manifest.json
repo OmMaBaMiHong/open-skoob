@@ -1,0 +1,17 @@
+{
+  "id": "urban-comedy",
+  "type": "template",
+  "name": "Urban Comedy",
+  "version": "1.0.0",
+  "description": "流派模板：Urban Comedy",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "urban-comedy.md"
+  ],
+  "sha256": {
+    "urban-comedy.md": "94103d81985b1e1cf15114efe371568824f41ed1294ec1025f465d4d6ce34c30"
+  }
+}

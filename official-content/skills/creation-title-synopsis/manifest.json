@@ -1,0 +1,17 @@
+{
+  "id": "creation-title-synopsis",
+  "type": "skill",
+  "name": "书名与简介",
+  "version": "1.0.0",
+  "description": "从世界观和人物前提生成书名、简介与卖点。",
+  "author": "Skoob",
+  "category": "creation",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "1ab4af08d97793c77433f2ff5f89b0947fc98d0ec7477ffd09a4e57878b264b2"
+  }
+}

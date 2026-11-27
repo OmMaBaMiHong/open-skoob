@@ -1,0 +1,17 @@
+{
+  "id": "genre-xianxia-sect",
+  "type": "skill",
+  "name": "宗门经营",
+  "version": "1.0.0",
+  "description": "流派设定:宗门经营(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "1d8430eecc5aa6e85c6d8401ea61891d6893f6468ac70d0be5ea354d43a69ed2"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "id": "genre-urban-power",
+  "type": "skill",
+  "name": "都市异能",
+  "version": "1.0.0",
+  "description": "流派设定:都市异能(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "3866b85c1d91871b87d50c1f609f473d54b385e98103b6427c5bdbe043eb86c5"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "id": "genre-game-esports",
+  "type": "skill",
+  "name": "电竞/网游",
+  "version": "1.0.0",
+  "description": "流派设定:电竞/网游(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "4ba45366410cad3c6f1bc49cf70d36340da3e108e429643dd9bee2f28a2fcf7c"
+  }
+}

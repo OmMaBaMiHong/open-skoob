@@ -1,0 +1,17 @@
+{
+  "id": "genre-farming-flow",
+  "type": "skill",
+  "name": "种田流",
+  "version": "1.0.0",
+  "description": "流派设定:种田流(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "9abc438ca68e0ccf78856ceae7f0c752b74670b03b7d69ce8824ec81f134e4c4"
+  }
+}

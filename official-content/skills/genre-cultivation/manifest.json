@@ -1,0 +1,17 @@
+{
+  "id": "genre-cultivation",
+  "type": "skill",
+  "name": "西式修仙",
+  "version": "1.0.0",
+  "description": "流派设定:西式修仙(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "6f40906160bffb8c3da1d42c0ab65efaa3e34a26a052c92ba1b0ee1130c4e0e3"
+  }
+}

@@ -1,0 +1,22 @@
+.companion-portrait-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr));
+  gap: 0.75rem;
+  padding: 0;
+  list-style: none;
+}
+.companion-portrait-grid button.skoob-btn {
+  display: grid;
+  width: 100%;
+  min-height: 6.5rem;
+  height: auto;
+  gap: 0.5rem;
+  padding: 0.65rem;
+}
+.companion-portrait-grid button[aria-pressed="true"] { outline: 2px solid var(--accent); }
+.companion-portrait-grid img {
+  display: block;
+  width: 100%;
+  max-height: 6.5rem;
+  object-fit: contain;
+}

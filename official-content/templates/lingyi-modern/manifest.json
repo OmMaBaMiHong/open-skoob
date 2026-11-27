@@ -1,0 +1,17 @@
+{
+  "id": "lingyi-modern",
+  "type": "template",
+  "name": "Lingyi Modern",
+  "version": "1.0.0",
+  "description": "流派模板：Lingyi Modern",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "lingyi-modern.md"
+  ],
+  "sha256": {
+    "lingyi-modern.md": "ddb2dad70548720bfb96fbce778621bcdf0ca0383236f6b7b1920ff3f43f48ef"
+  }
+}

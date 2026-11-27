@@ -1,0 +1,198 @@
+/* 作品分享页：与产品表面共用语义令牌，书封保留固定品牌色。 */
+.shared-book-page {
+  min-height: 100dvh;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-serif);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 32px 16px;
+  gap: 20px;
+}
+
+.shared-book-page .sdc-brand {
+  color: var(--text);
+  font-size: var(--fs-xl);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.shared-book-page .sdc-brand span {
+  color: var(--muted);
+  font-size: var(--fs-md);
+  font-weight: 400;
+  letter-spacing: 0.04em;
+}
+
+.shared-book-page .sdc-card {
+  width: min(720px, 100%);
+  padding: 32px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lg);
+}
+
+.shared-book-page .sdc-kicker {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.shared-book-page .sdc-card h1 {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-hero);
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.shared-book-page .sdc-byline {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: var(--fs-md);
+}
+
+.shared-book-page .sdc-summary {
+  margin: 16px 0 0;
+  color: var(--muted);
+  font-size: var(--fs-lg);
+  line-height: 1.8;
+}
+
+.shared-book-page .sdc-error { color: var(--danger); font-size: var(--fs-md); }
+.shared-book-page .sdc-loading { color: var(--muted); font-size: var(--fs-md); }
+
+.shared-book-page .sdc-foot {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px dashed var(--line);
+}
+
+.shared-book-page .sdc-foot p {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: var(--fs-md);
+  line-height: 1.7;
+}
+
+.shared-book-page .sdc-cta {
+  min-height: var(--tap-dense);
+  display: inline-flex;
+  align-items: center;
+  color: var(--accent-deep);
+  font-size: var(--fs-md);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.shared-book-page .sdc-cta:hover { text-decoration: underline; }
+
+.shared-book-page .sdc-footer {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  text-align: center;
+}
+
+.shared-book-page .sdc-stats {
+  margin-top: 20px;
+  padding: 18px 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.shared-book-page .sdc-stat {
+  flex: 1 1 100px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.shared-book-page .sdc-stat b {
+  color: var(--text);
+  font-size: var(--fs-2xl);
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.shared-book-page .sdc-stat span {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.shared-book-page .sdc-progress { margin-top: 24px; }
+.shared-book-page .sdc-progress-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  color: var(--muted);
+  font-size: var(--fs-md);
+}
+
+.shared-book-page .sdc-progress-head b {
+  color: var(--text);
+  font-size: var(--fs-xl);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.shared-book-page .sdc-progress-bar {
+  height: 10px;
+  margin-top: 8px;
+  overflow: hidden;
+  background: var(--line2);
+  border-radius: var(--radius-pill);
+}
+
+.shared-book-page .sdc-progress-bar i {
+  height: 100%;
+  display: block;
+  background: var(--accent);
+  border-radius: inherit;
+}
+
+.shared-book-page .sdc-book-head { display: flex; align-items: flex-start; gap: 28px; }
+.shared-book-page .sdc-book-cover {
+  width: 168px;
+  height: 240px;
+  flex-shrink: 0;
+  object-fit: cover;
+  background: var(--brand-ink);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-lg);
+}
+
+.shared-book-page .sdc-book-info { min-width: 0; }
+.shared-book-page .sdc-book-info h1 { font-size: var(--fs-hero); }
+
+.shared-book-page :where(a, button):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+@media (max-width: 768px) {
+  .shared-book-page { padding: 24px 12px; gap: 14px; }
+  .shared-book-page .sdc-card { padding: 22px 18px; }
+  .shared-book-page .sdc-book-head { flex-direction: column; gap: 16px; }
+  .shared-book-page .sdc-book-cover { width: 112px; height: 160px; }
+}
+
+@media (pointer: coarse) {
+  .shared-book-page .sdc-cta { min-height: var(--tap); }
+  .shared-book-page .sdc-footer :where(button, a) { min-height: var(--tap); }
+}

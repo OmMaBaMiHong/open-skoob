@@ -1,0 +1,17 @@
+{
+  "id": "genre-xianxia",
+  "type": "skill",
+  "name": "仙侠",
+  "version": "1.0.0",
+  "description": "流派设定:仙侠(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "74fc715c9d5fb9e1beca20d60295ed05584bded2ad3b84076fbf87de08fabe13"
+  }
+}

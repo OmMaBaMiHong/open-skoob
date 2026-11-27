@@ -1,0 +1,17 @@
+{
+  "id": "genre-broken-engagement",
+  "type": "skill",
+  "name": "退婚流",
+  "version": "1.0.0",
+  "description": "流派设定:退婚流(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "14b0ea12f0abd8dd93af4b32899efbe8682e7ac1a1bf6a7d6b620f5d3e133e3b"
+  }
+}

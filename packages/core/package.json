@@ -1,0 +1,123 @@
+{
+  "name": "@skoob/core",
+  "version": "0.1.0",
+  "description": "Skoob core engine for governed story creation, review, translation, and interactive worlds",
+  "keywords": [
+    "story-creation-ai-agent",
+    "story-agent",
+    "ai-novel-writing",
+    "ai-writing-agent",
+    "novel-generator",
+    "interactive-fiction",
+    "ip-content",
+    "continuity-audit",
+    "style-cloning",
+    "ai-fiction",
+    "creative-writing-ai",
+    "llm-agent",
+    "zod-validation"
+  ],
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    "./model-error": {
+      "types": "./dist/llm/model-error.d.ts",
+      "import": "./dist/llm/model-error.js"
+    },
+    "./general-agent": {
+      "types": "./dist/agent/general/contracts.d.ts",
+      "import": "./dist/agent/general/contracts.js"
+    },
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./creation-loop/step-labels": {
+      "types": "./dist/creation-loop/step-labels.d.ts",
+      "import": "./dist/creation-loop/step-labels.js"
+    },
+    "./creation-strategies": {
+      "types": "./dist/creation-loop/creation-strategies.d.ts",
+      "import": "./dist/creation-loop/creation-strategies.js"
+    },
+    "./interactive-film/evaluator": {
+      "types": "./dist/interactive-film/evaluator.d.ts",
+      "import": "./dist/interactive-film/evaluator.js"
+    },
+    "./interactive-film/graph-schema": {
+      "types": "./dist/interactive-film/graph-schema.d.ts",
+      "import": "./dist/interactive-film/graph-schema.js"
+    },
+    "./db": {
+      "types": "./dist/db/index.d.ts",
+      "import": "./dist/db/index.js"
+    },
+    "./creative-styles/creative-styles": {
+      "types": "./dist/creative-styles/creative-styles.d.ts",
+      "import": "./dist/creative-styles/creative-styles.js"
+    },
+    "./llm/rental-video-service": {
+      "types": "./dist/llm/rental-video-service.d.ts",
+      "import": "./dist/llm/rental-video-service.js"
+    },
+    "./production/voice-templates": {
+      "types": "./dist/production/voice-templates.d.ts",
+      "import": "./dist/production/voice-templates.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/__tests__",
+    "genres"
+  ],
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.json && node scripts/copy-assets.mjs",
+    "dev": "node scripts/copy-assets.mjs && tsc -p tsconfig.json --watch",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "migrate": "tsx scripts/migrate.mts",
+    "calibrate:ppl": "tsx scripts/calibrate-perplexity.mts"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1120.0",
+    "@aws-sdk/s3-request-presigner": "^3.1120.0",
+    "@earendil-works/chord": "1.2.0",
+    "@earendil-works/pi-agent-core": "1.2.0",
+    "@earendil-works/pi-ai": "1.2.0",
+    "@earendil-works/pi-durable": "1.2.0",
+    "@electric-sql/pglite": "0.5.8",
+    "@napi-rs/canvas": "0.1.100",
+    "@sinclair/typebox": "0.34.49",
+    "@skoob/engine-contracts": "workspace:*",
+    "@skoob/memory": "workspace:*",
+    "@skoob/tiangong": "workspace:*",
+    "@skoob/tianwang": "workspace:*",
+    "crawlee": "3.17.0",
+    "cron-parser": "5.6.2",
+    "dotenv": "16.6.1",
+    "epub-gen-memory": "1.1.2",
+    "fast-xml-parser": "5.10.1",
+    "js-yaml": "4.1.1",
+    "jszip": "3.10.1",
+    "mammoth": "1.12.2",
+    "neo4j-driver": "6.2.0",
+    "opencc-js": "^1.4.2",
+    "pg": "^8.23.0",
+    "redis": "6.3.0",
+    "sharp": "0.35.4",
+    "undici": "6.21.3",
+    "unpdf": "1.6.2",
+    "uuid": "14.0.1",
+    "yaml": "2.9.0",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/js-yaml": "4.0.9",
+    "@types/node": "26.6.3",
+    "@types/pg": "^8.23.1",
+    "typescript": "5.9.3",
+    "vitest": "3.2.4"
+  },
+  "license": "AGPL-3.0-only"
+}

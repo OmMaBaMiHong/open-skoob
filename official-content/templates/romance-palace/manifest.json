@@ -1,0 +1,17 @@
+{
+  "id": "romance-palace",
+  "type": "template",
+  "name": "Romance Palace",
+  "version": "1.0.0",
+  "description": "流派模板：Romance Palace",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "romance-palace.md"
+  ],
+  "sha256": {
+    "romance-palace.md": "f19c394423dcf0b354c7bdc17e1d6344b41da752c7cb0c4b793a926de48409b2"
+  }
+}

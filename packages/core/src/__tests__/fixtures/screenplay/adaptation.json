@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "episodeId": "ep-001",
+  "ordinal": 1,
+  "title": "烧掉的账本",
+  "durationSeconds": 90,
+  "characters": [{"id": "a_fixture_linhe", "name": "林禾"}],
+  "sourceRefs": [{"snapshotHash": "0000000000000000000000000000000000000000000000000000000000000000", "chapterId": "chapter-1", "start": 0, "end": 20}],
+  "scenes": [{
+    "id": "ep-001-sc-001", "location": "账房", "interiorExterior": "INT", "time": "夜", "characterIds": ["a_fixture_linhe"],
+    "beats": [
+      {"id": "ep-001-b-001", "kind": "action", "text": "林禾推开门，火盆里只剩半页账。", "sourceRefIndexes": [0]},
+      {"id": "ep-001-b-002", "kind": "dialogue", "speakerId": "a_fixture_linhe", "delivery": "on_screen", "text": "他们怕我看见哪一笔？", "sourceRefIndexes": [0]}
+    ]
+  }],
+  "hookBeatId": "ep-001-b-001", "endingBeatId": "ep-001-b-002"
+}

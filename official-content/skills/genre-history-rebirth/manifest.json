@@ -1,0 +1,17 @@
+{
+  "id": "genre-history-rebirth",
+  "type": "skill",
+  "name": "历史穿越",
+  "version": "1.0.0",
+  "description": "流派设定:历史穿越(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "a0e2e1af75b5d75775ba658cee494561f8dec88d27f2282e0a1781e9b4472a39"
+  }
+}

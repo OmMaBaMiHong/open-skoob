@@ -1,0 +1,17 @@
+{
+  "id": "classic-xianxia",
+  "type": "template",
+  "name": "Classic Xianxia",
+  "version": "1.0.0",
+  "description": "流派模板：Classic Xianxia",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "classic-xianxia.md"
+  ],
+  "sha256": {
+    "classic-xianxia.md": "0047a6054a6bd25857176e6deacfb6e811a1b8e0ffc60eb5ceaa6fc7f4e45e25"
+  }
+}

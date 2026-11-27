@@ -1,0 +1,12 @@
+.data-source-switch { position: relative; display: grid; gap: 3px; justify-items: center; flex-shrink: 0; }
+.data-source-switch-control { display: flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid var(--border, #e9ddd3); border-radius: 999px; background: var(--surface, #fffaf6); font-size: 12px; }
+.data-source-switch-control > span { padding: 0 6px; color: var(--text-muted, #80756c); }
+.data-source-switch-control button { border: 0; border-radius: 999px; padding: 5px 10px; color: inherit; background: transparent; cursor: pointer; font: inherit; }
+.data-source-switch-control button[aria-pressed="true"] { background: var(--accent, #b93600); color: white; }
+.data-source-switch-control button:focus-visible { outline: 2px solid var(--accent, #b93600); outline-offset: 2px; }
+.data-source-switch small { font-size: 10px; color: var(--text-muted, #80756c); }
+.data-source-switch-error { position: absolute; top: 100%; right: 0; z-index: 100; width: min(320px, 80vw); padding: 12px; border: 1px solid var(--border, #e9ddd3); border-radius: 12px; background: var(--surface, #fffaf6); font-size: 12px; box-shadow: 0 8px 24px #0001; }
+@media (max-width: 640px) {
+  .data-source-switch-control > span { display: none; }
+  .data-source-switch-control button { padding: 5px 8px; }
+}

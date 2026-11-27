@@ -1,0 +1,17 @@
+{
+  "id": "golden-first-chapter",
+  "type": "skill",
+  "name": "黄金一章",
+  "version": "1.0.0",
+  "description": "开篇第一章的硬性写作纪律：密集要素（时间/地点/人物/突发事件+悬念收尾）、开头六型、按字位逐条检查、按平台调节奏。",
+  "author": "Skoob",
+  "category": "writing-craft",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "2ac5042e4225b4e9fe46fbca038db9b77f5c047de1b14a2c2431edbc40b04684"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "id": "isekai",
+  "type": "template",
+  "name": "Isekai",
+  "version": "1.0.0",
+  "description": "流派模板：Isekai",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "isekai.md"
+  ],
+  "sha256": {
+    "isekai.md": "113915b784be691ee5b9b92ba9eadf697d5a359b8e0b680071ef86a27c547658"
+  }
+}

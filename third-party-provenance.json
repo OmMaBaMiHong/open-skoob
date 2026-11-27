@@ -1,0 +1,127 @@
+{
+  "schemaVersion": 1,
+  "distributionGate": {
+    "status": "blocked",
+    "reasons": [
+      "niubix-redistributed-assets-rights-unconfirmed"
+    ]
+  },
+  "runtimeDependencies": [
+    {
+      "package": "fast-xml-parser",
+      "version": "5.10.1",
+      "license": "MIT"
+    },
+    {
+      "package": "cron-parser",
+      "version": "5.6.2",
+      "license": "MIT"
+    },
+    {
+      "package": "crawlee",
+      "version": "3.17.0",
+      "license": "Apache-2.0"
+    }
+  ],
+  "referenceRepositories": [
+    {
+      "name": "Niubix",
+      "head": "159888f67ae7cd6fd929ef439e4aaac9051c2a0d",
+      "license": "AGPL-3.0",
+      "licenseSha256": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef",
+      "boundary": "behavior-reference-and-redistributed-assets-pending-rights"
+    },
+    {
+      "name": "MiroFish",
+      "head": "96096ea0ff42b1a30cbc41a1560b8c91090f9968",
+      "license": "AGPL-3.0",
+      "licenseSha256": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef",
+      "boundary": "product-flow-reference-only"
+    },
+    {
+      "name": "RSSHub",
+      "head": "282ea912cfe7b46568f1c9a9656b12677d1e7ac4",
+      "license": "AGPL-3.0",
+      "licenseSha256": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef",
+      "boundary": "independent-service-feed-consumer"
+    },
+    {
+      "name": "TrendRadar",
+      "head": "44607453d6b29616c25ad1edc8263b83c4568966",
+      "license": "GPL-3.0",
+      "licenseSha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "boundary": "product-semantics-reference-only"
+    },
+    {
+      "name": "OASIS",
+      "head": "f937ce6ce47fc6879df67a6970b8eb685f11a0f1",
+      "license": "Apache-2.0",
+      "licenseSha256": "950deb34b1341a0ac95236fae92fe247c318c3a83a62c9ebacbe1882530ab1f6",
+      "boundary": "clean-room-behavior-reference"
+    },
+    {
+      "name": "newsnow",
+      "head": "2173126f804bec0201769f59d933add6c4632d17",
+      "license": "MIT",
+      "licenseSha256": "02433847d889ccfc3d80d7d9644a52c4ededb6361ab586b8bc42ce283716c55b",
+      "boundary": "source-adapter-pattern-reference"
+    },
+    {
+      "name": "Crawlee",
+      "head": "eacab5e155aeb5dca62cd0c03ef3553be65dd32b",
+      "license": "Apache-2.0",
+      "licenseSha256": "37c9b417332af22e146d381766f284649483fb6ece17ca566584bf6adcf89135",
+      "boundary": "runtime-dependency-and-upstream-reference"
+    }
+  ],
+  "redistributedAssets": [
+    {
+      "id": "niubix-genre-library",
+      "sourceRepository": "Niubix",
+      "targets": [
+        "core/genres/apocalypse-survival.md",
+        "core/genres/broken-engagement.md",
+        "core/genres/business-building.md",
+        "core/genres/classic-xianxia.md",
+        "core/genres/detective-suspense.md",
+        "core/genres/face-slapping.md",
+        "core/genres/farming-flow.md",
+        "core/genres/game-esports.md",
+        "core/genres/healing-daily.md",
+        "core/genres/history-kingdom.md",
+        "core/genres/history-rebirth.md",
+        "core/genres/invincible-flow.md",
+        "core/genres/kehuan-future.md",
+        "core/genres/light-comedy.md",
+        "core/genres/lingyi-modern.md",
+        "core/genres/mecha-scifi.md",
+        "core/genres/mortal-cultivation.md",
+        "core/genres/rebirth-urban.md",
+        "core/genres/romance-palace.md",
+        "core/genres/romance-sweet.md",
+        "core/genres/shenhao-flow.md",
+        "core/genres/simulator-flow.md",
+        "core/genres/system-flow.md",
+        "core/genres/urban-comedy.md",
+        "core/genres/urban-power.md",
+        "core/genres/waste-comeback.md",
+        "core/genres/weird-mystery.md",
+        "core/genres/wuxia-martial.md",
+        "core/genres/wuxia-traditional.md",
+        "core/genres/xianxia-sect.md"
+      ],
+      "targetMarker": "from Niubix genre library",
+      "fileCount": 30,
+      "status": "rights-confirmation-required"
+    },
+    {
+      "id": "niubix-author-catalog",
+      "sourceRepository": "Niubix",
+      "targets": [
+        "studio/src/data/tianwang-authors.ts"
+      ],
+      "fileCount": 1,
+      "status": "rights-confirmation-required"
+    }
+  ]
+}

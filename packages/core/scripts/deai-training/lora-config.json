@@ -1,0 +1,10 @@
+{
+  "seed": 20260910,
+  "rank": 8,
+  "alpha": 16,
+  "dropout": 0.05,
+  "maxTokens": 512,
+  "gradientAccumulation": 16,
+  "learningRate": 0.0002,
+  "epochs": 3
+}

@@ -1,0 +1,17 @@
+{
+  "id": "genre-waste-comeback",
+  "type": "skill",
+  "name": "废柴逆袭",
+  "version": "1.0.0",
+  "description": "流派设定:废柴逆袭(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "e14b2da0b9c0dcb5daa2ec51fbbefd81efe2724e2f7c0bc4502d0a4da4109759"
+  }
+}

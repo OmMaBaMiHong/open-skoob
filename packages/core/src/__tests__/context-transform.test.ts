@@ -1,0 +1,161 @@
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { mkdtemp, mkdir, writeFile, rm } from "../state/book-fs.js";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { createBookContextTransform } from "../agent/context-transform.js";
+import { bookFs } from "../state/book-fs.js";
+
+describe("createBookContextTransform", () => {
+  let projectRoot: string;
+  const bookId = "test-book";
+
+  beforeEach(async () => {
+    projectRoot = await mkdtemp(join(tmpdir(), "ctx-test-"));
+    const storyDir = join(projectRoot, "books", bookId, "story");
+    await bookFs.mkdir(storyDir, { recursive: true });
+    await bookFs.writeFile(join(storyDir, "story_bible.md"), "# Story Bible\nA hero's journey.");
+    await bookFs.writeFile(join(storyDir, "current_focus.md"), "Focus on chapter 3.");
+  });
+
+  afterEach(async () => {
+    await bookFs.rm(projectRoot, { recursive: true, force: true });
+  });
+
+  it("returns messages unchanged when bookId is null", async () => {
+    const transform = createBookContextTransform(null, projectRoot);
+    const messages = [
+      { role: "user" as const, content: "hello", timestamp: Date.now() },
+    ];
+    const result = await transform(messages);
+    expect(result).toBe(messages);
+  });
+
+  it("prepends a user message with truth file contents", async () => {
+    const transform = createBookContextTransform(bookId, projectRoot);
+    const original = [
+      { role: "user" as const, content: "写下一章", timestamp: Date.now() },
+    ];
+    const result = await transform(original);
+
+    expect(original).toHaveLength(1);
+    expect(result).toHaveLength(2);
+    const injected = result[0] as { role: string; content: string };
+    expect(result.at(-1)).toBe(original[0]); // 资料包锚在本轮用户请求之前，模型最后读到用户请求
+    expect(injected.role).toBe("user");
+    expect(injected.content).toContain("story_bible.md");
+    expect(injected.content).toContain("A hero's journey.");
+    expect(injected.content).toContain("current_focus.md");
+    expect(injected.content).toContain("Focus on chapter 3.");
+  });
+
+  it("indexes large truth files structurally instead of selecting semantic keyword rows", async () => {
+    const storyDir = join(projectRoot, "books", bookId, "story");
+    await bookFs.writeFile(
+      join(storyDir, "story_bible.md"),
+      [
+        "# Story Bible",
+        "## 关键设定",
+        "| 状态 | 条目 |",
+        "| active | 主角正在追查码头旧案 |",
+        "UNBOUNDED_BODY_SHOULD_NOT_BE_INJECTED ".repeat(500),
+      ].join("\n"),
+    );
+
+    const transform = createBookContextTransform(bookId, projectRoot);
+    const result = await transform([
+      { role: "user" as const, content: "讨论下一章", timestamp: Date.now() },
+    ]);
+    const content = (result[0] as { content: string }).content;
+
+    expect(content).toContain("上下文压缩包");
+    expect(content).toContain("story_bible.md");
+    expect(content).toContain("## 关键设定");
+    expect(content).toContain("Markdown 目录索引");
+    expect(content).not.toContain("| active | 主角正在追查码头旧案 |");
+    expect(content).toContain("未全文注入");
+    expect(content).not.toContain("UNBOUNDED_BODY_SHOULD_NOT_BE_INJECTED");
+  });
+
+  it("emits session context compression lifecycle events when compacting truth files", async () => {
+    const storyDir = join(projectRoot, "books", bookId, "story");
+    await bookFs.writeFile(
+      join(storyDir, "story_bible.md"),
+      [
+        "# Story Bible",
+        "## 活跃设定",
+        "当前目标：继续追查旧案。",
+        "UNBOUNDED_BODY_SHOULD_NOT_BE_INJECTED ".repeat(500),
+      ].join("\n"),
+    );
+    const events: Array<{ readonly category: string; readonly phase: string; readonly sources?: readonly string[] }> = [];
+
+    const transform = createBookContextTransform(bookId, projectRoot, {
+      onContextCompression: (event) => events.push(event),
+    });
+    await transform([
+      { role: "user" as const, content: "讨论下一章", timestamp: Date.now() },
+    ]);
+
+    expect(events.map((event) => [event.category, event.phase])).toEqual([
+      ["session_context", "start"],
+      ["session_context", "end"],
+    ]);
+    expect(events[0].sources).toContain("story_bible.md");
+  });
+
+  it("按优先级排：架构稿在前，其余按名字排在后", async () => {
+    const storyDir = join(projectRoot, "books", bookId, "story");
+    await bookFs.mkdir(join(storyDir, "outline"), { recursive: true });
+    await bookFs.writeFile(join(storyDir, "outline", "story_frame.md"), "# Story Frame");
+    await bookFs.writeFile(join(storyDir, "outline", "volume_map.md"), "# Volume Map");
+    await bookFs.writeFile(join(storyDir, "book_rules.md"), "# Book Rules");
+    await bookFs.writeFile(join(storyDir, "current_focus.md"), "# Focus");
+    await bookFs.writeFile(join(storyDir, "extra_notes.md"), "# Extra");
+
+    const transform = createBookContextTransform(bookId, projectRoot);
+    const result = await transform([
+      { role: "user" as const, content: "test", timestamp: Date.now() },
+    ]);
+    const content = (result[0] as { content: string }).content;
+
+    const frameIdx = content.indexOf("outline/story_frame.md");
+    const mapIdx = content.indexOf("outline/volume_map.md");
+    const rulesIdx = content.indexOf("book_rules.md");
+    const focusIdx = content.indexOf("current_focus.md");
+    const extraIdx = content.indexOf("extra_notes.md");
+
+    expect(frameIdx).toBeGreaterThan(-1);
+    expect(frameIdx).toBeLessThan(mapIdx);
+    expect(mapIdx).toBeLessThan(rulesIdx);
+    expect(rulesIdx).toBeLessThan(focusIdx);
+    // 优先级清单之外的文件排在后面
+    expect(focusIdx).toBeLessThan(extraIdx);
+  });
+
+  it("returns original messages when story/ directory does not exist", async () => {
+    const transform = createBookContextTransform("nonexistent-book", projectRoot);
+    const original = [
+      { role: "user" as const, content: "test", timestamp: Date.now() },
+    ];
+    const result = await transform(original);
+    expect(result).toBe(original);
+  });
+
+  it("injects authoritative new-layout outline files into active-book chat context", async () => {
+    const outlineDir = join(projectRoot, "books", bookId, "story", "outline");
+    await bookFs.mkdir(outlineDir, { recursive: true });
+    await bookFs.writeFile(join(outlineDir, "story_frame.md"), "## 故事基石\n主角以第一人称调查物业黑账。");
+    await bookFs.writeFile(join(outlineDir, "volume_map.md"), "## 第一卷\n暴雨夜发现电表账单异常。");
+
+    const transform = createBookContextTransform(bookId, projectRoot);
+    const result = await transform([
+      { role: "user" as const, content: "继续讨论第一章", timestamp: Date.now() },
+    ]);
+
+    const injected = result[0] as { role: string; content: string };
+    expect(injected.content).toContain("outline/story_frame.md");
+    expect(injected.content).toContain("主角以第一人称调查物业黑账。");
+    expect(injected.content).toContain("outline/volume_map.md");
+    expect(injected.content).toContain("暴雨夜发现电表账单异常。");
+  });
+});

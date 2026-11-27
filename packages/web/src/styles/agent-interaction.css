@@ -1,0 +1,13 @@
+.agent-interaction { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.agent-interaction-messages { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px; overflow-wrap: anywhere; }
+.agent-interaction-input { flex: none; min-width: 0; padding: 8px 12px; border-top: 1px solid var(--line); }
+.agent-interaction > .execution-pulse { flex: none; }
+.agent-interaction > .execution-pulse button { font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 8px; background: transparent; padding: 4px 8px; cursor: pointer; }
+.agent-interaction > .execution-pulse button:disabled { opacity: .6; cursor: default; }
+.agent-interaction-input .ga-composer { margin: 0; }
+.agent-interaction-actions { flex: none; margin: 0 12px 8px; }
+.agent-interaction-action-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.agent-interaction-actions label { display: grid; gap: 6px; margin: 8px 0; }
+.agent-interaction-actions textarea { box-sizing: border-box; width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 8px; background: var(--panel); color: var(--text); font: inherit; }
+.agent-interaction-extra { margin: 8px 0; }
+.ga-attachment-failed{color:var(--danger,#d92d20)}

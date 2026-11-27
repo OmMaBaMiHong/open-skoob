@@ -1,0 +1,17 @@
+{
+  "id": "weird-mystery",
+  "type": "template",
+  "name": "Weird Mystery",
+  "version": "1.0.0",
+  "description": "流派模板：Weird Mystery",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "weird-mystery.md"
+  ],
+  "sha256": {
+    "weird-mystery.md": "8304bfc4c91e9c01295affb8bee4b90e14e351aef16a730e8f4e026f13f4a3b7"
+  }
+}

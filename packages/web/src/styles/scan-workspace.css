@@ -1,0 +1,38 @@
+/* Approved scan-channel-audit.html, option A: one channel workspace. */
+.scan-workspace { scroll-margin-top: 88px; display: grid; grid-template-columns: 164px minmax(0, 1fr); gap: 28px; align-items: start; }
+.scan-workspace > .scan-status, .scan-workspace > .page-error { grid-column: 1 / -1; }
+.scan-channels { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.scan-channels > small { margin: 8px 12px; font-size: var(--fs-xs); color: var(--muted); }
+.scan-channels button { display: flex; justify-content: space-between; align-items: center; gap: 8px; border: 0; border-radius: var(--radius); background: transparent; padding: 10px 16px; text-align: left; color: var(--text); font-size: var(--fs-sm); }
+.scan-channels button span { color: var(--muted); font-size: var(--fs-xs); }
+.scan-channels button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.scan-channel { min-width: 0; }
+.scan-channel-actions { display: flex; align-items: center; gap: 8px; }
+.scan-channel-scope { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; margin: 0 0 16px; }
+.scan-channel-scope .scan-scope { margin: 0; }
+.scan-channel-scope .scan-scope[open] { flex-basis: 100%; }
+.scan-report-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; padding: 0; width: min(760px, 100vw); max-width: 100vw; height: 100dvh; max-height: 100dvh; border: 1px solid var(--line); border-radius: var(--radius-lg) 0 0 var(--radius-lg); background: var(--panel); color: var(--text); overflow: hidden; }
+.scan-report-drawer[open] { display: flex; flex-direction: column; }
+.scan-report-drawer::backdrop { background: rgb(0 0 0 / 30%); }
+.scan-drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 20px 28px; border-bottom: 1px solid var(--line); flex: none; }
+.scan-drawer-head h2 { font-size: var(--fs-2xl); margin: 0; }
+.scan-drawer-body { padding: 20px 28px 40px; overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+.scan-report-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.scan-report-drawer .scan-report, .scan-full-report .scan-report { border: 0; border-radius: 0; padding: 12px 0; }
+.scan-report-drawer .scan-topics { grid-template-columns: minmax(0, 1fr); }
+.scan-report-drawer .scan-history-list { margin-bottom: 20px; }
+.scan-report-drawer .scan-history-item small { display: block; line-height: 1.7; }
+.scan-full-report { max-width: 1000px; margin: auto; padding: 24px; color: var(--text); }
+.scan-full-report .scan-report-tools { justify-content: space-between; }
+.scan-full-report h1 { font-size: var(--fs-2xl); margin: 20px 0 12px; }
+@media (max-width: 768px) {
+  .scan-workspace { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .scan-channels { flex-direction: row; overflow: auto; scrollbar-width: none; }
+  .scan-channels > small { display: none; }
+  .scan-channels button { white-space: nowrap; min-height: 44px; }
+  .scan-channel-actions { justify-content: space-between; }
+  .scan-report-drawer { border-radius: 0; }
+  .scan-drawer-head { padding: 16px 20px; }
+  .scan-drawer-body { padding: 16px 20px 32px; }
+  .scan-full-report { padding: 20px 16px; }
+}

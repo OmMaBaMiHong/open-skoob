@@ -1,0 +1,10 @@
+/* 创作面共享玻璃材质。壳布局自 2026-11-21 起与网页端统一（顶栏，无侧栏），
+   桌面令牌由 tokens.css 的 data-ui-shell="desktop" 提供。 */
+.workspace-optics { position:absolute; width:0; height:0; overflow:hidden; pointer-events:none; }
+.workspace-glass { position:relative; isolation:isolate; background:linear-gradient(135deg,#ffffff52,transparent 48%,#ffedd626),var(--workspace-glass); border:1px solid var(--workspace-line); box-shadow:0 14px 34px #5e392b10,0 2px 5px #5e392b05,inset 0 1px 1px #fff,inset 0 -1px 2px #c9b8ab24; }
+.workspace-glass::before,.workspace-glass::after { content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none; z-index:-1; }
+.workspace-glass::before { backdrop-filter:var(--glass-lens,blur(0px)) blur(3px) saturate(1.12); -webkit-backdrop-filter:blur(3px) saturate(1.12); }
+.workspace-glass::after { border:1px solid transparent; background:linear-gradient(135deg,#fffffff5,#ffffff14 36%,#c5cddd24 65%,#ffffffe0) border-box; mask:linear-gradient(#fff 0 0) padding-box,linear-gradient(#fff 0 0) border-box; mask-composite:exclude; -webkit-mask-composite:xor; box-shadow:inset 1px 1px 4px #ffffffb5,inset -1px -1px 3px #c9b9aa20; }
+[data-theme="dark"] .workspace-glass { background:linear-gradient(135deg,#ffffff08,transparent 48%,#ba742409),var(--workspace-glass); box-shadow:0 14px 34px #0003,inset 0 1px 1px #ffffff26; }
+@media (prefers-reduced-transparency:reduce) { .workspace-glass { background:var(--workspace-solid); } .workspace-glass::before { backdrop-filter:none; -webkit-backdrop-filter:none; } }
+@media (prefers-reduced-motion:reduce) { .workspace-glass { transition:none !important; animation:none !important; } }

@@ -1,0 +1,68 @@
+/* ModelPicker 菜单扩展样式：思考模式开关行 + 厂商字标模型行。
+   设计基准：WorkBuddy 模型菜单（2026-10-05 老板指定）——
+   顶部功能开关行（图标+名称在左、拨杆在右、行底分隔线），
+   模型行 = 圆形厂商字标 + 名称 + 右侧选中勾，分组标题灰字弱化。 */
+
+.cp-model-menu:has(.cp-model-options) { display: flex; flex-direction: column; overflow: hidden; }
+.cp-model-menu.is-floating {
+  position: fixed;
+  inset: auto;
+  width: max-content;
+  min-width: min(220px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+}
+.cp-model-options { min-height: 0; overflow-y: auto; }
+
+/* ── 思考模式开关行 ── */
+.cp-model-thinking {
+  display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 10px 12px; margin: 0 0 4px;
+  border-bottom: 1px solid var(--line);   /* 行底分隔线：开关区与模型区的界 */
+  cursor: default;
+  white-space: nowrap;
+}
+.cp-model-thinking-label {
+  display: inline-flex; align-items: center; gap: 7px;
+  font-size: 13px; font-weight: 600; color: var(--text);
+  white-space: nowrap;
+}
+.cp-model-thinking-side { display: inline-flex; align-items: center; gap: 7px; }
+
+/* 拨杆：关 = 灰底轨白钮（WorkBuddy Max 模式观感），开 = 品牌橙实底。 */
+.cp-model-menu .cp-thinking-toggle,
+.cp-thinking-toggle {
+  position: relative; width: 36px; height: 20px; border-radius: 999px;
+  border: 0; flex: none; padding: 0;
+  background: #cfc9be !important;         /* 压过 global 菜单按钮底色重置 */
+  cursor: pointer;
+  transition: background .15s ease;
+}
+.cp-model-menu .cp-thinking-toggle:hover { background: #beb8ac !important; }
+.cp-model-menu .cp-thinking-toggle.is-on,
+.cp-thinking-toggle.is-on { background: var(--accent, #d96b2b) !important; }
+.cp-model-menu .cp-thinking-toggle.is-on:hover { background: var(--accent-deep, #b8541d) !important; }
+.cp-thinking-knob {
+  position: absolute; top: 2px; left: 2px;
+  width: 16px; height: 16px; border-radius: 999px;
+  background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3);
+  transition: transform .15s ease;
+}
+.cp-thinking-toggle.is-on .cp-thinking-knob { transform: translateX(16px); }
+
+/* ── 模型行：厂商字标 + 名称 + 选中勾 ── */
+.cp-model-menu .cp-model-item {
+  display: flex; align-items: center; gap: 9px;
+  padding: 7px 10px;
+}
+.cp-model-vendor {
+  flex: none; width: 22px; height: 22px; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; font-weight: 800;
+  letter-spacing: 0;
+}
+.cp-model-item-name {
+  flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  text-align: left;
+}
+.cp-model-check { flex: none; color: var(--accent, #d96b2b); }
+.cp-model-menu .cp-model-item.is-on { color: var(--text); font-weight: 600; }

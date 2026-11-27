@@ -1,0 +1,17 @@
+{
+  "id": "genre-romance-palace",
+  "type": "skill",
+  "name": "宫斗/宅斗",
+  "version": "1.0.0",
+  "description": "流派设定:宫斗/宅斗(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "7937bd6274f360c11265741b7de7630265faaf1af665f2a5d31d9d098ef48519"
+  }
+}

@@ -1,0 +1,563 @@
+/* 官网与工作台共用主题；默认跟随系统，沿用已批准的浅色墙与墨黑绿字。 */
+
+.nova-runtime.nova-runtime {
+  --nova-surface: rgba(255, 255, 255, 0.72);
+  --nova-surface-elevated: #FFFFFF;
+  --nova-border: rgba(33, 27, 22, 0.10);
+  --nova-border-subtle: rgba(33, 27, 22, 0.06);
+  --nova-muted: rgba(33, 27, 22, 0.64);
+  --nova-muted-2: rgba(33, 27, 22, 0.40);
+  --nova-section: #F6F1EA;
+  --nova-section-alt: #EFE8DE;
+  --nova-card: #FFFFFF;
+  --nova-nav-bg: rgba(250, 247, 242, 0.82);
+  --nova-nav-ink: #211B16;
+  --nova-nav-line: rgba(33, 27, 22, 0.10);
+  /* 正文保持 CJK 优先栈：global.css 的 nova 基础块把 --font-sans 重定义为
+     Inter 优先，var() 会捡到它，故此处不引用令牌（字体欠账记 design-system 审计）。 */
+  font-family: "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+}
+
+.nova-runtime.nova-runtime.dark {
+  /* 视频字墙淡入前也保持批准的墨黑底，避免开场先闪出一整面暖灰。 */
+  --nova-bg: var(--home-wall-bg);
+  --nova-surface: rgba(255, 255, 255, 0.045);
+  --nova-surface-elevated: rgba(255, 255, 255, 0.07);
+  --nova-border: rgba(240, 235, 228, 0.12);
+  --nova-border-subtle: rgba(240, 235, 228, 0.07);
+  --nova-muted: rgba(240, 235, 228, 0.62);
+  --nova-muted-2: rgba(240, 235, 228, 0.40);
+  --nova-section: #161311;
+  --nova-section-alt: #110F0D;
+  --nova-card: rgba(27, 25, 23, 0.94);
+  --nova-nav-bg: rgba(19, 17, 16, 0.72);
+  --nova-nav-ink: #F0EBE4;
+  --nova-nav-line: rgba(240, 235, 228, 0.12);
+}
+
+.nova-runtime .nova-nav {
+  height: auto;
+  padding: 14px 20px 0;
+  border-bottom: 0;
+  background: transparent;
+}
+
+.nova-runtime .nova-nav-inner {
+  height: 56px;
+  max-width: 1120px;
+  padding: 0 8px 0 16px;
+  border: 1px solid var(--nova-nav-line);
+  border-radius: var(--radius-pill);
+  background: var(--nova-nav-bg);
+  color: var(--nova-nav-ink);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  box-shadow: 0 10px 28px rgba(19, 17, 16, 0.16);
+}
+
+.nova-runtime .nova-logo {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.nova-runtime .nova-logo-img {
+  width: 22px;
+  height: 22px;
+}
+
+.nova-runtime .nova-nav-link {
+  color: var(--nova-text);
+  opacity: 0.72;
+}
+.nova-runtime .nova-nav-link:hover { opacity: 1; }
+
+.nova-runtime .nova-gateway-link { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; white-space: nowrap; flex-shrink: 0; }
+.nova-runtime .nova-gateway-link img { flex: none; border-radius: 4px; }
+.nova-runtime .nova-gateway-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--radius-sm); }
+.nova-runtime .nova-gateway-mobile { display: none; }
+@media (max-width: 1024px) {
+  .nova-runtime .nova-nav-inner { gap: 8px; }
+  .nova-runtime .nova-gateway-mobile { display: inline-flex; gap: 5px; font-size: var(--fs-xs); }
+  .nova-runtime .nova-gateway-mobile .nova-gateway-name { display: none; }
+}
+
+.nova-runtime .nova-dropdown {
+  background: var(--nova-card);
+  border-color: var(--nova-border);
+  box-shadow: 0 16px 40px rgba(19, 17, 16, 0.16);
+}
+
+.nova-runtime .nova-dropdown-item:hover {
+  background: var(--accent-soft);
+  color: var(--nova-text);
+}
+
+.nova-runtime .nova-lang-switch {
+  border-color: var(--nova-border);
+  background: transparent;
+}
+
+.nova-runtime .nova-lang-switch button.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+}
+
+.nova-runtime.dark .nova-lang-switch button.is-active {
+  color: var(--accent);
+}
+
+.nova-runtime .nova-primary-btn,
+.nova-runtime .nova-hero .skoob-btn.is-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  backdrop-filter: none;
+}
+
+.nova-runtime .nova-primary-btn:hover,
+.nova-runtime .nova-hero .skoob-btn.is-primary:hover {
+  border-color: var(--accent-deep);
+  background: var(--accent-deep);
+  color: var(--on-accent);
+  transform: none;
+}
+
+/* :is(#skoob-liquid, html) 抬到 id 级特异性：液态玻璃层的 #skoob-liquid ghost 规则会压掉官网首屏这条 */
+:is(#skoob-liquid, html) .nova-runtime .nova-hero .skoob-btn.is-ghost {
+  border: 1px solid rgba(247, 241, 232, 0.32);
+  background: rgba(19, 17, 16, 0.4);
+  color: var(--nova-hero-ink);
+}
+
+:is(#skoob-liquid, html) .nova-runtime .nova-hero .skoob-btn.is-ghost:hover {
+  background: rgba(19, 17, 16, 0.46);
+  color: #FFFFFF;
+}
+
+.nova-runtime .nova-mobile-menu {
+  top: calc(100% - 6px);
+  margin: 0 20px;
+  left: 0;
+  right: 0;
+  border: 1px solid var(--nova-nav-line);
+  border-radius: var(--radius-lg);
+  background: var(--nova-nav-bg);
+  color: var(--nova-text);
+}
+
+.nova-runtime .nova-hero {
+  background: transparent;
+}
+
+.nova-runtime .nova-hero-content::before {
+  background: radial-gradient(
+    ellipse at 50% 46%,
+    rgba(12, 9, 8, 0.42) 0%,
+    rgba(12, 9, 8, 0.12) 46%,
+    transparent 70%
+  );
+}
+
+.nova-runtime .nova-hero-brand {
+  margin: 0 0 12px;
+  font-family: var(--font-serif);
+  font-size: clamp(64px, 9vw, 104px);
+  font-weight: 500;
+  line-height: 1.05;
+  letter-spacing: 0.12em;
+  color: #F7F1E8;
+}
+
+.nova-runtime .nova-editorial-head {
+  display: block;
+  margin-bottom: 28px;
+}
+
+.nova-runtime .nova-editorial-head > p {
+  margin: 8px 0 0;
+  max-width: 36em;
+}
+
+.nova-runtime .nova-rail-toolbar > span:first-child {
+  display: none;
+}
+
+.nova-runtime .nova-hero-title {
+  margin: 0;
+  font-family: "LXGW WenKai", "Songti SC", "Noto Serif SC", var(--font-serif);
+  font-size: var(--fs-hero-title);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.16;
+  /* 焰色渐变字（背景裁剪到字形）；副行走 -webkit-text-fill-color 覆盖回实色 */
+  background: var(--nova-grad-hero-title);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+
+.nova-runtime .nova-hero-title em {
+  font-style: normal;
+  color: var(--accent);
+  -webkit-text-fill-color: var(--accent);
+}
+
+.nova-runtime .nova-hero-kicker {
+  letter-spacing: 0.08em;
+  font-weight: 500;
+}
+
+.nova-runtime .nova-hero-subtitle {
+  color: rgba(247, 241, 232, 0.82);
+  letter-spacing: 0.01em;
+  text-transform: none;
+}
+
+.nova-runtime .nova-section,
+.nova-runtime .nova-capabilities,
+.nova-runtime .nova-section-dark,
+.nova-runtime .nova-showcase {
+  background: var(--nova-section);
+}
+
+/* 暖纸·焚光背景带：令牌在 tokens.css --nova-band-*，浅深主题同一衔接链。 */
+
+/* 第一屏的墙和火从这里淡进正文，不要齐边切开。 */
+.nova-runtime .nova-capabilities {
+  margin-top: -160px;
+  padding-top: 250px;
+  background: var(--nova-band-engines);
+}
+
+.nova-runtime .nova-showcase {
+  background: var(--nova-band-showcase);
+}
+
+.nova-runtime #pricing {
+  background: var(--nova-band-pricing-glow), var(--nova-band-pricing);
+}
+
+/* 文档对比带：恢复深墨段（浅色主题也保留，作为节奏重音），
+   带内标题/引导语翻浅色，卡片仍走 --nova-card 白卡。 */
+.nova-runtime .nova-section-dark {
+  background: var(--nova-band-docs);
+}
+
+.nova-runtime .nova-section-dark .nova-section-title {
+  color: var(--nova-band-ink);
+}
+
+.nova-runtime .nova-section-dark .nova-section-lead {
+  color: var(--nova-band-ink-muted);
+}
+
+.nova-runtime .nova-section-lead {
+  margin: 8px 0 0;
+  max-width: 36em;
+  font-size: 16px;
+  line-height: 1.7;
+  color: var(--nova-muted);
+}
+
+.nova-runtime .nova-section-header.centered .nova-section-lead {
+  margin-inline: auto;
+}
+
+.nova-runtime .nova-section-title {
+  font-family: var(--font-serif);
+  font-weight: 500;
+  font-size: clamp(28px, 3vw, 40px);
+  letter-spacing: 0.04em;
+}
+
+.nova-runtime .nova-editorial-head > p,
+.nova-runtime .nova-engine-desc,
+.nova-runtime .nova-capability-card > p,
+.nova-runtime .nova-capability-card li {
+  color: var(--nova-muted);
+}
+
+.nova-runtime .nova-capability-card {
+  border-color: var(--nova-border);
+  background: var(--nova-card);
+  color: var(--nova-text);
+}
+
+.nova-runtime .nova-capability-card:hover {
+  background: var(--nova-card);
+  border-color: var(--engine-color);
+}
+
+.nova-runtime .nova-rail-actions button {
+  border-color: var(--nova-border);
+  color: var(--nova-text);
+}
+
+.nova-runtime .nova-rail-actions button:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+
+.nova-runtime .nova-plan-grid {
+  grid-template-columns: repeat(auto-fit, minmax(280px, 360px));
+  justify-content: center;
+}
+
+.nova-runtime .nova-doc-card small { display: none; }
+
+.nova-runtime .nova-plan-card,
+.nova-runtime .nova-doc-card {
+  background: var(--nova-card);
+  border-color: var(--nova-border);
+}
+
+.nova-runtime .nova-plan-card:hover,
+.nova-runtime .nova-doc-card:hover {
+  background: var(--nova-card);
+  border-color: var(--accent);
+}
+
+.nova-runtime .nova-plan-card.is-featured {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.nova-runtime .nova-plan-cta {
+  border-color: var(--nova-border);
+  background: transparent;
+  color: var(--nova-text);
+}
+
+.nova-runtime .nova-doc-icon {
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+}
+
+.nova-runtime.dark .nova-doc-icon { color: var(--accent); }
+
+/* 页脚续文档深带的尾色，带内文字变量就地翻浅（子元素全走这三个变量）。 */
+.nova-runtime .nova-footer {
+  --nova-text: var(--nova-band-ink);
+  --nova-muted: var(--nova-band-ink-muted);
+  --nova-border-subtle: var(--nova-band-line);
+  background: var(--nova-band-footer);
+}
+
+@media (max-width: 768px) {
+  /* 窄屏放开 Hero 的强制换行，让长句自然流排。 */
+  .nova-runtime .nova-hero-title br { display: none; }
+  .nova-runtime .nova-hero-title-sub { white-space: normal; font-size: 14px; letter-spacing: 0.16em; }
+}
+
+/* ===== 首屏开场（2026-10-07 老板定）：火焰精灵喷火逐字点亮文案 ===== */
+
+/* 墨黑墙面由共享材质控制，移除二次压暗；字牌保持独立翡翠绿，开场仍沿用原喷火节奏。 */
+.nova-runtime .nova-wall-bg,
+.nova-runtime .nova-wall-glyphs,
+.nova-runtime .nova-fluid-bg { filter:none; }
+.nova-runtime .nova-fluid-bg.is-flare { filter: brightness(1.18) saturate(1.12); transition: filter 0.35s ease; }
+.nova-runtime .nova-hero-content::before {
+  background: radial-gradient(
+    ellipse 62% 62% at 50% 46%,
+    rgba(8, 6, 5, 0.8) 0%,
+    rgba(8, 6, 5, 0.5) 52%,
+    transparent 78%
+  ) !important;
+}
+
+/* 舞台：精灵 + 文案成一行，文案左对齐 */
+.nova-runtime .nova-hero { position: relative; }
+/* 粒子层必须压在文案层之上：文案层（z 10）自带 80% 黑的暗晕 ::before，
+   粒子画在下面会被罩成灰烟，火柱看不见。同为 z 10，靠 DOM 里排在文案层之后取胜。 */
+.hero-fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 10; }
+.nova-runtime .hero-stage {
+  display: flex;
+  align-items: center;
+  gap: clamp(14px, 2vw, 26px);
+  text-align: left;
+}
+.nova-runtime .hero-stage .nova-hero-title {
+  text-align: left;
+  /* 父级整行渐变必须摘掉：background-clip:text 会按后代字形裁剪，
+     子字 opacity:0 也挡不住，逐字点亮时整行早已可见。渐变改由逐字 span 自挂。 */
+  background: none;
+}
+/*
+ * logo 小火人喷火画布：--flame-w 是整幅视频画面宽（16:9）。占位框只留出小火人身子那一截
+ * （画面左缘 7% 起到书的右缘 48%，再加一点呼吸距离），
+ * 画面整体向右溢出、垫在文案后面——光束从字后面穿过，标题始终压在火上看得清。
+ * 嘴在画面 (38%, 49%)，占位框高取画面 86%，画面上移 6% 让嘴落在框的竖向中线。
+ */
+.nova-runtime .hero-stage { --flame-w: clamp(380px, 34vw, 520px); }
+.hero-flame {
+  position: relative;
+  flex: none;
+  width: calc(var(--flame-w) * 0.42);
+  height: calc(var(--flame-w) * 0.5625 * 0.86);
+}
+.hero-flame-still,
+.hero-flame-canvas {
+  position: absolute;
+  left: calc(var(--flame-w) * -0.07);
+  top: calc(var(--flame-w) * 0.5625 * -0.06);
+  width: var(--flame-w);
+  height: calc(var(--flame-w) * 0.5625);
+  pointer-events: none;
+  z-index: 0;
+  /* 光束在画面右缘被裁断——渐隐掉，接上页面的火星与背景流体 */
+  -webkit-mask-image: linear-gradient(to right, black 0%, black 72%, transparent 96%);
+  mask-image: linear-gradient(to right, black 0%, black 72%, transparent 96%);
+}
+.hero-flame-canvas { opacity: 0; transition: opacity 0.4s ease; }
+.hero-flame.is-live .hero-flame-canvas { opacity: 1; }
+.hero-flame.is-live .hero-flame-still { opacity: 0; }
+/* 视频源只供取帧：不能 display:none（iOS Safari 不给隐藏视频解码出帧） */
+.hero-flame-src { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+/* 文案压在火上 */
+.nova-runtime .hero-stage .nova-hero-title { position: relative; z-index: 1; }
+
+/* 副行：衬线大字距小字，覆盖父级渐变的透明 fill */
+.nova-runtime .nova-hero-title-sub {
+  display: block;
+  margin-top: 16px;
+  font-family: var(--font-serif);
+  font-size: var(--fs-hero-sub);
+  font-weight: 500;
+  letter-spacing: 0.28em;
+  color: rgba(247, 241, 232, 0.88);
+  -webkit-text-fill-color: rgba(247, 241, 232, 0.88);
+  white-space: nowrap;
+}
+
+/* 逐字：默认可见（无 JS / reduced-motion 直出终态），intro 播放期才隐藏 */
+/* 主线每字自带焰色渐变——不能挂父级做整行 background-clip:text：
+   子字符的 transform 动画会打断祖先的裁剪绘制，字符会隐身到动画结束。 */
+.nova-runtime .hero-mainline .ht-char {
+  background: var(--nova-grad-hero-char);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+.nova-runtime .ht-char { display: inline-block; white-space: pre; }
+.hero-intro .ht-char { opacity: 0; }
+.hero-intro .ht-char.lit { animation: heroCharEmber 0.55s cubic-bezier(0.2, 0.9, 0.3, 1) forwards; }
+/* 火焰前锋正舔到的字：白热点燃态（450ms 后回落为余烬光） */
+.nova-runtime .ht-char.burning { filter: brightness(1.6) saturate(1.3) drop-shadow(0 0 18px rgba(255, 120, 30, 0.8)); }
+@keyframes heroCharEmber {
+  0% { opacity: 0; transform: translateY(10px) scale(1.5); text-shadow: 0 0 26px rgba(255, 122, 26, 0.95), 0 0 60px rgba(255, 90, 20, 0.6); }
+  55% { opacity: 1; transform: translateY(0) scale(1.06); }
+  100% { opacity: 1; transform: none; text-shadow: 0 0 18px rgba(255, 122, 26, 0.35); }
+}
+
+/* 落定后文字持续余烬燃烧：亮度与焰光错相位呼吸（--i 由逐字 span 注入） */
+.is-smolder .hero-mainline .ht-char {
+  animation: charSmolder 2.4s ease-in-out infinite alternate;
+  animation-delay: calc(var(--i, 0) * -0.37s);
+}
+@keyframes charSmolder {
+  0% { filter: brightness(1) drop-shadow(0 0 6px rgba(255, 110, 30, 0.35)); }
+  45% { filter: brightness(1.12) drop-shadow(0 0 14px rgba(255, 120, 30, 0.6)); }
+  55% { filter: brightness(1.04) drop-shadow(0 0 9px rgba(255, 100, 25, 0.45)); }
+  100% { filter: brightness(1.18) drop-shadow(0 -2px 16px rgba(255, 140, 40, 0.65)); }
+}
+/* 循环轮火柱扫过：余烬动画会盖住静态白热滤镜，换成一次性的白热闪燃 */
+.is-smolder .hero-mainline .ht-char.burning { animation: charFlare 0.45s ease-out; }
+@keyframes charFlare {
+  0% { filter: brightness(1.7) saturate(1.3) drop-shadow(0 0 22px rgba(255, 120, 30, 0.9)); transform: translateY(-2px) scale(1.06); }
+  100% { filter: brightness(1.1) drop-shadow(0 0 12px rgba(255, 120, 30, 0.5)); transform: none; }
+}
+
+/* 副标与 CTA 在精灵喷完火后浮现 */
+.hero-intro .nova-hero-subtitle,
+.hero-intro .nova-hero-actions { opacity: 0; transform: translateY(8px); transition: opacity 0.5s ease, transform 0.5s ease; }
+.hero-intro.is-settled .nova-hero-subtitle,
+.hero-intro.is-settled .nova-hero-actions { opacity: 1; transform: none; }
+
+/* 首屏行动区：开始创作 · 下载客户端 · API 文档 */
+.nova-runtime .nova-hero-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px 14px; }
+.hero-download { position: relative; }
+.hero-download-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: var(--z-dropdown);
+  width: 260px;
+  padding: 6px;
+  border: 1px solid rgba(247, 241, 232, 0.16);
+  border-radius: var(--radius-lg);
+  background: rgba(19, 15, 13, 0.92);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+  text-align: left;
+}
+.hero-download-menu a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  color: var(--nova-hero-ink);
+  text-decoration: none;
+}
+.hero-download-menu a:hover,
+.hero-download-menu a:focus-visible { background: rgba(255, 122, 26, 0.14); outline: none; }
+.hero-download-menu a span { display: flex; flex-direction: column; gap: 2px; }
+.hero-download-menu strong { font-size: var(--fs-md); font-weight: 600; }
+.hero-download-menu small { font-size: var(--fs-xs); color: rgba(247, 241, 232, 0.6); }
+.hero-download-note { margin: 4px 12px 6px; font-size: var(--fs-xs); color: rgba(247, 241, 232, 0.45); }
+.nova-runtime .hero-api-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 6px;
+  font-size: var(--fs-md);
+  color: rgba(247, 241, 232, 0.78);
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+}
+.nova-runtime .hero-api-link:hover { color: var(--nova-hero-ink); border-bottom-color: rgba(247, 241, 232, 0.4); }
+
+@media (prefers-reduced-motion: reduce) {
+  .is-smolder .hero-mainline .ht-char { animation: none; }
+  .hero-intro .ht-char { opacity: 1; }
+  .hero-intro .nova-hero-subtitle, .hero-intro .nova-hero-actions { opacity: 1; transform: none; }
+}
+
+/* 窄屏：精灵叠到文案上方，火柱改为向下喷（瞄准点按实际坐标算，无需分支）。
+   放在文件末尾——上面的基础规则同特异性，写在前面会被覆盖。 */
+@media (max-width: 768px) {
+  .nova-runtime .hero-stage { flex-direction: column; gap: 4px; }
+  .nova-runtime .hero-stage .nova-hero-title { text-align: center; }
+  .nova-runtime .hero-stage { --flame-w: 340px; }
+}
+
+/* The approved light wall needs the same light theme in the hero foreground. */
+.nova-runtime.nova-runtime:not(.dark) {
+  --nova-bg: var(--home-wall-bg-light);
+  --nova-hero-ink: var(--nova-text);
+  --nova-grad-hero-title: linear-gradient(96deg, var(--nova-text), var(--accent-deep));
+  --nova-grad-hero-char: linear-gradient(178deg, var(--nova-text), var(--accent-deep));
+}
+.nova-runtime:not(.dark) .nova-wall-glyphs { display: none; }
+.nova-runtime:not(.dark) .nova-fluid-bg { mix-blend-mode: normal; }
+.nova-runtime:not(.dark) .nova-hero-content::before {
+  background: radial-gradient(ellipse 62% 62% at 50% 46%, color-mix(in srgb, var(--home-wall-bg-light) 82%, transparent), color-mix(in srgb, var(--home-wall-bg-light) 52%, transparent) 52%, transparent 78%) !important;
+}
+.nova-runtime:not(.dark) .nova-hero-title-sub {
+  color: var(--nova-text);
+  -webkit-text-fill-color: var(--nova-text);
+}
+.nova-runtime:not(.dark) .nova-hero-subtitle,
+.nova-runtime:not(.dark) .hero-download-menu small,
+.nova-runtime:not(.dark) .hero-download-note { color: var(--nova-muted); }
+.nova-runtime:not(.dark) .hero-download-menu { background: var(--nova-card); border-color: var(--nova-border); }
+.nova-runtime:not(.dark) .hero-api-link { color: var(--nova-text); }
+:is(#skoob-liquid, html) .nova-runtime:not(.dark) .nova-hero .skoob-btn.is-ghost {
+  color: var(--nova-text);
+  background: var(--nova-surface);
+  border-color: var(--nova-border);
+}
+.nova-runtime .theme-select { color: var(--nova-nav-ink); }

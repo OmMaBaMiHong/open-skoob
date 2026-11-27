@@ -1,0 +1,17 @@
+{
+  "id": "romance-sweet",
+  "type": "template",
+  "name": "Romance Sweet",
+  "version": "1.0.0",
+  "description": "流派模板：Romance Sweet",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "romance-sweet.md"
+  ],
+  "sha256": {
+    "romance-sweet.md": "fd2a2e43eaca0ccc561d75ee9d9907911add38fb0844d6c165494511c0780f7a"
+  }
+}

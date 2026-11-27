@@ -1,13 +1,85 @@
+# Dependencies
 node_modules/
-dist/
-.env
-.env.*
-!.env.example
-*.tsbuildinfo
-data/
+.pnpm-store/
 
-.desktop-cache/
-src-tauri/target/
-src-tauri/resources/
-src-tauri/binaries/
-src-tauri/gen/
+# Build output
+dist/
+*.tsbuildinfo
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# 用户运行时数据（书籍内容、项目密钥、提示词模板不属于项目代码）
+#
+# .skoob/ 留着是防复发：这个目录已经清空——技能、会话、母本、工作流产物、
+# 天衍运行、打分模型配置全部进库/进对象存储了。哪天它又冒出来，
+# 说明有人往磁盘上写了本该进库的东西。
+.skoob/
+books/
+# 互动影游项目：和 books/ 同性质的用户内容，不是代码
+interactive-films/
+worlds/
+/simulations/
+packages/studio/simulations/
+packages/engines/tianyan/simulations/
+skoob.json
+prompt/
+CLAUDE.md
+
+# Generated / scratch
+audit/
+output/
+storage/
+# Memory storage implementations are source code, not runtime data.
+!packages/memory/src/storage/
+!packages/memory/src/storage/**
+test-results/
+playwright-report/
+.codebase-memory/
+.playwright-cli/
+.DS_Store
+*.tgz
+coverage/
+_notes/
+_tmp_*
+test-project/
+
+# TypeScript in-place build artifacts (leftover from in-source tsc)
+*.js.map
+*.d.ts.map
+
+# Local agent workspace
+.workbuddy/
+.npm-cache/
+.gstack/
+*.backup
+
+# 浏览器自动化会话产物（AI Agent 跑 QA 时生成的快照/截图/控制台日志）
+.playwright-mcp/
+.vite.pid
+
+# graphify 的分析缓存（按内容哈希命名，可重建；报告与图本身仍然入库）
+graphify-out/cache/
+
+# 生成的封面图：325MB 的二进制，属于产物不属于源码。
+# 真正的存放处是对象存储（covers/<kind>/<id>，见 core/src/db/cover-store.ts），
+# 这个目录只是批量生成时的中转。
+covers/
+covers-all.zip
+.cache/
+
+# scorer 镜像构建上下文里的模型快照（953MB 二进制，源头是 HF 缓存，见 deploy/scorer/Dockerfile）
+deploy/scorer/model-cache/
+.aider*
+
+# finesse skills（本地安装的 skill，不属于仓库源码）
+.agents/
+.workbench/
+.finesse/
+
+# 本地产出物（对账报告等 scratch）
+outputs/
+.env.data-source.*
+packages/web/public/brand/local-companions/

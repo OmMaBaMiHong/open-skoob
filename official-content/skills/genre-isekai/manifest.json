@@ -1,0 +1,17 @@
+{
+  "id": "genre-isekai",
+  "type": "skill",
+  "name": "异世界穿越",
+  "version": "1.0.0",
+  "description": "流派设定:异世界穿越(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "7df2ea55669ee3c7977228bbd4d85b50da98ad35b148abb593eb5cd0cb507417"
+  }
+}

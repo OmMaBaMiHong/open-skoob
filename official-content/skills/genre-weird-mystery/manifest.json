@@ -1,0 +1,17 @@
+{
+  "id": "genre-weird-mystery",
+  "type": "skill",
+  "name": "诡异流",
+  "version": "1.0.0",
+  "description": "流派设定:诡异流(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "8c9cd45be94e699da779a9454e5f921eadeedefeed72f8033668cafcdfedc379"
+  }
+}

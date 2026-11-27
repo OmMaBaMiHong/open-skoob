@@ -1,0 +1,17 @@
+{
+  "id": "genre-apocalypse-survival",
+  "type": "skill",
+  "name": "末日生存题材",
+  "version": "1.0.0",
+  "description": "末日生存题材的禁忌、节拍和审计维度。",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "861d8491ff72f29806be790d4775baad9312e433e6cd8e70bffebb899d0ca744"
+  }
+}

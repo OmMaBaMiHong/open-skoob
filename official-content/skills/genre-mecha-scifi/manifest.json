@@ -1,0 +1,17 @@
+{
+  "id": "genre-mecha-scifi",
+  "type": "skill",
+  "name": "机甲/星际",
+  "version": "1.0.0",
+  "description": "流派设定:机甲/星际(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "343840cc514e67403793fd47fe1ee1d7dc279e4558fb6dd01f617b9ab688719e"
+  }
+}

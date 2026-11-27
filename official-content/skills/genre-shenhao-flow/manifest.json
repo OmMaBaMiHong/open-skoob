@@ -1,0 +1,17 @@
+{
+  "id": "genre-shenhao-flow",
+  "type": "skill",
+  "name": "神豪流",
+  "version": "1.0.0",
+  "description": "流派设定:神豪流(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "2eee69e8e7f20f00bd2643d687a3b953e089fcf0e64375a7ab86cca3c16925bb"
+  }
+}

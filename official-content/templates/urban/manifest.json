@@ -1,0 +1,17 @@
+{
+  "id": "urban",
+  "type": "template",
+  "name": "Urban",
+  "version": "1.0.0",
+  "description": "流派模板：Urban",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "urban.md"
+  ],
+  "sha256": {
+    "urban.md": "ce988752d2dc4087167b4929e702ff7a0a967fe137fbd5543340b02a0cb7f951"
+  }
+}

@@ -1,0 +1,53 @@
+name: local-infra
+services:
+  postgres:
+    image: local-infra-postgres:18-20261018
+    container_name: local-postgres
+    stop_signal: SIGINT
+    stop_grace_period: 5m
+    # MaxKB HNSW index creation exceeds Docker's default 64 MB shared memory.
+    shm_size: 1gb
+    environment:
+      POSTGRES_USER: local_admin
+      POSTGRES_PASSWORD: ${LOCAL_PG_PASSWORD:?Set the private infrastructure password}
+      POSTGRES_DB: postgres
+    # Keep PostgreSQL defaults instead of sizing maintenance work for the entire Docker VM.
+    command: ["postgres", "-c", "shared_preload_libraries=timescaledb,pg_textsearch,pg_cron,pg_stat_statements", "-c", "shared_buffers=128MB", "-c", "maintenance_work_mem=64MB", "-c", "work_mem=4MB"]
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: ["postgres:/home/postgres/pgdata"]
+    networks: [shared]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U local_admin -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+  redis:
+    image: redis:8-alpine
+    container_name: local-redis
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
+    ports: ["127.0.0.1:6379:6379"]
+    volumes:
+      - redis:/data
+      - ./redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - ./users.acl:/usr/local/etc/redis/users.acl:ro
+    networks: [shared]
+    restart: unless-stopped
+  minio:
+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    container_name: local-minio
+    command: server /data --console-address :9001
+    environment:
+      MINIO_ROOT_USER: ${LOCAL_S3_USER:?Set the private infrastructure account}
+      MINIO_ROOT_PASSWORD: ${LOCAL_S3_PASSWORD:?Set the private infrastructure password}
+    # Existing public object URLs in 榜天下 still use 19000; same MinIO instance.
+    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001", "127.0.0.1:19000:9000"]
+    volumes: ["minio:/data"]
+    networks: [shared]
+    restart: unless-stopped
+volumes:
+  postgres: {external: true, name: local-infra-postgres}
+  redis: {external: true, name: local-infra-redis}
+  minio: {external: true, name: local-infra-minio}
+networks:
+  shared: {external: true, name: local-infra}

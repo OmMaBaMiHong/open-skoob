@@ -1,0 +1,1 @@
+Fixtures are byte-identical selected entries from the pinned Oh My Pi 18.3.1 `packages/utils/test/fixtures/ar.tar.gz`. This gzip JSON bundle stores original bytes as base64 to avoid depending on the parser under test to unpack fixtures. See ../NOTICE.md and ../LICENSE.

@@ -1,0 +1,17 @@
+{
+  "id": "other",
+  "type": "template",
+  "name": "Other",
+  "version": "1.0.0",
+  "description": "流派模板：Other",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "other.md"
+  ],
+  "sha256": {
+    "other.md": "b71dd1d16577973774614d98c628c8880ebdf14b2221baa55cceaafce81fb445"
+  }
+}

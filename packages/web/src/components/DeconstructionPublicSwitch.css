@@ -1,0 +1,84 @@
+.deconstruction-public-switch { font-size: 13px; color: var(--muted); }
+.dc-row-entry > .deconstruction-public-switch { flex: none; white-space: nowrap; }
+.dcw-side .deconstruction-contribution { margin-top: 12px; }
+.deconstruction-public-switch label { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; }
+.deconstruction-public-switch [role="switch"] { padding: 3px; width: 36px; height: 22px; border: 0; border-radius: 20px; background: var(--muted); cursor: pointer; flex: none; }
+.deconstruction-public-switch [role="switch"] span { display: block; width: 16px; height: 16px; border-radius: 50%; background: white; transition: transform .15s; }
+.deconstruction-public-switch [aria-checked="true"] { background: var(--accent); }
+.deconstruction-public-switch [aria-checked="true"] span { transform: translateX(14px); }
+.deconstruction-public-switch button:disabled { opacity: .5; cursor: default; }
+.deconstruction-public-switch [role="alert"] { display: block; color: var(--warn); margin-top: 5px; }
+.deconstruction-contribution { display: grid; gap: var(--space-2, 8px); margin-top: var(--space-2, 8px); }
+.deconstruction-contribution > div { display: flex; flex-wrap: wrap; gap: var(--space-2, 8px); }
+
+/* finesse · component: reward task · register=product · tokens=inherited */
+.predefined-book-reward::backdrop { background: color-mix(in srgb, var(--bg) 75%, transparent); }
+.predefined-book-reward .skoob-btn:active:not(:disabled) { transform: translateY(1px); }
+
+/* finesse · component: 拆书有奖活动卡（PredefinedBookRewardDialog）· tokens=inherited */
+.predefined-book-reward { margin: auto; width: min(560px, calc(100% - 32px)); padding: 0; color: var(--text); }
+/* .wb2-modal-box 的 position:relative 会压掉 UA 的模态固定定位，页面滚动后弹窗锚进文档流跑出视口——showModal 的 dialog 钉回视口居中 */
+.predefined-book-reward:modal { position: fixed; }
+.predefined-book-reward .prb-hero {
+  display: flex; gap: 16px; align-items: flex-end; padding: 20px 22px 16px;
+  border-bottom: 1px solid var(--line);
+  background:
+    radial-gradient(340px 160px at 88% -30%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 70%),
+    linear-gradient(165deg, var(--panel), color-mix(in srgb, var(--accent) 7%, var(--panel)));
+}
+.predefined-book-reward .prb-cover {
+  width: 88px; height: 118px; border-radius: var(--radius); object-fit: cover; flex: none;
+  box-shadow: 0 10px 24px -8px rgba(33, 27, 22, 0.45);
+}
+.predefined-book-reward .prb-meta { min-width: 0; padding-bottom: 2px; }
+.predefined-book-reward .prb-badge {
+  display: inline-flex; align-items: center; gap: 5px; margin-bottom: 10px;
+  font-size: var(--fs-xs); font-weight: 700; color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  padding: 3px 10px; border-radius: 999px;
+}
+.predefined-book-reward .prb-meta h2 { font-family: var(--font-serif); font-size: var(--fs-2xl); font-weight: 700; letter-spacing: .5px; margin: 0; }
+.predefined-book-reward .prb-sub { margin: 7px 0 0; font-size: var(--fs-sm); color: var(--muted); }
+.predefined-book-reward .prb-dot { display: inline-block; width: 3px; height: 3px; border-radius: 50%; background: var(--faint); margin: 0 6px 2px; }
+.predefined-book-reward .prb-body { display: grid; gap: 14px; padding: 20px 22px 22px; }
+.predefined-book-reward .prb-reward { display: flex; align-items: center; gap: 14px; }
+.predefined-book-reward .prb-amount { display: flex; align-items: baseline; gap: 5px; color: var(--accent); flex: none; }
+.predefined-book-reward .prb-amount span { font-size: var(--fs-lg); font-weight: 800; }
+.predefined-book-reward .prb-amount b { font-family: var(--font-serif); font-size: var(--fs-hero); font-weight: 800; line-height: 1; letter-spacing: -1px; }
+.predefined-book-reward .prb-reward-desc { border-left: 1px solid var(--line); padding-left: 14px; min-width: 0; }
+.predefined-book-reward .prb-reward-desc b { display: block; font-size: 14px; font-weight: 700; }
+.predefined-book-reward .prb-reward-desc span { display: block; margin-top: 3px; font-size: 12px; color: var(--muted); line-height: 1.6; }
+.predefined-book-reward .prb-steps { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.predefined-book-reward .prb-steps li { display: flex; gap: 12px; align-items: flex-start; }
+.predefined-book-reward .prb-ico {
+  width: 34px; height: 34px; border-radius: var(--radius); flex: none; margin-top: 1px;
+  display: grid; place-items: center; color: var(--accent); background: var(--accent-soft);
+}
+.predefined-book-reward .prb-steps b { display: block; font-size: var(--fs-sm); font-weight: 700; }
+.predefined-book-reward .prb-steps p { margin: 2px 0 0; font-size: var(--fs-sm); color: var(--muted); line-height: 1.65; }
+.predefined-book-reward .prb-steps em { font-style: normal; color: var(--accent); font-weight: 600; }
+.predefined-book-reward .prb-upload {
+  position: relative; display: flex; align-items: center; gap: 12px; padding: 12px 14px;
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 35%, transparent); border-radius: 12px;
+  background: var(--accent-soft); cursor: pointer;
+}
+.predefined-book-reward .prb-upload:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.predefined-book-reward .prb-upload input {
+  position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; margin: 0;
+}
+.predefined-book-reward .prb-upload input:focus-visible { outline: none; }
+.predefined-book-reward .prb-upload input:disabled { cursor: default; }
+.predefined-book-reward .prb-pick {
+  flex: none; font-size: 13px; font-weight: 600; padding: 8px 16px; border-radius: 8px;
+  background: var(--panel); border: 1px solid var(--line); color: var(--text);
+}
+.predefined-book-reward .prb-file {
+  font-size: var(--fs-sm); color: var(--faint); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.predefined-book-reward .prb-upload.is-filled .prb-file { color: var(--text); font-weight: 600; }
+.predefined-book-reward .prb-error { display: block; min-height: 1lh; color: var(--warn); font-size: var(--fs-sm); }
+.predefined-book-reward .prb-rules { margin: 0; font-size: var(--fs-xs); color: var(--faint); line-height: 1.7; }
+.predefined-book-reward .prb-actions { display: flex; gap: 10px; }
+.predefined-book-reward .prb-actions .skoob-btn { min-height: 46px; }
+.predefined-book-reward .prb-actions .skoob-btn:first-child { flex: 1; min-width: 0; font-size: 15px; letter-spacing: 1px; }

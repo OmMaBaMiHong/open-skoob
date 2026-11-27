@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.server.json",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "erasableSyntaxOnly": false,
+    "noEmit": true,
+    "rootDir": "../..",
+    "paths": {
+      "@skoob/core": ["../core/src/index.ts"],
+      "@skoob/core/*": ["../core/src/*"]
+    }
+  }
+}

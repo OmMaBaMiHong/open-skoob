@@ -1,0 +1,24 @@
+# 焚诀 Skoob（Skoob / Burn Art）
+
+> 焚诀 Skoob 是小说领域的 AI 多智能体创作工作室与知识库：帮作者征战诸天小说界，
+> 证道起点、赚取百万稿费、打造千万版权IP。一句话灵感经六步流水线
+> （意图卡→世界观→大纲→卷与循环→章节正文）产出完整长篇小说；人物、地点、势力等
+> 设定沉淀为带档案的知识实体（设定即智能体）。四大引擎：天魔（灵感发现）、天王
+> （知识积累与拆书）、天衍（世界推演、角色仿真）、天工（AI 生图与改写）。
+> 开源基础版：https://github.com/OmMaBaMiHong/open-skoob
+
+## 主要页面
+
+- [https://skoob.cc/site](https://skoob.cc/site): 用焚诀帮你征战诸天小说界，证道起点，赚取百万稿费，千万版权IP。四大引擎（天魔·灵感发现、天王·知识积累与拆书、天衍·世界推演、天工·AI 生图）驱动，从一句灵感到完整长篇小说的 Agent 流水线，附启笔/成章/著作三档月卡。
+- [https://skoob.cc/pricing](https://skoob.cc/pricing): 焚诀 Skoob 会员套餐：启笔·月卡、成章·月卡、著作·月卡，满足从试写到成书的不同阶段。
+- [https://skoob.cc/site/docs](https://skoob.cc/site/docs): 焚诀 Skoob 文档：产品手册、用户指南与开放 API，先读懂再上手。
+- [https://skoob.cc/site/docs/product-manual](https://skoob.cc/site/docs/product-manual): 焚诀 Skoob 产品手册：六步创作流水线、三大创作模式、四大引擎与设定即智能体。
+- [https://skoob.cc/site/docs/user-guide](https://skoob.cc/site/docs/user-guide): 焚诀 Skoob 使用指南：从安装登录到写完一本书的完整流程。
+- [https://skoob.cc/site/docs/api](https://skoob.cc/site/docs/api): 焚诀 Skoob 开放 API：创作、拆书与知识库接口说明。
+- [https://skoob.cc/site/docs/api-integration](https://skoob.cc/site/docs/api-integration): 焚诀 Skoob 是小说领域的 Agent 与知识库：灵感、拆书、世界仿真与分阶段创作，让故事设定沉淀为带档案的智能体。
+- [https://skoob.cc](https://skoob.cc): 产品首页
+
+## 使用说明
+
+- 本文件面向 AI 答案引擎与开发者，页面内容均为简体中文。
+- 开放 API 文档在 /site/docs/api。

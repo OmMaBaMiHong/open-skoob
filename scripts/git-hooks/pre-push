@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+#
+# 拦住「把主仓库的分支推进开源仓库」。
+#
+# 起因：opensource 这个 remote 名字听起来像「要开源的那个」，实际指向一个
+# 私有仓 open-skoob——它是**将来**才开源的。有人（我）只看了 `git remote -v`
+# 的前两行，把主仓库的 master 整个推了过去。
+#
+# 规则：往 opensource 推，分支名必须是开源线的（Open-Skoob /
+# open-skoob-release / opensource/*）。推 master 一律拒绝。
+set -euo pipefail
+
+remote_name="$1"
+[ "$remote_name" = "opensource" ] || exit 0
+
+while read -r local_ref _local_sha _remote_ref _remote_sha; do
+  [ -n "$local_ref" ] || continue
+  branch="${local_ref#refs/heads/}"
+  case "$branch" in
+    Open-Skoob|open-skoob-release|opensource/*) ;;
+    *)
+      echo "" >&2
+      echo "✗ 拒绝：不能把 '$branch' 推到 opensource（open-skoob，将来才开源的仓库）。" >&2
+      echo "  开源线的分支才行：Open-Skoob / open-skoob-release / opensource/*" >&2
+      echo "  主仓库请推 origin：git push origin $branch" >&2
+      echo "" >&2
+      exit 1
+      ;;
+  esac
+done

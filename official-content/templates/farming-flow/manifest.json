@@ -1,0 +1,17 @@
+{
+  "id": "farming-flow",
+  "type": "template",
+  "name": "Farming Flow",
+  "version": "1.0.0",
+  "description": "流派模板：Farming Flow",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "farming-flow.md"
+  ],
+  "sha256": {
+    "farming-flow.md": "393ee28e60ac22d4a0428157b569c38f7ed41be39c365b4f4a32e08fd786f887"
+  }
+}

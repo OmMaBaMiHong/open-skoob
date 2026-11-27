@@ -19,37 +19,32 @@ jobs:
             target: x86_64-pc-windows-msvc
             bundles: nsis
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
     env:
       SKOOB_DESKTOP_TARGET: ${{ matrix.target }}
       APPLE_SIGNING_IDENTITY: '-'
     steps:
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.15.1
       - uses: actions/setup-node@v4
         with:
-          node-version: '24'
-          cache: npm
+          node-version: 26.10.0
+          cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
-      - run: npm ci --ignore-scripts
-      - run: npm test
-      - run: npm run desktop:build -- --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
-      - name: Verify signed macOS backend
-        if: runner.os == 'macOS'
-        run: |
-          image=$(find src-tauri/target/${{ matrix.target }}/release/bundle/dmg -name '*.dmg' -print -quit)
-          mount="$RUNNER_TEMP/skoob-package"
-          mkdir -p "$mount"
-          hdiutil attach "$image" -readonly -nobrowse -mountpoint "$mount"
-          trap 'hdiutil detach "$mount"' EXIT
-          node scripts/test-desktop-bundle.mjs "$mount/Open-Skoob.app"
+          workspaces: packages/desktop/src-tauri
+      - run: pnpm install --frozen-lockfile
+      - name: Build runtime and installers
+        run: pnpm --filter @skoob/desktop build -- --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
       - uses: actions/upload-artifact@v4
         with:
-          name: Open-Skoob-${{ matrix.target }}
+          name: Skoob-desktop-${{ matrix.target }}
           path: |
-            src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
-            src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe
+            packages/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+            packages/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe
           if-no-files-found: error

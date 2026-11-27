@@ -1,0 +1,17 @@
+{
+  "id": "wuxia-martial",
+  "type": "template",
+  "name": "Wuxia Martial",
+  "version": "1.0.0",
+  "description": "流派模板：Wuxia Martial",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "wuxia-martial.md"
+  ],
+  "sha256": {
+    "wuxia-martial.md": "e3a834250f8fa3ff4ba1043c64fd82bf9fd5d1c7bc3cb82f58d55d55c03963e5"
+  }
+}

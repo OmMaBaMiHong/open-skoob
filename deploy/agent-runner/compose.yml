@@ -1,0 +1,49 @@
+name: skoob-agent-runner
+
+services:
+  runner:
+    # Supply an image built locally, loaded on the dedicated runner node and fixed
+    # to its digest. No build step or business credentials belong on this node.
+    image: ${SKOOB_AGENT_RUNNER_CONTROL_IMAGE:?Set the pinned control image}
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    user: "1000:1000"
+    group_add:
+      - "${SKOOB_AGENT_RUNNER_SOCKET_GID:-0}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: 1
+    mem_limit: 2g
+    memswap_limit: 2g
+    pids_limit: 128
+    stop_grace_period: 45s
+    environment:
+      SKOOB_AGENT_RUNNER_IMAGE: ${SKOOB_AGENT_RUNNER_IMAGE:?Set the pinned execution image ID}
+      SKOOB_AGENT_RUNNER_TOKEN: ${SKOOB_AGENT_RUNNER_TOKEN:?Set a private service token}
+      SKOOB_AGENT_RUNNER_ROOT: /var/lib/skoob-runner
+      SKOOB_AGENT_RUNNER_HOST: 0.0.0.0
+      SKOOB_AGENT_RUNNER_PORT: "9087"
+      DOCKER_HOST: unix:///var/run/docker.sock
+    ports:
+      - "${SKOOB_AGENT_RUNNER_BIND_IP:-127.0.0.1}:${SKOOB_AGENT_RUNNER_PORT:-9087}:9087"
+    volumes:
+      - runner-state:/var/lib/skoob-runner
+      - ${SKOOB_AGENT_RUNNER_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=32m,nr_inodes=2048,mode=1777
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "2"
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:9087/health',{headers:{Authorization:'Bearer '+process.env.SKOOB_AGENT_RUNNER_TOKEN},signal:AbortSignal.timeout(4000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+volumes:
+  runner-state:

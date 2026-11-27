@@ -1,0 +1,17 @@
+{
+  "id": "genre-face-slapping",
+  "type": "skill",
+  "name": "打脸爽文",
+  "version": "1.0.0",
+  "description": "流派设定:打脸爽文(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "65a3c184b31f5df26b47eee4de7e5450c4f94da4c654233a1f7a84b8b12f60c3"
+  }
+}

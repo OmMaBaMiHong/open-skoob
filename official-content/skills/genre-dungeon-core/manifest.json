@@ -1,0 +1,17 @@
+{
+  "id": "genre-dungeon-core",
+  "type": "skill",
+  "name": "地城核心",
+  "version": "1.0.0",
+  "description": "流派设定:地城核心(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "940955414f4bc29c5b17c04321c08e442b1eadd5d5442df87a89a13b73f5ec6b"
+  }
+}

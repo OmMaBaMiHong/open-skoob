@@ -1,0 +1,31 @@
+services:
+  scorer:
+    image: skoob-scorer:20260917-cpu
+    restart: unless-stopped
+    init: true
+    cpus: 1.5
+    # 实测常驻 2.22G（模型权重为主，波动小）。上限贴到 2.5G 留 ~13% 余量：
+    # 宿主只有 7.3G，这里每多留 1G "以防万一"，就是从别的容器嘴里抢 1G。
+    mem_limit: 2560m
+    memswap_limit: 2560m
+    pids_limit: 64
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      backend:
+        aliases:
+          - tiangong-scorer
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "2"
+networks:
+  backend:
+    external: true
+    name: skoob-prod_backend

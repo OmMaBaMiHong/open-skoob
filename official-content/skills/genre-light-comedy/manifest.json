@@ -1,0 +1,17 @@
+{
+  "id": "genre-light-comedy",
+  "type": "skill",
+  "name": "轻松吐槽",
+  "version": "1.0.0",
+  "description": "流派设定:轻松吐槽(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "cb07135aa3892dbf32dabd2f3eb9caa5d7e609e4d4de32357b595793424f9cf6"
+  }
+}

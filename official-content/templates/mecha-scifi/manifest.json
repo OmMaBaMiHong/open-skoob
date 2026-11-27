@@ -1,0 +1,17 @@
+{
+  "id": "mecha-scifi",
+  "type": "template",
+  "name": "Mecha Scifi",
+  "version": "1.0.0",
+  "description": "流派模板：Mecha Scifi",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "mecha-scifi.md"
+  ],
+  "sha256": {
+    "mecha-scifi.md": "224ea5aef9306c43ef6707e7810332b61935831728bc91e83f71ba433df46732"
+  }
+}

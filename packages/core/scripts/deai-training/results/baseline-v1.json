@@ -1,0 +1,440 @@
+{
+  "algorithm": "char-2to4-tfidf100k-logreg-C1-balanced-platt-v1",
+  "seed": 20260910,
+  "threshold": 0.13977570447790336,
+  "artifactSha256": "fe9de542f7f4809515f2ee118cc70ce3cca11716fe5a7ed66d77665a71704a89",
+  "thresholdSource": "calibration-only-target-empirical-human-fpr1pct",
+  "calibrationMetrics": {
+    "rows": 6221,
+    "humanRows": 1515,
+    "aiRows": 4706,
+    "groups": 1504,
+    "threshold": 0.13977570447790336,
+    "auroc": 0.9999626907017093,
+    "auprc": 0.9999881936711952,
+    "macroF1": 0.9958450911744807,
+    "brier": 0.0015809159949620288,
+    "ece10": 0.0015283134671459741,
+    "confusion": {
+      "tn": 1500,
+      "fp": 15,
+      "fn": 4,
+      "tp": 4702
+    },
+    "falsePositiveRate": 0.009900990099009901,
+    "aiRecall": 0.9991500212494687,
+    "humanGroupFalsePositives": 15,
+    "humanGroups": 1504,
+    "humanGroupFprWilson95": [
+      0.006053271300911004,
+      0.016390373966119955
+    ],
+    "precisionAtAiPrevalence": {
+      "0.1": 0.9181179145336159,
+      "0.5": 0.9901878200530434,
+      "0.9": 0.9989001650920907
+    },
+    "coverage": 1.0,
+    "abstentionRate": 0.0,
+    "coverageMeaning": "every character used by vectorizer or all neural segments aggregated; no tokenizer truncation"
+  },
+  "corpusManifest": {
+    "version": "deai-corpus-v1",
+    "source": {
+      "id": "NLP2CT/NLPCC-2025-Task1",
+      "revision": "8496a447b432aac1801041d4b543cd6b863c4c56",
+      "source": "https://github.com/NLP2CT/NLPCC-2025-Task1",
+      "rightsStatus": "research-only-commercial-unresolved",
+      "license": "No explicit commercial dataset license found in repository root",
+      "missingMetadata": [
+        "authorId",
+        "bookId",
+        "promptFamily",
+        "parentId"
+      ]
+    },
+    "inputHashes": {
+      "train.json": "d8059a6c1673ddeb44e535867d6e1eb0013d39b5a6c341eaf2fa8122ab9ad838",
+      "dev.json": "716393b915f0a19d6d3a60dc35dfd5684642de95ff467a1893d1e9c089b25c7c",
+      "test_with_label.json": "41aff290f20d8cd55dd400abf71b6269858561b85db2c8eda12b025ccf47ba7d"
+    },
+    "inputRows": 46200,
+    "retainedRows": 45876,
+    "nearDuplicatePairs": 4618,
+    "quarantineReasons": {
+      "within-train-exact-duplicate": 244,
+      "cross-official-split-connected-group": 80
+    },
+    "splits": {
+      "train": {
+        "rows": 25875,
+        "human": 6345,
+        "ai": 19530,
+        "groups": 6305
+      },
+      "calibration": {
+        "rows": 6221,
+        "human": 1515,
+        "ai": 4706,
+        "groups": 1504
+      },
+      "validation": {
+        "rows": 2786,
+        "human": 1086,
+        "ai": 1700,
+        "groups": 2783
+      },
+      "test": {
+        "rows": 10994,
+        "human": 5495,
+        "ai": 5499,
+        "groups": 9146
+      }
+    },
+    "limitations": [
+      "Author/book/prompt identifiers unavailable; independence is not certified",
+      "Near-duplicate retrieval is approximate and does not detect all paraphrases",
+      "Official evaluation rows with cross-split leakage are quarantined; metrics are on filtered corpus",
+      "Research benchmark is not representative of modern authorized novels"
+    ],
+    "commercialRelease": "blocked"
+  },
+  "validation": {
+    "rows": 2786,
+    "humanRows": 1086,
+    "aiRows": 1700,
+    "groups": 2783,
+    "threshold": 0.13977570447790336,
+    "auroc": 0.996908785613693,
+    "auprc": 0.9981396646064911,
+    "macroF1": 0.9471684365452203,
+    "brier": 0.018265865077620555,
+    "ece10": 0.014514393610725335,
+    "confusion": {
+      "tn": 958,
+      "fp": 128,
+      "fn": 9,
+      "tp": 1691
+    },
+    "falsePositiveRate": 0.11786372007366483,
+    "aiRecall": 0.9947058823529412,
+    "humanGroupFalsePositives": 128,
+    "humanGroups": 1083,
+    "humanGroupFprWilson95": [
+      0.10029932464643138,
+      0.13878012591358121
+    ],
+    "precisionAtAiPrevalence": {
+      "0.1": 0.4839289074123557,
+      "0.5": 0.8940617110007371,
+      "0.9": 0.9870054129382374
+    },
+    "coverage": 1.0,
+    "abstentionRate": 0.0,
+    "coverageMeaning": "every character used by vectorizer or all neural segments aggregated; no tokenizer truncation"
+  },
+  "validationSlices": {
+    "chars-lt1000": {
+      "rows": 2638,
+      "humanRows": 1046,
+      "aiRows": 1592,
+      "groups": 2635,
+      "threshold": 0.13977570447790336,
+      "auroc": 0.9970490598307022,
+      "auprc": 0.9981809406376344,
+      "macroF1": 0.9503501247007954,
+      "brier": 0.017579796344752097,
+      "ece10": 0.014544951831184016,
+      "confusion": {
+        "tn": 932,
+        "fp": 114,
+        "fn": 9,
+        "tp": 1583
+      },
+      "falsePositiveRate": 0.1089866156787763,
+      "aiRecall": 0.9943467336683417,
+      "humanGroupFalsePositives": 114,
+      "humanGroups": 1043,
+      "humanGroupFprWilson95": [
+        0.09177855036985312,
+        0.12968904328264913
+      ],
+      "precisionAtAiPrevalence": {
+        "0.1": 0.5034090252674654,
+        "0.5": 0.9012205914529208,
+        "0.9": 0.9879680585526904
+      },
+      "coverage": 1.0,
+      "abstentionRate": 0.0,
+      "coverageMeaning": "every character used by vectorizer or all neural segments aggregated; no tokenizer truncation"
+    },
+    "chars-1000to1999": {
+      "rows": 148,
+      "humanRows": 40,
+      "aiRows": 108,
+      "groups": 148,
+      "threshold": 0.13977570447790336,
+      "auroc": 0.9942129629629629,
+      "auprc": 0.997897179716909,
+      "macroF1": 0.8635046113306983,
+      "brier": 0.030494576681046194,
+      "ece10": 0.05237547985789199,
+      "confusion": {
+        "tn": 26,
+        "fp": 14,
+        "fn": 0,
+        "tp": 108
+      },
+      "falsePositiveRate": 0.35,
+      "aiRecall": 1.0,
+      "humanGroupFalsePositives": 14,
+      "humanGroups": 40,
+      "humanGroupFprWilson95": [
+        0.2213452887317629,
+        0.5049411916274231
+      ],
+      "precisionAtAiPrevalence": {
+        "0.1": 0.24096385542168675,
+        "0.5": 0.7407407407407407,
+        "0.9": 0.9625668449197861
+      },
+      "coverage": 1.0,
+      "abstentionRate": 0.0,
+      "coverageMeaning": "every character used by vectorizer or all neural segments aggregated; no tokenizer truncation"
+    },
+    "chars-2000to3000": {
+      "rows": 0,
+      "status": "missing"
+    },
+    "chars-gt3000": {
+      "rows": 0,
+      "status": "missing"
+    },
+    "domain:unspecified": {
+      "rows": 2786,
+      "humanRows": 1086,
+      "aiRows": 1700,
+      "groups": 2783,
+      "threshold": 0.13977570447790336,
+      "auroc": 0.996908785613693,
+      "auprc": 0.9981396646064911,
+      "macroF1": 0.9471684365452203,
+      "brier": 0.018265865077620555,
+      "ece10": 0.014514393610725335,
+      "confusion": {
+        "tn": 958,
+        "fp": 128,
+        "fn": 9,
+        "tp": 1691
+      },
+      "falsePositiveRate": 0.11786372007366483,
+      "aiRecall": 0.9947058823529412,
+      "humanGroupFalsePositives": 128,
+      "humanGroups": 1083,
+      "humanGroupFprWilson95": [
+        0.10029932464643138,
+        0.13878012591358121
+      ],
+      "precisionAtAiPrevalence": {
+        "0.1": 0.4839289074123557,
+        "0.5": 0.8940617110007371,
+        "0.9": 0.9870054129382374
+      },
+      "coverage": 1.0,
+      "abstentionRate": 0.0,
+      "coverageMeaning": "every character used by vectorizer or all neural segments aggregated; no tokenizer truncation"
+    }
+  },
+  "test": {
+    "rows": 10994,
+    "humanRows": 5495,
+    "aiRows": 5499,
+    "groups": 9146,
+    "threshold": 0.13977570447790336,
+    "auroc": 0.9425602901412631,
+    "auprc": 0.9507413932476382,
+    "macroF1": 0.8718451080525484,
+    "brier": 0.13694443637853565,
+    "ece10": 0.15288263978231875,
+    "confusion": {
+      "tn": 5085,
+      "fp": 410,
+      "fn": 995,
+      "tp": 4504
+    },
+    "falsePositiveRate": 0.0746132848043676,
+    "aiRecall": 0.8190580105473723,
+    "humanGroupFalsePositives": 211,
+    "humanGroups": 3709,
+    "humanGroupFprWilson95": [
+      0.04988245378986402,
+      0.06481176721141563
+    ],
+    "precisionAtAiPrevalence": {
+      "0.1": 0.5494903619585714,
+      "0.5": 0.9165092521238466,
+      "0.9": 0.9899795959918384
+    },
+    "coverage": 1.0,
+    "abstentionRate": 0.0,
+    "coverageMeaning": "every character used by vectorizer or all neural segments aggregated; no tokenizer truncation"
+  },
+  "testSlices": {
+    "chars-lt1000": {
+      "rows": 10338,
+      "humanRows": 5319,
+      "aiRows": 5019,
+      "groups": 8595,
+      "threshold": 0.13977570447790336,
+      "auroc": 0.9423897780275525,
+      "auprc": 0.9482998187398942,
+      "macroF1": 0.8710807556669806,
+      "brier": 0.13768193680113142,
+      "ece10": 0.15467279114416466,
+      "confusion": {
+        "tn": 4950,
+        "fp": 369,
+        "fn": 954,
+        "tp": 4065
+      },
+      "falsePositiveRate": 0.06937394247038917,
+      "aiRecall": 0.8099222952779438,
+      "humanGroupFalsePositives": 197,
+      "humanGroups": 3638,
+      "humanGroupFprWilson95": [
+        0.04725566996972039,
+        0.06198616917105419
+      ],
+      "precisionAtAiPrevalence": {
+        "0.1": 0.5646860469543953,
+        "0.5": 0.9211028780834554,
+        "0.9": 0.9905724948796276
+      },
+      "coverage": 1.0,
+      "abstentionRate": 0.0,
+      "coverageMeaning": "every character used by vectorizer or all neural segments aggregated; no tokenizer truncation"
+    },
+    "chars-1000to1999": {
+      "rows": 651,
+      "humanRows": 176,
+      "aiRows": 475,
+      "groups": 546,
+      "threshold": 0.13977570447790336,
+      "auroc": 0.929712918660287,
+      "auprc": 0.9744591054313427,
+      "macroF1": 0.8420286338267411,
+      "brier": 0.12467292009170512,
+      "ece10": 0.12333332461567598,
+      "confusion": {
+        "tn": 135,
+        "fp": 41,
+        "fn": 40,
+        "tp": 435
+      },
+      "falsePositiveRate": 0.23295454545454544,
+      "aiRecall": 0.9157894736842105,
+      "humanGroupFalsePositives": 14,
+      "humanGroups": 71,
+      "humanGroupFprWilson95": [
+        0.12125532301202226,
+        0.30419681705088314
+      ],
+      "precisionAtAiPrevalence": {
+        "0.1": 0.3040085770444934,
+        "0.5": 0.7972093507575363,
+        "0.9": 0.9725129319774458
+      },
+      "coverage": 1.0,
+      "abstentionRate": 0.0,
+      "coverageMeaning": "every character used by vectorizer or all neural segments aggregated; no tokenizer truncation"
+    },
+    "chars-2000to3000": {
+      "rows": 5,
+      "humanRows": 0,
+      "aiRows": 5,
+      "groups": 5,
+      "threshold": 0.13977570447790336,
+      "auroc": null,
+      "auprc": 1.0,
+      "macroF1": 0.4444444444444444,
+      "brier": 0.2098399831648415,
+      "ece10": 0.29888651872653843,
+      "confusion": {
+        "tn": 0,
+        "fp": 0,
+        "fn": 1,
+        "tp": 4
+      },
+      "falsePositiveRate": null,
+      "aiRecall": 0.8,
+      "humanGroupFalsePositives": 0,
+      "humanGroups": 0,
+      "humanGroupFprWilson95": [
+        0.0,
+        1.0
+      ],
+      "precisionAtAiPrevalence": {
+        "0.1": null,
+        "0.5": null,
+        "0.9": null
+      },
+      "coverage": 1.0,
+      "abstentionRate": 0.0,
+      "coverageMeaning": "every character used by vectorizer or all neural segments aggregated; no tokenizer truncation"
+    },
+    "chars-gt3000": {
+      "rows": 0,
+      "status": "missing"
+    },
+    "domain:STORAL-creative-writing": {
+      "rows": 10994,
+      "humanRows": 5495,
+      "aiRows": 5499,
+      "groups": 9146,
+      "threshold": 0.13977570447790336,
+      "auroc": 0.9425602901412631,
+      "auprc": 0.9507413932476382,
+      "macroF1": 0.8718451080525484,
+      "brier": 0.13694443637853565,
+      "ece10": 0.15288263978231875,
+      "confusion": {
+        "tn": 5085,
+        "fp": 410,
+        "fn": 995,
+        "tp": 4504
+      },
+      "falsePositiveRate": 0.0746132848043676,
+      "aiRecall": 0.8190580105473723,
+      "humanGroupFalsePositives": 211,
+      "humanGroups": 3709,
+      "humanGroupFprWilson95": [
+        0.04988245378986402,
+        0.06481176721141563
+      ],
+      "precisionAtAiPrevalence": {
+        "0.1": 0.5494903619585714,
+        "0.5": 0.9165092521238466,
+        "0.9": 0.9899795959918384
+      },
+      "coverage": 1.0,
+      "abstentionRate": 0.0,
+      "coverageMeaning": "every character used by vectorizer or all neural segments aggregated; no tokenizer truncation"
+    }
+  },
+  "releaseGate": {
+    "status": "blocked",
+    "reasons": [
+      "commercial-dataset-rights-unresolved",
+      "independent-author-book-generator-novel-holdout-missing",
+      "production-capacity-unverified",
+      "human-group-fpr-upper95-exceeds-1pct",
+      "ai-recall-below-90pct"
+    ]
+  },
+  "elapsedSeconds": 49.25727149999875,
+  "limitations": [
+    "Research-only lexical baseline; no claim of novel-domain accuracy",
+    "Public labels/provenance are not independently author-verified",
+    "No commercial deployment or database configuration mutation"
+  ]
+}

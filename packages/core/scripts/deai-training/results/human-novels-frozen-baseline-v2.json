@@ -1,0 +1,338 @@
+{
+  "purpose": "Boundary and interval correction of the same new human OOD test; unchanged frozen model/Platt/threshold; not a second independent test",
+  "artifactSha256": "fe9de542f7f4809515f2ee118cc70ce3cca11716fe5a7ed66d77665a71704a89",
+  "threshold": 0.13977570447790336,
+  "books": [
+    {
+      "units": 364,
+      "falsePositives": 221,
+      "characters": 1488844,
+      "chapterUnits": 363,
+      "chapterFalsePositives": 221,
+      "maxProbability": 0.999594671578812,
+      "bookTitle": "诡律禁区",
+      "chapterFalsePositiveRate": 0.6088154269972452
+    },
+    {
+      "units": 1076,
+      "falsePositives": 278,
+      "characters": 2503927,
+      "chapterUnits": 1075,
+      "chapterFalsePositives": 278,
+      "maxProbability": 0.975835432795537,
+      "bookTitle": "聊天群：人在玄幻，投资万界 (1)",
+      "chapterFalsePositiveRate": 0.2586046511627907
+    },
+    {
+      "units": 821,
+      "falsePositives": 414,
+      "characters": 1993980,
+      "chapterUnits": 820,
+      "chapterFalsePositives": 413,
+      "maxProbability": 0.9953178605857529,
+      "bookTitle": "神的模仿犯",
+      "chapterFalsePositiveRate": 0.5036585365853659
+    },
+    {
+      "units": 478,
+      "falsePositives": 284,
+      "characters": 1927748,
+      "chapterUnits": 477,
+      "chapterFalsePositives": 284,
+      "maxProbability": 0.9889750390750454,
+      "bookTitle": "从双职业开始执掌权柄",
+      "chapterFalsePositiveRate": 0.5953878406708596
+    },
+    {
+      "units": 1127,
+      "falsePositives": 458,
+      "characters": 2985526,
+      "chapterUnits": 1126,
+      "chapterFalsePositives": 458,
+      "maxProbability": 0.9755954031301304,
+      "bookTitle": "崩铁：概念级词条，润哭黑丝缇宝",
+      "chapterFalsePositiveRate": 0.4067495559502664
+    },
+    {
+      "units": 133,
+      "falsePositives": 20,
+      "characters": 325107,
+      "chapterUnits": 132,
+      "chapterFalsePositives": 20,
+      "maxProbability": 0.7669340263432768,
+      "bookTitle": "年龄差契约系统？补药电我啊啊啊",
+      "chapterFalsePositiveRate": 0.15151515151515152
+    },
+    {
+      "units": 582,
+      "falsePositives": 359,
+      "characters": 4732459,
+      "chapterUnits": 581,
+      "chapterFalsePositives": 359,
+      "maxProbability": 0.9868395478004959,
+      "bookTitle": "红楼芳华，权倾天下",
+      "chapterFalsePositiveRate": 0.6179001721170396
+    },
+    {
+      "units": 175,
+      "falsePositives": 54,
+      "characters": 430734,
+      "chapterUnits": 174,
+      "chapterFalsePositives": 54,
+      "maxProbability": 0.8037892783658389,
+      "bookTitle": "红楼抄家后，我成了贾府新主人！",
+      "chapterFalsePositiveRate": 0.3103448275862069
+    },
+    {
+      "units": 1821,
+      "falsePositives": 27,
+      "characters": 4214656,
+      "chapterUnits": 1820,
+      "chapterFalsePositives": 26,
+      "maxProbability": 0.8981558793847545,
+      "bookTitle": "开局停职？我转投纪委调查组",
+      "chapterFalsePositiveRate": 0.014285714285714285
+    },
+    {
+      "units": 213,
+      "falsePositives": 207,
+      "characters": 507644,
+      "chapterUnits": 212,
+      "chapterFalsePositives": 206,
+      "maxProbability": 0.9917772826818582,
+      "bookTitle": "遮天：我伏羲子，证道人皇",
+      "chapterFalsePositiveRate": 0.9716981132075472
+    },
+    {
+      "units": 314,
+      "falsePositives": 1,
+      "characters": 783326,
+      "chapterUnits": 313,
+      "chapterFalsePositives": 1,
+      "maxProbability": 0.3696934291193076,
+      "bookTitle": "全民：夭寿！开局亿万神级光环？",
+      "chapterFalsePositiveRate": 0.003194888178913738
+    },
+    {
+      "units": 600,
+      "falsePositives": 576,
+      "characters": 2060855,
+      "chapterUnits": 599,
+      "chapterFalsePositives": 575,
+      "maxProbability": 0.9924562005470718,
+      "bookTitle": "长青道途",
+      "chapterFalsePositiveRate": 0.9599332220367279
+    },
+    {
+      "units": 315,
+      "falsePositives": 271,
+      "characters": 1247851,
+      "chapterUnits": 314,
+      "chapterFalsePositives": 271,
+      "maxProbability": 0.9891866764059779,
+      "bookTitle": "我是一摊魔修",
+      "chapterFalsePositiveRate": 0.8630573248407644
+    },
+    {
+      "units": 822,
+      "falsePositives": 795,
+      "characters": 3711028,
+      "chapterUnits": 821,
+      "chapterFalsePositives": 795,
+      "maxProbability": 0.9977539873527096,
+      "bookTitle": "我气运之子，抵不过你三代修仙？",
+      "chapterFalsePositiveRate": 0.9683313032886723
+    },
+    {
+      "units": 404,
+      "falsePositives": 353,
+      "characters": 1124964,
+      "chapterUnits": 403,
+      "chapterFalsePositives": 353,
+      "maxProbability": 0.9998727107845522,
+      "bookTitle": "两界修仙：向日葵领主",
+      "chapterFalsePositiveRate": 0.8759305210918115
+    },
+    {
+      "units": 787,
+      "falsePositives": 190,
+      "characters": 2129513,
+      "chapterUnits": 786,
+      "chapterFalsePositives": 190,
+      "maxProbability": 0.9933262638840917,
+      "bookTitle": "仙子，求你别再从书里出来了",
+      "chapterFalsePositiveRate": 0.24173027989821882
+    },
+    {
+      "units": 470,
+      "falsePositives": 442,
+      "characters": 1292094,
+      "chapterUnits": 469,
+      "chapterFalsePositives": 441,
+      "maxProbability": 0.9997188673267435,
+      "bookTitle": "民俗：融合万职，从唱鬼戏开始",
+      "chapterFalsePositiveRate": 0.9402985074626866
+    },
+    {
+      "units": 638,
+      "falsePositives": 21,
+      "characters": 1490926,
+      "chapterUnits": 637,
+      "chapterFalsePositives": 21,
+      "maxProbability": 0.6428686180999666,
+      "bookTitle": "半夜和镜子猜拳，我赢一把就睡",
+      "chapterFalsePositiveRate": 0.03296703296703297
+    }
+  ],
+  "bookGroups": 18,
+  "bookGroupsWithAnyChapterFalsePositive": 18,
+  "bookGroupAnyFalsePositiveWilson95": [
+    0.8241207763533425,
+    1.0
+  ],
+  "chapterFprClusterBootstrap": {
+    "interval95": [
+      0.2785237757477363,
+      0.6545903233186362
+    ],
+    "groups": 18,
+    "resamples": 2000,
+    "seed": 20260910,
+    "zeroErrorSourceGuardUpper95": null,
+    "method": "percentile cluster bootstrap; resample whole sources including all retained human rows"
+  },
+  "units": 11140,
+  "characters": 34951182,
+  "characterCoverage": 1.0,
+  "falsePositives": 4971,
+  "unitFalsePositiveRate": 0.446229802513465,
+  "chapters": 11122,
+  "chapterFalsePositives": 4966,
+  "chapterFalsePositiveRate": 0.4465024276209315,
+  "slices": {
+    "lt1000": {
+      "units": 22,
+      "falsePositives": 5,
+      "characters": 6761,
+      "falsePositiveRate": 0.22727272727272727
+    },
+    "kind:frontmatter": {
+      "units": 18,
+      "falsePositives": 5,
+      "characters": 5571,
+      "falsePositiveRate": 0.2777777777777778
+    },
+    "gt3000": {
+      "units": 3180,
+      "falsePositives": 2462,
+      "characters": 15898018,
+      "falsePositiveRate": 0.7742138364779875
+    },
+    "kind:chapter": {
+      "units": 11122,
+      "falsePositives": 4966,
+      "characters": 34945611,
+      "falsePositiveRate": 0.4465024276209315
+    },
+    "2000to3000": {
+      "units": 7824,
+      "falsePositives": 2502,
+      "characters": 18837730,
+      "falsePositiveRate": 0.3197852760736196
+    },
+    "1000to1999": {
+      "units": 114,
+      "falsePositives": 2,
+      "characters": 208673,
+      "falsePositiveRate": 0.017543859649122806
+    }
+  },
+  "elapsedSeconds": 24.2327312500056,
+  "aiRecall": null,
+  "accuracy": null,
+  "limitations": [
+    "Labels are user-confirmed, not independently verified",
+    "Author names inferred from file-preface claims; identities and cross-book independence unverified",
+    "No AI positives; this corpus cannot estimate AI recall or full accuracy",
+    "No commercial training rights assumed"
+  ],
+  "releaseGate": {
+    "status": "blocked",
+    "reasons": [
+      "human-only-test-cannot-estimate-recall",
+      "fewer-than-200-independent-book-groups",
+      "author-identities-unverified",
+      "commercial-training-rights-unspecified",
+      "chapter-fpr-cluster-upper95-exceeds-1pct"
+    ]
+  },
+  "sliceChapterFprClusterBootstrap": {
+    "lt1000": {
+      "interval95": [
+        0.07407407407407407,
+        0.42857142857142855
+      ],
+      "groups": 18,
+      "resamples": 2000,
+      "seed": 20260910,
+      "zeroErrorSourceGuardUpper95": null,
+      "method": "percentile cluster bootstrap; resample whole sources including all retained human rows"
+    },
+    "kind:frontmatter": {
+      "interval95": [
+        0.1111111111111111,
+        0.5
+      ],
+      "groups": 18,
+      "resamples": 2000,
+      "seed": 20260910,
+      "zeroErrorSourceGuardUpper95": null,
+      "method": "percentile cluster bootstrap; resample whole sources including all retained human rows"
+    },
+    "gt3000": {
+      "interval95": [
+        0.5924139492753623,
+        0.8904553547943265
+      ],
+      "groups": 18,
+      "resamples": 2000,
+      "seed": 20260910,
+      "zeroErrorSourceGuardUpper95": null,
+      "method": "percentile cluster bootstrap; resample whole sources including all retained human rows"
+    },
+    "kind:chapter": {
+      "interval95": [
+        0.2785237757477363,
+        0.6545903233186362
+      ],
+      "groups": 18,
+      "resamples": 2000,
+      "seed": 20260910,
+      "zeroErrorSourceGuardUpper95": null,
+      "method": "percentile cluster bootstrap; resample whole sources including all retained human rows"
+    },
+    "2000to3000": {
+      "interval95": [
+        0.17707651650950418,
+        0.5148208499433344
+      ],
+      "groups": 18,
+      "resamples": 2000,
+      "seed": 20260910,
+      "zeroErrorSourceGuardUpper95": null,
+      "method": "percentile cluster bootstrap; resample whole sources including all retained human rows"
+    },
+    "1000to1999": {
+      "interval95": [
+        0.0,
+        0.08333333333333333
+      ],
+      "groups": 8,
+      "resamples": 2000,
+      "seed": 20260910,
+      "zeroErrorSourceGuardUpper95": null,
+      "method": "percentile cluster bootstrap; resample whole sources including all retained human rows"
+    }
+  },
+  "analysisRevision": "v2-heading-style-and-cluster-fpr-correction-same-frozen-model"
+}

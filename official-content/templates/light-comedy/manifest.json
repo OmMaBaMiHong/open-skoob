@@ -1,0 +1,17 @@
+{
+  "id": "light-comedy",
+  "type": "template",
+  "name": "Light Comedy",
+  "version": "1.0.0",
+  "description": "流派模板：Light Comedy",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "light-comedy.md"
+  ],
+  "sha256": {
+    "light-comedy.md": "e3c8e92923ede8a449ab8f89d91b9f96b834805462e3e3b298c5c9200e47b386"
+  }
+}

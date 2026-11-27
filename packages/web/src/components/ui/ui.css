@@ -1,0 +1,93 @@
+/*
+ * 统一组件样式（docs/design-system.md §12）——只吃令牌，不吃色值。
+ *
+ * Button：primary 焚橙实底 / secondary 描边 / ghost 无底 / danger 危险红；
+ * 尺寸 sm 32 / md 40 / lg 48（--tap 44 在粗指针设备上仍由各页自选尺寸保证）。
+ */
+.skoob-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  border: 1px solid transparent; border-radius: var(--radius-sm);
+  font: 500 var(--fs-sm)/1 var(--font-sans);
+  cursor: pointer; white-space: nowrap; text-decoration: none;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.skoob-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.skoob-btn:disabled { opacity: .5; cursor: not-allowed; }
+.skoob-btn.is-pill { border-radius: var(--radius-pill); }
+
+.skoob-btn.size-sm { height: 32px; padding: 0 12px; }
+.skoob-btn.size-md { height: 40px; padding: 0 16px; }
+.skoob-btn.size-lg { height: 48px; padding: 0 22px; font-size: var(--fs-md); }
+
+.skoob-btn.is-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.skoob-btn.is-primary:hover:not(:disabled) { background: var(--accent-deep); border-color: var(--accent-deep); }
+
+.skoob-btn.is-secondary { background: var(--panel); border-color: var(--line); color: var(--text); }
+.skoob-btn.is-secondary:hover:not(:disabled) { background: var(--panel2); }
+
+.skoob-btn.is-ghost { background: transparent; color: var(--muted); }
+.skoob-btn.is-ghost:hover:not(:disabled) { background: var(--panel2); color: var(--text); }
+
+.skoob-btn.is-danger { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }.skoob-btn.is-danger:hover:not(:disabled) { filter: brightness(1.08); }
+
+/* IconButton：方形纯图标钮。xs=26px 给密集列表（不撑高行，触达靠适配器外扩），sm=30px 给工具条。 */
+.skoob-icon-btn {
+  display: inline-grid; place-items: center; flex-shrink: 0;
+  border: 1px solid transparent; border-radius: var(--radius-sm);
+  background: transparent; color: var(--muted); cursor: pointer;
+  transition: background .12s, border-color .12s, color .12s;
+}
+.skoob-icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.skoob-icon-btn:disabled { opacity: .5; cursor: not-allowed; }
+.skoob-icon-btn.size-xs { width: 26px; height: 26px; }
+.skoob-icon-btn.size-sm { width: 30px; height: 30px; }
+.skoob-icon-btn.is-secondary { background: var(--panel); border-color: var(--line); }
+.skoob-icon-btn.is-secondary:hover:not(:disabled) { background: var(--panel2); color: var(--text); }
+.skoob-icon-btn.is-ghost:hover:not(:disabled) { background: var(--panel2); color: var(--text); }
+
+.skoob-icon-btn.is-danger { color: var(--danger); }
+.skoob-icon-btn.is-danger:hover:not(:disabled) { background: var(--danger-soft); color: var(--danger); }
+
+/* EmptyState：居中列，图标淡、标题实、提示次之。 */
+.skoob-empty {
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  padding: 56px 24px; text-align: center; color: var(--faint);
+}
+.skoob-empty strong { font-size: var(--fs-md); font-weight: 500; color: var(--muted); }
+.skoob-empty p { margin: 0; font-size: var(--fs-xs); line-height: 1.7; max-width: 400px; }
+.skoob-empty-actions { margin-top: 8px; display: flex; gap: 8px; }
+
+/* Skeleton：灰块呼吸。 */
+.skoob-skeleton {
+  background: var(--panel2); border-radius: var(--radius-sm);
+  animation: skoob-skeleton-pulse 1.4s ease-in-out infinite;
+}
+@keyframes skoob-skeleton-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .skoob-skeleton { animation: none; } }
+
+/* Alert：语义四色内联提示条。 */
+.skoob-alert {
+  padding: 10px 14px; border-radius: var(--radius);
+  font-size: var(--fs-sm); line-height: 1.7; margin-bottom: 0;
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.skoob-alert.is-ok { color: var(--ok); background: var(--ok-soft); border: 1px solid var(--line); }
+.skoob-alert.is-warn { color: var(--warn); background: var(--warn-soft); border: 1px solid var(--line); }
+.skoob-alert.is-danger { color: var(--danger); background: var(--danger-soft); border: 1px solid var(--line); }
+.skoob-alert.is-info { color: var(--info); background: var(--info-soft); border: 1px solid var(--line); }
+
+/* Chip：筛选胶囊。选中用 aria-pressed，数字等宽。 */
+.skoob-chip {
+  display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;
+  height: 32px; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--radius-pill);
+  background: var(--panel); color: var(--muted); font: 500 var(--fs-sm)/1 var(--font-sans);
+  cursor: pointer; white-space: nowrap; transition: background .15s, border-color .15s, color .15s;
+}
+.skoob-chip:hover:not(:disabled) { color: var(--text); }
+.skoob-chip[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-deep); font-weight: 600; }
+.skoob-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.skoob-chip:disabled { opacity: .5; cursor: not-allowed; }
+.skoob-chip-count { font-variant-numeric: tabular-nums; font-weight: 400; opacity: .7; }
+
+/* SegmentThumb：只在液态玻璃外观下显示（见 styles/liquid-glass.css） */
+.skoob-seg-thumb { display: none; }

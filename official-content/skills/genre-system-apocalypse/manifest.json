@@ -1,0 +1,17 @@
+{
+  "id": "genre-system-apocalypse",
+  "type": "skill",
+  "name": "系统末世",
+  "version": "1.0.0",
+  "description": "流派设定:系统末世(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "05d09040b7b42c865c22287dc2a16154f9c1b0dccb7b432ec56163821ec2a110"
+  }
+}

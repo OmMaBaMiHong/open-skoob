@@ -1,0 +1,17 @@
+{
+  "id": "genre-rebirth-urban",
+  "type": "skill",
+  "name": "都市重生",
+  "version": "1.0.0",
+  "description": "流派设定:都市重生(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "ceb48b33f38c58b41a77c1c6737b8a48113a4e29e3367860490d5d92b1e9df14"
+  }
+}

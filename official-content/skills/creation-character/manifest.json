@@ -1,0 +1,17 @@
+{
+  "id": "creation-character",
+  "type": "skill",
+  "name": "角色生成",
+  "version": "1.0.0",
+  "description": "生成主要与次要角色卡，包含动机、冲突、关系和成长。",
+  "author": "Skoob",
+  "category": "creation",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "f28e5fff4a85959fbddd7b3de34264f7ee84854da1c6d051394d2f079c05e51c"
+  }
+}

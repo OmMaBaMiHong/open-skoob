@@ -1,0 +1,17 @@
+{
+  "id": "genre-progression",
+  "type": "skill",
+  "name": "升级流",
+  "version": "1.0.0",
+  "description": "流派设定:升级流(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "9758b9b30932b86d316828d9c6843a14c50b7a92f0d3881c630e0d40b627cad6"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "id": "creation-orchestration",
+  "type": "skill",
+  "name": "七步创作编排",
+  "version": "1.0.0",
+  "description": "世界观→书名→大纲→角色→卷纲→正文的七步编排总控。",
+  "author": "Skoob",
+  "category": "creation",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "a8ee983f99122c0fbba952496fcb55ac3f96831c145f1d1a856da168fbc5659b"
+  }
+}

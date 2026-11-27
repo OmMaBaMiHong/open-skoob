@@ -1,0 +1,17 @@
+{
+  "id": "game-esports",
+  "type": "template",
+  "name": "Game Esports",
+  "version": "1.0.0",
+  "description": "流派模板：Game Esports",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "game-esports.md"
+  ],
+  "sha256": {
+    "game-esports.md": "3fdbe0993dd61cc6c80285bf5e225103ac170cdd3c5d30564068d1629e25bf64"
+  }
+}

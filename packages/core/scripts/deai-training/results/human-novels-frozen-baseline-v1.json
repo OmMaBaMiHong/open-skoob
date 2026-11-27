@@ -1,0 +1,257 @@
+{
+  "purpose": "new user-confirmed-human OOD test; existing frozen baseline, no retraining",
+  "artifactSha256": "fe9de542f7f4809515f2ee118cc70ce3cca11716fe5a7ed66d77665a71704a89",
+  "threshold": 0.13977570447790336,
+  "books": [
+    {
+      "units": 365,
+      "falsePositives": 221,
+      "characters": 1488844,
+      "chapterUnits": 364,
+      "chapterFalsePositives": 221,
+      "maxProbability": 0.999594671578812,
+      "bookTitle": "诡律禁区",
+      "chapterFalsePositiveRate": 0.6071428571428571
+    },
+    {
+      "units": 1076,
+      "falsePositives": 278,
+      "characters": 2503927,
+      "chapterUnits": 1075,
+      "chapterFalsePositives": 278,
+      "maxProbability": 0.975835432795537,
+      "bookTitle": "聊天群：人在玄幻，投资万界 (1)",
+      "chapterFalsePositiveRate": 0.2586046511627907
+    },
+    {
+      "units": 821,
+      "falsePositives": 414,
+      "characters": 1993980,
+      "chapterUnits": 820,
+      "chapterFalsePositives": 413,
+      "maxProbability": 0.9953178605857529,
+      "bookTitle": "神的模仿犯",
+      "chapterFalsePositiveRate": 0.5036585365853659
+    },
+    {
+      "units": 479,
+      "falsePositives": 285,
+      "characters": 1927748,
+      "chapterUnits": 478,
+      "chapterFalsePositives": 285,
+      "maxProbability": 0.9889750390750454,
+      "bookTitle": "从双职业开始执掌权柄",
+      "chapterFalsePositiveRate": 0.5962343096234309
+    },
+    {
+      "units": 1127,
+      "falsePositives": 458,
+      "characters": 2985526,
+      "chapterUnits": 1126,
+      "chapterFalsePositives": 458,
+      "maxProbability": 0.9755954031301304,
+      "bookTitle": "崩铁：概念级词条，润哭黑丝缇宝",
+      "chapterFalsePositiveRate": 0.4067495559502664
+    },
+    {
+      "units": 133,
+      "falsePositives": 20,
+      "characters": 325107,
+      "chapterUnits": 132,
+      "chapterFalsePositives": 20,
+      "maxProbability": 0.7669340263432768,
+      "bookTitle": "年龄差契约系统？补药电我啊啊啊",
+      "chapterFalsePositiveRate": 0.15151515151515152
+    },
+    {
+      "units": 582,
+      "falsePositives": 359,
+      "characters": 4732459,
+      "chapterUnits": 581,
+      "chapterFalsePositives": 359,
+      "maxProbability": 0.9868395478004959,
+      "bookTitle": "红楼芳华，权倾天下",
+      "chapterFalsePositiveRate": 0.6179001721170396
+    },
+    {
+      "units": 175,
+      "falsePositives": 54,
+      "characters": 430734,
+      "chapterUnits": 174,
+      "chapterFalsePositives": 54,
+      "maxProbability": 0.8037892783658389,
+      "bookTitle": "红楼抄家后，我成了贾府新主人！",
+      "chapterFalsePositiveRate": 0.3103448275862069
+    },
+    {
+      "units": 1821,
+      "falsePositives": 27,
+      "characters": 4214656,
+      "chapterUnits": 1820,
+      "chapterFalsePositives": 26,
+      "maxProbability": 0.8981558793847545,
+      "bookTitle": "开局停职？我转投纪委调查组",
+      "chapterFalsePositiveRate": 0.014285714285714285
+    },
+    {
+      "units": 214,
+      "falsePositives": 207,
+      "characters": 507644,
+      "chapterUnits": 213,
+      "chapterFalsePositives": 206,
+      "maxProbability": 0.9917772826818582,
+      "bookTitle": "遮天：我伏羲子，证道人皇",
+      "chapterFalsePositiveRate": 0.9671361502347418
+    },
+    {
+      "units": 314,
+      "falsePositives": 1,
+      "characters": 783326,
+      "chapterUnits": 313,
+      "chapterFalsePositives": 1,
+      "maxProbability": 0.3696934291193076,
+      "bookTitle": "全民：夭寿！开局亿万神级光环？",
+      "chapterFalsePositiveRate": 0.003194888178913738
+    },
+    {
+      "units": 600,
+      "falsePositives": 576,
+      "characters": 2060855,
+      "chapterUnits": 599,
+      "chapterFalsePositives": 575,
+      "maxProbability": 0.9924562005470718,
+      "bookTitle": "长青道途",
+      "chapterFalsePositiveRate": 0.9599332220367279
+    },
+    {
+      "units": 315,
+      "falsePositives": 271,
+      "characters": 1247851,
+      "chapterUnits": 314,
+      "chapterFalsePositives": 271,
+      "maxProbability": 0.9891866764059779,
+      "bookTitle": "我是一摊魔修",
+      "chapterFalsePositiveRate": 0.8630573248407644
+    },
+    {
+      "units": 822,
+      "falsePositives": 795,
+      "characters": 3711028,
+      "chapterUnits": 821,
+      "chapterFalsePositives": 795,
+      "maxProbability": 0.9977539873527096,
+      "bookTitle": "我气运之子，抵不过你三代修仙？",
+      "chapterFalsePositiveRate": 0.9683313032886723
+    },
+    {
+      "units": 404,
+      "falsePositives": 353,
+      "characters": 1124964,
+      "chapterUnits": 403,
+      "chapterFalsePositives": 353,
+      "maxProbability": 0.9998727107845522,
+      "bookTitle": "两界修仙：向日葵领主",
+      "chapterFalsePositiveRate": 0.8759305210918115
+    },
+    {
+      "units": 787,
+      "falsePositives": 190,
+      "characters": 2129513,
+      "chapterUnits": 786,
+      "chapterFalsePositives": 190,
+      "maxProbability": 0.9933262638840917,
+      "bookTitle": "仙子，求你别再从书里出来了",
+      "chapterFalsePositiveRate": 0.24173027989821882
+    },
+    {
+      "units": 472,
+      "falsePositives": 443,
+      "characters": 1292094,
+      "chapterUnits": 471,
+      "chapterFalsePositives": 442,
+      "maxProbability": 0.9997188673267435,
+      "bookTitle": "民俗：融合万职，从唱鬼戏开始",
+      "chapterFalsePositiveRate": 0.9384288747346072
+    },
+    {
+      "units": 646,
+      "falsePositives": 22,
+      "characters": 1490926,
+      "chapterUnits": 645,
+      "chapterFalsePositives": 22,
+      "maxProbability": 0.6428686180999666,
+      "bookTitle": "半夜和镜子猜拳，我赢一把就睡",
+      "chapterFalsePositiveRate": 0.034108527131782945
+    }
+  ],
+  "bookGroups": 18,
+  "bookGroupsWithAnyChapterFalsePositive": 18,
+  "bookGroupAnyFalsePositiveWilson95": [
+    0.8241207763533425,
+    1.0
+  ],
+  "units": 11153,
+  "characters": 34951182,
+  "characterCoverage": 1.0,
+  "falsePositives": 4974,
+  "unitFalsePositiveRate": 0.4459786604501031,
+  "chapters": 11135,
+  "chapterFalsePositives": 4969,
+  "chapterFalsePositiveRate": 0.4462505612932196,
+  "slices": {
+    "lt1000": {
+      "units": 31,
+      "falsePositives": 5,
+      "characters": 10003,
+      "falsePositiveRate": 0.16129032258064516
+    },
+    "kind:frontmatter": {
+      "units": 18,
+      "falsePositives": 5,
+      "characters": 5571,
+      "falsePositiveRate": 0.2777777777777778
+    },
+    "gt3000": {
+      "units": 3180,
+      "falsePositives": 2462,
+      "characters": 15896241,
+      "falsePositiveRate": 0.7742138364779875
+    },
+    "kind:chapter": {
+      "units": 11135,
+      "falsePositives": 4969,
+      "characters": 34945611,
+      "falsePositiveRate": 0.4462505612932196
+    },
+    "2000to3000": {
+      "units": 7816,
+      "falsePositives": 2500,
+      "characters": 18818868,
+      "falsePositiveRate": 0.31985670419651996
+    },
+    "1000to1999": {
+      "units": 126,
+      "falsePositives": 7,
+      "characters": 226070,
+      "falsePositiveRate": 0.05555555555555555
+    }
+  },
+  "elapsedSeconds": 24.169317917003355,
+  "aiRecall": null,
+  "accuracy": null,
+  "limitations": [
+    "Labels are user-confirmed, not independently verified",
+    "Author identities unknown; cross-book author grouping unavailable",
+    "No AI positives; this corpus cannot estimate AI recall or full accuracy",
+    "No commercial training rights assumed"
+  ],
+  "releaseGate": {
+    "status": "blocked",
+    "reasons": [
+      "human-only-test-cannot-estimate-recall",
+      "fewer-than-2000-independent-book-groups",
+      "author-identities-unverified",
+      "commercial-training-rights-unspecified"
+    ]
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "id": "genre-romantasy",
+  "type": "skill",
+  "name": "奇幻言情",
+  "version": "1.0.0",
+  "description": "流派设定:奇幻言情(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "b6b014b9a54d045a05b7a8894f8a2c2b15bff16fd3a6f5023b471621441cac5a"
+  }
+}

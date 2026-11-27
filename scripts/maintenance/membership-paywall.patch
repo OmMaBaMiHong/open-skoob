@@ -1,0 +1,20 @@
+--- a/packages/web/src/components/InspirationPreview.tsx
++++ b/packages/web/src/components/InspirationPreview.tsx
+@@ -235,7 +235,7 @@
+             <div className="insp-member-lock">
+               <Lock size={24}/><strong>具体改写方案仅会员可见</strong>
+               <p>上方原文指标、选题评分与适配说明可免费查看。会员可查看完整书名、简介和故事方案。</p>
+-              <a className="st-btn st-btn-sm" href="/site#pricing" target="_blank" rel="noreferrer">开通会员查看方案</a>
++              <a className="st-btn st-btn-sm" href="/pricing" target="_blank" rel="noreferrer">开通会员查看方案</a>
+               {!readAuth() && <button className="st-btn st-btn-sm" onClick={()=>startOAuthLogin(window.location.href)}>已有会员，登录查看</button>}
+             </div>
+           ) : canViewPlan===null ? <p>正在核对方案查看权限…</p> : status === "idle" ? (
+@@ -266,7 +266,7 @@
+                 </div>
+               )}
+               {["MEMBER_REQUIRED", "MEMBERSHIP_REQUIRED"].includes(error?.code ?? "") ? (
+-                <a className="st-btn st-btn-sm" href="/site" target="_blank" rel="noreferrer">
++                <a className="st-btn st-btn-sm" href="/pricing" target="_blank" rel="noreferrer">
+                   查看会员方案
+                 </a>
+               ) : (

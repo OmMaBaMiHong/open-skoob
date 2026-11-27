@@ -1,0 +1,17 @@
+{
+  "id": "creation-outline",
+  "type": "skill",
+  "name": "全书大纲",
+  "version": "1.0.0",
+  "description": "生成卷地图、角色分布、伏笔池和节奏原则。",
+  "author": "Skoob",
+  "category": "creation",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "89e2d1dee7a7daf44532192582dcc04dcb46a0c713a6c526941aeb19ba468d84"
+  }
+}

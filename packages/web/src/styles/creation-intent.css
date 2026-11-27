@@ -1,0 +1,14 @@
+.creation-intent { width: 100%; min-width: 0; margin: 20px 0; padding: 24px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel, #fff); color: var(--text); }
+.creation-intent > header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
+.creation-intent > header h2 { margin: 0; font-size: 18px; font-weight: 500; }
+.creation-intent > header > span, .creation-intent-note { font-size: 13px; line-height: 1.7; color: var(--muted); }
+.creation-intent-body dl { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 12px 16px; margin: 0; }
+.creation-intent-body dt { color: var(--muted); font-size: 13px; }
+.creation-intent-body dd { margin: 0; font-size: 14px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
+.creation-intent > footer { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 24px; }
+.creation-intent > footer button { min-height: 44px; }
+.creation-intent-body fieldset { min-width: 0; }
+.ga-messages .sp-create { max-width: none; margin: 20px 0; }
+@media (max-width: 768px) { .creation-intent { padding: 20px; } .creation-intent-body dl { grid-template-columns: 1fr; gap: 4px; } .creation-intent-body dd { margin-bottom: 12px; } .creation-intent > footer { justify-content: flex-start; } }
+
+.sp-intent-adjust { margin-top: 16px; } .sp-intent-adjust summary { min-height: 44px; padding: 10px 0; cursor: pointer; font-size: 14px; } .sp-intent-adjust summary:focus-visible { outline: 2px solid var(--accent-deep); outline-offset: 2px; }

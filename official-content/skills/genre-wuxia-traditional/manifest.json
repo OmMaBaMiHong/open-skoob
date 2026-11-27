@@ -1,0 +1,17 @@
+{
+  "id": "genre-wuxia-traditional",
+  "type": "skill",
+  "name": "传统武侠",
+  "version": "1.0.0",
+  "description": "流派设定:传统武侠(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "f1279bb2d347e73758459911e730ceb0646bbb5295f6053b7ee9b913bebca870"
+  }
+}

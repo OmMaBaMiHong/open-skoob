@@ -1,0 +1,349 @@
+/* 生成文件，勿手改：见 client-shell.src.css 与 scripts/build-client-shell.mjs */
+/* ════════════════════════════════════════════════════════════════════════
+   焚诀客户端设计系统（2026-10-06 修订）· 只作用于客户端壳 .app-layout--desktop
+   网页端继续用液态玻璃（liquid-glass.css）；客户端打开时 main.tsx 不挂液态玻璃。
+
+   底色和材质沿用 B 写作台主配方（暖白纸面、书桌背景插画、白卡轻影），在它上面统一：
+   1. 一种字体，两种字重：Skoob Client = Inter（拉丁、数字）+ 苹方（中文），只有 400 / 500。
+   2. 形状两种：控件全胶囊，图标按钮正圆；卡片圆角 20，输入台 24。
+   3. 选中态用暖白胶囊 + 焚橙图标，不用黑色实心；焚橙实底只给「开始创作」这类唯一主动作。
+   4. 层级靠字号与灰度，不靠粗细。
+   5. 侧栏单列 232px（可收成 68px 图标栏），参照桌面端 AI 应用的通行做法：
+      顶部新建 → 模式 → 模块 → 最近项目 → 底部账户与设置。
+   本文件由 client-shell.src.css 生成：$ = 提高特异性的前缀（重复类名），见 scripts/build-client-shell.mjs。
+   ════════════════════════════════════════════════════════════════════════ */
+
+@font-face { font-family: "Skoob Client"; font-weight: 1 450; font-display: swap; src: url(/fonts/client/inter-400.woff2) format("woff2"); unicode-range: U+0000-024F, U+2000-206F, U+20A0-20CF, U+2100-214F, U+2190-21FF; }
+@font-face { font-family: "Skoob Client"; font-weight: 451 1000; font-display: swap; src: url(/fonts/client/inter-500.woff2) format("woff2"); unicode-range: U+0000-024F, U+2000-206F, U+20A0-20CF, U+2100-214F, U+2190-21FF; }
+@font-face { font-family: "Skoob Client"; font-weight: 1 450; src: local("PingFangSC-Regular"), local("PingFang SC Regular"), local("NotoSansSC-Regular"), local("Microsoft YaHei"); unicode-range: U+3000-30FF, U+3400-9FFF, U+F900-FAFF, U+FE10-FE6F, U+FF00-FFEF, U+20000-3FFFF; }
+@font-face { font-family: "Skoob Client"; font-weight: 451 1000; src: local("PingFangSC-Medium"), local("PingFang SC Medium"), local("NotoSansSC-Medium"), local("Microsoft YaHei Bold"); unicode-range: U+3000-30FF, U+3400-9FFF, U+F900-FAFF, U+FE10-FE6F, U+FF00-FFEF, U+20000-3FFFF; }
+
+/* ── 令牌：B 写作台的暖色纸面 ─────────────────────────────────────────── */
+.app-layout--desktop.app-layout--desktop.app-layout--desktop,
+body:has(.app-layout--desktop) :is(.composer-flyout, .sim-engine-menu, .desk-template-detail, .hb-case--desktop, .ch-gate, .modal-overlay) {
+  /* 液态玻璃材质（2026-10-06 老板定调：背景色保持已打包版本，只做玻璃化）：
+     卡面半透白透出暖纸白底，统一 backdrop 模糊提饱和。 */
+  --c-paper: #FAF9F7; --c-card: rgba(255,255,255,.66); --c-soft: #FFF2E9; --c-hover: rgba(126,112,102,.08);
+  --c-ink: #252523; --c-ink-2: #6F6862; --c-ink-3: #A39C95; --c-line: rgba(126,112,102,.14);
+  --c-ember: #F3530A; --c-ember-ink: #C7430A;
+  --c-shadow: 0 1px 2px rgba(61,48,39,.05), 0 6px 18px -8px rgba(61,48,39,.12);
+  --font-client: "Skoob Client", "Skoob Interface", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --workspace-serif: var(--font-client); --font-serif: var(--font-client); --font-sans: var(--font-client);
+  font-family: var(--font-client);
+}
+[data-theme="dark"] .app-layout--desktop.app-layout--desktop.app-layout--desktop,
+[data-theme="dark"] body:has(.app-layout--desktop) :is(.composer-flyout, .sim-engine-menu, .desk-template-detail, .hb-case--desktop, .ch-gate, .modal-overlay) {
+  --c-paper: #211E1B; --c-card: #2D2824; --c-soft: #403025; --c-hover: rgba(255,240,228,.06);
+  --c-ink: #F6F0E9; --c-ink-2: #B8ADA5; --c-ink-3: #857A71; --c-line: rgba(224,206,189,.14);
+  --c-ember: #FF9659; --c-ember-ink: #FFAD7C;
+  --c-shadow: 0 1px 2px rgba(0,0,0,.3), 0 8px 20px -8px rgba(0,0,0,.4);
+}
+.app-layout--desktop.app-layout--desktop.app-layout--desktop :is(h1, h2, h3, h4, h5, h6, b, strong, th, button, input, select, textarea) { font-family: var(--font-client); }
+/* 玻璃卡统一材质：半透卡面透出光场，模糊背景提玻璃质感。 */
+.app-layout--desktop.app-layout--desktop.app-layout--desktop :is(.client-account .app-menu, .desk-capability, .desk-composer, .inspiration-card, .deai-card, .ch-gate, .modal-overlay > *) {
+  backdrop-filter: blur(22px) saturate(1.25);
+  -webkit-backdrop-filter: blur(22px) saturate(1.25);
+}
+.app-layout--desktop.app-layout--desktop.app-layout--desktop :focus-visible { outline: 2px solid var(--c-ember); outline-offset: 2px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop :is(textarea, input, [contenteditable="true"]):focus-visible { outline: none; }
+
+/* ── 控件统一成胶囊 ─────────────────────────────────────────────────────── */
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .skoob-btn { border-radius: 999px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .skoob-icon-btn { border-radius: 50%; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .skoob-chip { border-radius: 999px; }
+
+/* ── 创作首页：起点卡在上，输入台在下（B 稿结构） ───────────────────────── */
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .main-content.create-workspace { max-width: 1320px; padding: 0 28px !important; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .create-browse { padding-top: 22px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .ch-hero { margin: 0 0 18px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .ch-hero-title { font: 500 32px/42px var(--font-client); letter-spacing: -.01em; color: var(--c-ink); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .ch-hero-title span { color: var(--c-ember); background: none; -webkit-text-fill-color: currentColor; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home :is(.ch-hero-eyebrow, .create-hero-note, .create-dock-note) { display: none; }
+/* 三张起点卡一排等宽，白卡轻影 */
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-capabilities { flex: none; height: auto; min-height: 0; max-height: none; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: auto; gap: 16px; align-items: stretch; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home :is(.desk-brain, .desk-template, .desk-agents) { grid-column: auto; grid-row: auto; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-capability { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 0; border-radius: 20px; background: var(--c-card); box-shadow: var(--c-shadow); overflow: hidden; min-height: 0; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-capability::before, .app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-capability::after, .app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-capability > .workspace-optics { display: none; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-capability-heading { min-height: 0; margin: 0; gap: 8px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-capability-heading > .desk-artwork { width: 36px; height: 36px; margin-left: -4px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-capability-heading > div { background: none; padding: 0; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-capability-heading h2 { font: 500 16px/22px var(--font-client); color: var(--c-ink); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-capability-heading p { font: 400 12px/18px var(--font-client); color: var(--c-ink-2); margin: 0; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-capability-heading .desk-refresh { min-height: 30px; height: 30px; padding: 0 10px; border: 0; border-radius: 999px; background: var(--c-hover); color: var(--c-ink); font: 400 12px/1 var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-capability-heading .desk-refresh svg { width: 14px; height: 14px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home :is(.desk-brain-content, .desk-template-content, .desk-team-panel) { border: 0; border-radius: 0; padding: 0; margin: 0; background: none; box-shadow: none; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-brain-content { gap: 14px; align-items: flex-start; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-story-cover { width: 76px; height: 102px; border-radius: 10px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-story-copy { max-width: none; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-story-title h3 { font: 500 15px/22px var(--font-client); margin: 0 0 4px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-story-copy > span { font: 400 12px/18px var(--font-client); color: var(--c-ink-2); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-story-copy > p { font: 400 13px/20px var(--font-client); color: var(--c-ink-2); margin: 4px 0 10px; -webkit-line-clamp: 4; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-template-content { grid-template-columns: 1fr; gap: 12px; align-items: start; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-template-network { display: none; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-template-book-copy { background: none; padding: 2px 0 0; gap: 4px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-template-book-copy strong { font: 500 15px/22px var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-template-cover { flex-basis: 76px; width: 76px; height: 102px; border-radius: 10px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-template-feature > .desk-action { position: static; margin: 10px 0 0 92px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-template-structure .skoob-btn { height: 34px; flex-direction: row; gap: 4px; padding: 0 8px; border: 0; border-radius: 999px; background: var(--c-hover); color: var(--c-ink); font: 400 12px/1 var(--font-client); box-shadow: none; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-template-structure .desk-artwork { width: 22px; height: 22px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-template-foot { margin: auto 0 0; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-template-foot > .desk-template-status { font: 400 12px/18px var(--font-client); color: var(--c-ink-2); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-team-panel { flex: 1; min-height: 0; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-team-panel h3 { font: 500 15px/22px var(--font-client); margin: 0 0 2px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-team-source { font: 400 12px/18px var(--font-client); color: var(--c-ink-2); margin: 0 0 8px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-team-members { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; max-height: 196px; padding: 0; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-team-members .sim-avatar { width: 40px; height: 40px; border: 0; box-shadow: none; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-team-members strong { color: var(--c-ink); font: 500 13px/18px var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-team-members a > span:last-child { font: 400 11px/16px var(--font-client); color: var(--c-ink-2); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-team-members a:hover { background: var(--c-hover); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-role-note { display: none !important; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-action.skoob-btn { min-height: 32px; height: 32px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--c-soft); color: var(--c-ember-ink); font: 500 13px/1 var(--font-client); box-shadow: none; gap: 4px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-action.skoob-btn:hover:not(:disabled) { filter: brightness(.97); transform: none; border: 0; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-action > .desk-artwork { display: none; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-arrow-lens { width: auto; height: auto; background: none; border: 0; box-shadow: none; color: inherit; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-more { position: static; align-self: flex-start; margin-top: auto; min-height: 28px; color: var(--c-ink-2); font: 400 13px/1 var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-more:hover { color: var(--c-ember-ink); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-agent-actions { margin-top: auto; padding: 0; }
+/* 输入台在底部：白卡，胶囊工具，唯一焚橙主按钮 */
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .create-dock { padding: 14px 0 20px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .create-workspace .desk-composer { padding: 10px 12px; border-radius: 24px; background: var(--c-card); border: 1px solid var(--c-line); box-shadow: var(--c-shadow); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .create-workspace .desk-composer::before, .app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .create-workspace .desk-composer::after, .app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .create-workspace .desk-composer > .workspace-optics { display: none; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .create-workspace .desk-composer:focus-within { border-color: rgba(243,83,10,.28); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .create-workspace .desk-composer .cw-context { min-height: 0; padding: 0 2px 4px; gap: 8px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .create-workspace .desk-composer :is(.create-mode-picker, .cw-strategy) { min-height: 30px; height: 30px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--c-hover); color: var(--c-ink); font: 400 13px/1 var(--font-client); box-shadow: none; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .create-workspace .desk-composer .create-mode-picker > svg:first-child { width: 15px; height: 15px; color: var(--c-ember); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .create-workspace .desk-composer .cp { margin: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .create-workspace .desk-composer .cp-input { min-height: 56px; padding: 8px 4px 4px; font: 400 16px/26px var(--font-client); color: var(--c-ink); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .create-workspace .desk-composer .cp-input::placeholder { color: var(--c-ink-3); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .create-workspace .desk-composer .cp-foot { min-height: 44px; padding: 4px 0 0; gap: 6px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .create-workspace .desk-composer .cp-actions :is(.cp-add, .cp-labeled-tool) { height: 30px; min-height: 30px; padding: 0 10px; border: 0; border-radius: 999px; background: transparent; color: var(--c-ink-2); font: 400 13px/1 var(--font-client); gap: 5px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .create-workspace .desk-composer .cp-actions :is(.cp-add, .cp-labeled-tool):hover { background: var(--c-hover); color: var(--c-ink); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .create-workspace .desk-composer .cp-actions .skoob-icon-btn { width: 30px; padding: 0; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .create-workspace .desk-composer .cp-actions svg { width: 16px; height: 16px; color: inherit; stroke-width: 1.5; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .create-workspace .desk-composer .cp-model { height: 32px; min-height: 32px; min-width: 0; padding: 0 12px; border: 0; border-radius: 999px; background: var(--c-hover); color: var(--c-ink); font: 400 13px/1 var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .create-workspace .desk-composer .cp-send { min-width: 0; height: 38px; min-height: 38px; padding: 0 18px; border: 0; border-radius: 999px; background: var(--c-ember); color: #fff; font: 500 14px/1 var(--font-client); box-shadow: 0 6px 16px -8px rgba(243,83,10,.6); gap: 6px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .create-workspace .desk-composer .cp-send:disabled { background: var(--c-hover); color: var(--c-ink-3); box-shadow: none; opacity: 1; }
+/* 三张卡等高但不空：内容区不撑开，"更多"贴底 */
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-capability { min-height: 300px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .desk-team-members .sim-avatar { width: 36px; height: 36px; }
+
+/* ── 书房（components/desk-home）接入 ───────────────────────────────── */
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home.create-home--desk .create-browse { display: flex; flex-direction: column; padding: 0 0 4px; overflow-y: auto; scrollbar-width: none; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home.create-home--desk .create-browse > .dh { flex: 1; height: auto; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home.create-home--desk .create-dock { padding: 10px 0 16px; }
+/* 模式滑轨：居中放在输入框正上方，只留四种模式 */
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home.create-home--desk .create-dock .cw-rail { display: flex; justify-content: center; margin: 0 0 10px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home.create-home--desk .create-dock .cw-track { overflow: visible; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home.create-home--desk .create-dock :is(.cw-tool, .cw-rail-controls) { display: none; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home.create-home--desk .create-dock .cw-forms { position: relative; display: inline-flex; gap: 0; padding: 3px; border-radius: 999px; background: #EFEBE5; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home.create-home--desk .create-dock .cw-forms .cw-chip { position: relative; z-index: 1; min-height: 32px; height: 32px; padding: 0 14px; gap: 6px; border: 0; border-radius: 999px; background: transparent; box-shadow: none; color: var(--c-ink-2); font: 400 13px/1 var(--font-client); backdrop-filter: none; transform: none; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home.create-home--desk .create-dock .cw-forms .cw-chip svg { width: 15px; height: 15px; color: inherit; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home.create-home--desk .create-dock .cw-forms .cw-chip.is-on { color: var(--c-ink); font-weight: 500; background: transparent; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home.create-home--desk .create-dock .cw-forms .cw-chip.is-on svg { color: var(--c-ember); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home.create-home--desk .create-dock .cw-forms .skoob-seg-thumb { display: block; position: absolute; top: 3px; bottom: 3px; left: 0; border-radius: 999px; background: #fff; box-shadow: var(--c-shadow); pointer-events: none; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home.create-home--desk .create-dock .cw-forms .skoob-seg-thumb[data-ready] { transition: transform .26s cubic-bezier(.3,1.3,.5,1), width .26s cubic-bezier(.3,1.3,.5,1); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home.create-home--desk .create-dock .cw-form-description { display: none; }
+[data-theme="dark"] .app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home.create-home--desk .create-dock .cw-forms { background: rgba(255,255,255,.06); }
+[data-theme="dark"] .app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home.create-home--desk .create-dock .cw-forms .skoob-seg-thumb { background: rgba(255,255,255,.12); }
+
+/* 书房的输入台：没聚焦时只占一行，聚焦或有内容再展开，把高度留给上面的展示区 */
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home.create-home--desk .create-workspace .desk-composer .cp-input { min-height: 30px; max-height: 160px; padding: 6px 4px 2px; transition: min-height .2s ease; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home.create-home--desk .create-workspace .desk-composer:focus-within .cp-input { min-height: 72px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home.create-home--desk .create-workspace .desk-composer .cw-context { padding-bottom: 0; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home.create-home--desk .create-workspace .desk-composer .cp-foot { min-height: 40px; padding-top: 2px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home.create-home--desk .create-dock { padding: 8px 0 12px; }
+
+/* 子页（脑洞、模板…）不再挂首页大标题；各板块自己的标题就是页标题 */
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home:not(.create-home--desk) .ch-hero { display: none; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home:not(.create-home--desk) .create-browse { padding-top: 20px; }
+
+/* 天魔脑洞：搜索进标题行，卡片字级回到客户端字阶 */
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-gallery { position: relative; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-heading { padding-right: 360px; margin-bottom: 14px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-heading > span { font: 500 22px/30px var(--font-client); letter-spacing: 0; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-heading small { font: 400 13px/20px var(--font-client); color: var(--c-ink-3); margin-left: 10px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-gallery > .inspiration-search { position: absolute; top: 0; right: 108px; width: 240px; height: 34px; padding: 0 12px; border: 1px solid var(--c-line); border-radius: 999px; background: var(--c-card); box-shadow: none; color: var(--c-ink-3); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-search svg { width: 15px; height: 15px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-paging button { font: 400 13px/1 var(--font-client); color: var(--c-ink-2); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-paging button svg { width: 15px; height: 15px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-grid { grid-template-rows: repeat(2, minmax(0, 1fr)); height: min(448px, calc(100dvh - 300px)); min-height: 340px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-card { border: 1px solid var(--c-line); box-shadow: var(--c-shadow); background: var(--c-card); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-copy h2 { font: 500 18px/26px var(--font-client); margin: 0 0 4px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .is-featured .inspiration-copy h2 { font: 500 26px/36px var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-genre { font: 400 12px/18px var(--font-client); color: var(--c-ink-3); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-copy p { font: 400 13px/21px var(--font-client); color: var(--c-ink-2); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .is-featured .inspiration-copy .inspiration-premise { font: 400 16px/26px var(--font-client); color: var(--c-ink); margin: 12px 0; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .is-featured .inspiration-copy .inspiration-synopsis { font: 400 13px/22px var(--font-client); margin-bottom: 14px; -webkit-line-clamp: 3; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-art { flex-basis: 110px; width: 110px; height: auto; align-self: stretch; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-card.is-featured .inspiration-art { flex-basis: 50%; width: 50%; padding: 18px 22px 18px 40px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-use { height: 32px; padding: 0 14px; font: 500 13px/1 var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-open { font: 400 13px/1 var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-empty h2 { font: 500 18px/26px var(--font-client); }
+
+/* 正文 AI 检测：一屏放下原稿与报告，去掉序号和小眉标 */
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .deai-workbench { display: flex; flex-direction: column; height: 100dvh; padding: 20px 28px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .deai-workbench :is(.deai-eyebrow, .deai-section-number) { display: none; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .deai-workbench-head { margin-bottom: 16px; flex: none; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .deai-workbench-head h1 { margin: 0 0 4px; font: 500 22px/30px var(--font-client); letter-spacing: 0; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .deai-workbench-head p { font: 400 13px/20px var(--font-client); color: var(--c-ink-3); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .deai-workbench .deai-work { flex: 1; min-height: 0; gap: 16px; align-items: stretch; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .deai-workbench .deai-work > .deai-card { display: flex; flex-direction: column; min-height: 0; overflow: hidden; border: 1px solid var(--c-line); border-radius: 20px; box-shadow: var(--c-shadow); background: var(--c-card); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .deai-workbench .deai-section-head, .app-layout--desktop.app-layout--desktop.app-layout--desktop .deai-workbench .deai-report-head { padding: 16px 20px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .deai-workbench h2 { font: 500 16px/24px var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .deai-workbench .deai-samples { padding: 12px 20px 0; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .deai-workbench .deai-input.is-work { flex: 1; min-height: 0; padding: 16px 20px; font: 400 15px/26px var(--font-client); resize: none; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .deai-workbench .deai-card-bar { padding: 12px 20px; flex: none; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .deai-workbench .deai-pane-report { overflow-y: auto; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .deai-workbench .deai-report-mode { margin: 0; padding: 0; font: 400 12px/18px var(--font-client); color: var(--c-ink-3); }
+
+/* ── 客户端全局登录门（2026-10-06）：未登录挡在品牌页，官网同款人脸霓虹视频背景 ── */
+.client-gate { position: fixed; inset: 0; z-index: 200; overflow: hidden; background: #17130F; }
+.client-gate-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .8; }
+.client-gate-veil { position: absolute; inset: 0; background:
+  radial-gradient(60vmax 44vmax at 50% 118%, rgba(243, 83, 10, .30), transparent 62%),
+  linear-gradient(180deg, rgba(23, 19, 15, .20), rgba(23, 19, 15, .78)); }
+.client-gate-body { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; text-align: center; padding: 24px; }
+.client-gate-flame { width: 84px; height: 84px; object-fit: contain; filter: drop-shadow(0 10px 32px rgba(243, 83, 10, .45)); }
+.client-gate-title { margin: 0; color: #FFF6EE; font: 600 40px/1.2 var(--font-client); letter-spacing: .06em; }
+.client-gate-slogan { margin: 0 0 10px; color: rgba(255, 240, 228, .78); font: 400 15px/1.6 var(--font-client); }
+.client-gate-go { padding: 14px 52px; border: 0; border-radius: 999px; cursor: pointer;
+  background: linear-gradient(160deg, #FF8A52, #E8590C); color: #FFF6EE;
+  font: 600 16px/1 var(--font-client); letter-spacing: .12em;
+  box-shadow: 0 14px 36px -10px rgba(232, 89, 12, .65), inset 0 1px 0 rgba(255, 255, 255, .35);
+  transition: transform .16s ease, box-shadow .16s ease; }
+.client-gate-go:hover { transform: translateY(-1px); box-shadow: 0 18px 42px -10px rgba(232, 89, 12, .75), inset 0 1px 0 rgba(255, 255, 255, .35); }
+.client-gate-note { margin: 2px 0 0; color: rgba(255, 240, 228, .55); font: 400 12px/1.6 var(--font-client); }
+
+/* ── 设置页 · 云端同步开关 ── */
+.st-sync-toggle { display: inline-flex; align-items: center; gap: 10px; padding: 9px 16px 9px 10px; border: 1px solid var(--c-line); border-radius: 999px; background: var(--c-card); color: var(--c-ink); font: 500 13px/1 var(--font-client); cursor: pointer; }
+.st-sync-toggle:disabled { opacity: .6; cursor: default; }
+.st-sync-knob { width: 30px; height: 18px; border-radius: 999px; background: rgba(126,112,102,.28); position: relative; transition: background .16s ease; }
+.st-sync-knob::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: left .16s ease; }
+.st-sync-knob.is-on { background: var(--c-ember); }
+.st-sync-knob.is-on::after { left: 14px; }
+
+/* 天魔两页：2026-10-13 批准稿，复用现有 Gallery / Rankings / Composer。 */
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .create-home--tianmo .create-browse { padding-top: 24px; container-type: inline-size; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop :is(.inspiration-gallery--desktop, .scan-overview--desktop) .desk-capability-heading { display: flex; align-items: center; gap: 16px; min-height: 60px; margin: 0 0 14px; padding: 0; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop :is(.inspiration-gallery--desktop, .scan-overview--desktop) .desk-capability-heading > .desk-artwork { display: none; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop :is(.inspiration-gallery--desktop, .scan-overview--desktop) .desk-capability-heading > div:first-of-type { flex: 1; min-width: 0; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop :is(.inspiration-gallery--desktop, .scan-overview--desktop) .desk-capability-heading h2 { margin: 0; font: 500 26px/34px var(--font-client); color: var(--c-ink); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop :is(.inspiration-gallery--desktop, .scan-overview--desktop) .desk-capability-heading p { margin: 6px 0 0; font: 400 13px/20px var(--font-client); color: var(--c-ink-2); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-gallery--desktop > .inspiration-search { top: 2px; right: 144px; width: 248px; height: 40px; color: var(--c-ink-2); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-gallery--desktop .desk-capability-heading > div:first-of-type { padding-right: 270px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-gallery--desktop .inspiration-paging button { height: 40px; padding: 0 16px; border: 1px solid var(--c-line); border-radius: 999px; background: var(--c-card); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-gallery--desktop .inspiration-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 42px; margin-bottom: 16px; padding: 0 18px; border: 1px solid var(--c-line); border-radius: 14px; background: var(--c-card); box-shadow: var(--c-shadow); font: 500 14px/21px var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-toolbar > span, .app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-toolbar button { display: flex; align-items: center; gap: 10px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-toolbar svg { color: var(--c-ember-ink); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-toolbar small { margin-left: 18px; font: 400 12px/18px var(--font-client); color: var(--c-ink-2); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-toolbar button { border: 0; background: transparent; color: var(--c-ink-2); font: 400 13px/20px var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-gallery--desktop .inspiration-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: none; grid-auto-rows: 218px; height: auto; min-height: 0; gap: 20px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-gallery--desktop .inspiration-card { padding: 18px; gap: 18px; border-radius: 20px; align-items: stretch; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-gallery--desktop .inspiration-art { flex: 0 0 116px; width: 116px; height: 182px; padding: 0; perspective: none; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-gallery--desktop .inspiration-book { transform: none; box-shadow: none; border-radius: 9px; overflow: hidden; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-gallery--desktop .inspiration-book::after { display: none; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-gallery--desktop .inspiration-copy { display: flex; flex-direction: column; padding: 0; gap: 10px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; font: 400 12px/18px var(--font-client); color: var(--c-ink-2); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-meta .inspiration-genre { color: var(--c-ember-ink); background: var(--c-soft); border-radius: 999px; padding: 3px 12px; margin: 0; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-gallery--desktop .inspiration-copy h2 { margin: 0; color: var(--c-ink); font: 500 18px/26px var(--font-client); -webkit-line-clamp: 2; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-gallery--desktop .inspiration-copy .inspiration-premise { margin: 0; font: 400 13px/21px var(--font-client); color: var(--c-ink-2); -webkit-line-clamp: 2; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-gallery--desktop .inspiration-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: auto; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-gallery--desktop .inspiration-use { height: 30px; min-height: 30px; padding: 0 14px; border: 0; border-radius: 999px; color: var(--c-paper); background: var(--c-ember-ink); font: 500 13px/20px var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-gallery--desktop .inspiration-open { height: 30px; color: var(--c-ink-2); padding: 0 12px; background: transparent; border: 0; border-radius: 999px; font: 400 13px/20px var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .hb-raw--progressive { margin-top: 30px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .hb-raw--progressive .hb-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 6px 16px; border: 1px solid var(--c-line); border-radius: 14px; background: var(--c-card); box-shadow: var(--c-shadow); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .ch-home .hb--deck .hb-raw--progressive .hb-raw-heading { display: flex; align-items: center; gap: 12px; margin: 0; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .hb-raw--progressive .hb-raw-heading h2 { margin: 0; font: 500 14px/21px var(--font-client); color: var(--c-ink); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .hb-raw--progressive .hb-raw-heading button { display: flex; align-items: center; gap: 8px; padding: 0; background: none; border: 0; color: inherit; font: inherit; white-space: nowrap; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .hb-raw--progressive .hb-raw-heading p { margin: 0; color: var(--c-ink-2); font: 400 12px/18px var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .hb-raw--progressive .hb-top { display: flex; flex-wrap: nowrap; margin: 0; gap: 12px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .hb-raw--progressive .hb-search { width: 248px; min-width: 0; height: 34px; min-height: 34px; background: transparent; border: 1px solid var(--c-line); border-radius: 999px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .hb-raw--progressive .hb-search input { min-width: 0; height: 32px; min-height: 0; padding: 0; background: none; border: 0; box-shadow: none; font: 400 13px/20px var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .hb-raw--progressive .hb-refresh { height: 32px; min-height: 32px; padding: 0 8px; white-space: nowrap; background: transparent; border: 0; color: var(--c-ink-2); font: 400 13px/20px var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .hb-raw--progressive .hb-scan-link { color: var(--c-ember-ink); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .hb-raw--progressive #hotboard-materials { padding-top: 12px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .scan-overview--desktop .scan-workspace { display: block; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .scan-overview--desktop .scan-channels { flex-direction: row; align-items: center; gap: 16px; overflow-x: auto; height: 46px; padding: 6px 14px; margin-bottom: 18px; border: 1px solid var(--c-line); border-radius: 16px; background: var(--c-card); box-shadow: var(--c-shadow); scrollbar-width: none; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .scan-overview--desktop .scan-channels > small { display: none; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .scan-overview--desktop .scan-channels button { height: 32px; padding: 0 16px; border-radius: 999px; font: 400 14px/21px var(--font-client); color: var(--c-ink-2); white-space: nowrap; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .scan-overview--desktop .scan-channels button span { font: 400 11px/16px var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .scan-overview--desktop .scan-channels button[aria-pressed="true"] { color: var(--c-ember-ink); font-weight: 500; background: var(--c-soft); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .scan-overview--desktop .scan-channel-actions .skoob-btn { min-height: 40px; height: 40px; padding: 0 16px; border: 1px solid var(--c-line); border-radius: 999px; background: var(--c-card); color: var(--c-ink); box-shadow: none; font: 500 14px/21px var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .scan-overview--desktop .scan-channel-actions .skoob-btn.is-primary { background: var(--c-ember-ink); color: var(--c-paper); border-color: transparent; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact { color: var(--c-ink); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-preview-heading { display: flex; align-items: center; gap: 24px; margin: 0 0 10px; font: 400 12px/18px var(--font-client); color: var(--c-ink-2); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-preview-heading h2 { margin: 0; color: var(--c-ink); font: 500 14px/21px var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-channel-previews { display: flex; gap: 18px; overflow-x: auto; padding-bottom: 2px; margin-bottom: 18px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-channel-preview { flex: 1 0 0; min-width: 190px; height: 92px; border: 1px solid var(--c-line); border-radius: 16px; background: var(--c-card); box-shadow: var(--c-shadow); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr-channel-preview > :is(button,div) { display: flex; align-items: center; width: 100%; height: 100%; gap: 12px; padding: 12px; background: none; border: 0; color: var(--c-ink); text-align: left; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr-channel-preview > :is(button,div) > span:last-child { flex: 1; min-width: 0; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr-channel-preview :is(.sr-cover,.sr-missing-cover) { display: grid; place-items: center; flex: 0 0 42px; width: 42px; height: 68px; border-radius: 6px; background: var(--c-hover); color: var(--c-ink-2); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr-channel-preview small { display: block; margin-bottom: 4px; font: 400 11px/16px var(--font-client); color: var(--c-ink-2); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr-channel-preview strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font: 500 13px/20px var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-list-tools { gap: 16px; min-height: 40px; margin-bottom: 12px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-list-tools h2 { margin: 0 16px 0 0; white-space: nowrap; font: 500 18px/26px var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-boards { gap: 10px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-boards button { height: 32px; padding: 0 16px; border: 0; border-radius: 999px; color: var(--c-ink-2); font: 400 14px/21px var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-boards button[aria-pressed="true"] { color: var(--c-ember-ink); background: var(--c-soft); font-weight: 500; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-sync { color: var(--c-ink-2); font: 400 12px/18px var(--font-client); gap: 12px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-sync time { color: inherit; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-sync button { display: flex; align-items: center; gap: 8px; width: auto; height: 32px; padding: 0 12px; background: var(--c-card); border-color: var(--c-line); color: var(--c-ink-2); font: 400 13px/20px var(--font-client); white-space: nowrap; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-ranking { border-color: var(--c-line); border-radius: 20px; background: var(--c-card); box-shadow: var(--c-shadow); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-ranking th { height: 36px; padding: 0 18px; background: var(--c-hover); color: var(--c-ink-2); font: 400 12px/18px var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-ranking td { height: 56px; padding: 6px 18px; border-color: var(--c-line); color: var(--c-ink-2); font: 400 12px/18px var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-ranking td.is-top { color: var(--c-ember-ink); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-work { display: flex; align-items: center; min-width: 0; gap: 14px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-work > div:last-child { min-width: 0; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-work .sr-cover { width: 30px; height: 40px; flex: 0 0 30px; border-radius: 4px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-ranking .sr-title { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--c-ink); font: 500 14px/21px var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-ranking small { margin-top: 2px; color: var(--c-ink-2); font: 400 11px/16px var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-ranking .sr-mobile-author { display: none; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-metric strong { color: var(--c-ink); font: 500 16px/22px var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-eye { color: var(--c-ink-2); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-ranking-footer { display: flex; justify-content: space-between; align-items: center; min-height: 30px; padding: 0 18px; color: var(--c-ink-2); font: 400 12px/18px var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-expand { width: auto; padding: 6px 0; border: 0; color: var(--c-ember-ink); font: inherit; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .sr-metric-note { margin: 12px 0; color: var(--c-ink-2); font: 400 11px/16px var(--font-client); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .create-home--tianmo .create-dock { padding: 16px 0 24px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .create-home--tianmo .create-dock-note { display: none; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .create-home--tianmo .create-workspace .desk-composer { padding: 8px 16px; border-radius: 22px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .create-home--tianmo .create-workspace .desk-composer .cw-context { height: 30px; padding: 0; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .create-home--tianmo .create-workspace .desk-composer .cp-input { min-height: 30px; max-height: 160px; padding: 4px 4px 2px; font: 400 15px/22px var(--font-client); transition: min-height .18s ease; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .create-home--tianmo .create-workspace .desk-composer:focus-within .cp-input { min-height: 72px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .create-home--tianmo .create-workspace .desk-composer .cp-placeholder { left: 4px; top: 4px; font: 400 15px/22px var(--font-client); color: var(--c-ink-2); }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .create-home--tianmo .create-workspace .desk-composer .cp-foot { min-height: 46px; padding: 4px 0 0; flex-wrap: nowrap; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .create-home--tianmo .create-workspace .desk-composer .cp-actions { flex-basis: auto; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .create-home--tianmo .create-workspace .desk-composer .cp-gap { display: block; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop :is(.inspiration-gallery--desktop, .hb-raw--progressive, .scan-overview--desktop) button { transition: background .14s ease, transform .14s ease; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop :is(.inspiration-gallery--desktop, .hb-raw--progressive, .scan-overview--desktop) button:active:not(:disabled) { transform: scale(.98); transition-duration: .08s; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop :is(.inspiration-gallery--desktop, .hb-raw--progressive, .scan-overview--desktop) :is(button,input):focus-visible { outline: 2px solid var(--c-ember-ink); outline-offset: 2px; }
+.app-layout--desktop.app-layout--desktop.app-layout--desktop :is(.inspiration-gallery--desktop,.hb-raw--progressive,.scan-overview--desktop) svg { stroke-width: 1.5; }
+@container (max-width: 1039px) {
+  .app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-gallery--desktop .inspiration-grid { grid-template-columns: minmax(0, 1fr); }
+  .app-layout--desktop.app-layout--desktop.app-layout--desktop .hb-raw--progressive .hb-raw-heading p { display: none; }
+}
+@media (max-width: 1050px) {
+  .app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-gallery--desktop > .inspiration-search { position: static; width: 100%; margin: 0 0 14px; }
+  .app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-gallery--desktop .desk-capability-heading > div:first-of-type { padding-right: 0; }
+  .app-layout--desktop.app-layout--desktop.app-layout--desktop .hb-raw--progressive .hb-toolbar { flex-wrap: wrap; }
+  .app-layout--desktop.app-layout--desktop.app-layout--desktop .hb-raw--progressive .hb-top { flex: 1 0 100%; }
+  .app-layout--desktop.app-layout--desktop.app-layout--desktop .hb-raw--progressive .hb-search { flex: 1; width: auto; }
+  .app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-list-tools { flex-wrap: wrap; }
+  .app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-sync { flex-basis: 100%; justify-content: flex-end; }
+  .app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-sync time { margin-right: auto; }
+}
+@media (max-width: 768px) {
+  .app-layout--desktop.app-layout--desktop.app-layout--desktop :is(.inspiration-gallery--desktop, .scan-overview--desktop) .desk-capability-heading { flex-wrap: wrap; }
+  .app-layout--desktop.app-layout--desktop.app-layout--desktop .scan-overview--desktop .scan-channel-actions { justify-content: flex-start; }
+  .app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-gallery--desktop .inspiration-grid { grid-auto-rows: auto; }
+  .app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-gallery--desktop .inspiration-card { gap: 12px; min-height: 218px; }
+  .app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-gallery--desktop .inspiration-art { flex-basis: 94px; width: 94px; }
+  .app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-gallery--desktop .inspiration-toolbar small { display: none; }
+  .app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-ranking :is(th,td) { padding-left: 8px; padding-right: 8px; }
+  .app-layout--desktop.app-layout--desktop.app-layout--desktop .sr--compact .sr-ranking .sr-mobile-author { display: block; }
+  .app-layout--desktop.app-layout--desktop.app-layout--desktop .create-home--tianmo .create-workspace .desk-composer .cp-foot { flex-wrap: wrap; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-layout--desktop.app-layout--desktop.app-layout--desktop :is(.inspiration-gallery--desktop,.hb-raw--progressive,.scan-overview--desktop) button, .app-layout--desktop.app-layout--desktop.app-layout--desktop .create-home--tianmo .cp-input { transition: none; }
+}
+
+.app-layout--desktop.app-layout--desktop.app-layout--desktop .inspiration-gallery--desktop :is(.inspiration-search,.inspiration-paging button) svg { width: 18px; height: 18px; }

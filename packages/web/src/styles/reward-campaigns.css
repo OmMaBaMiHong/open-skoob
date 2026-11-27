@@ -1,0 +1,71 @@
+.announce-bar.reward-announcement {
+  gap: 16px;
+  min-height: 48px;
+  padding: 8px 4%;
+  font-weight: 600;
+}
+.reward-announcement-title { font-size: 15px; font-weight: 800; white-space: nowrap; }
+.reward-announcement-copy { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 12px; margin: 0; }
+.reward-announcement-copy strong { font-weight: 850; font-variant-numeric: tabular-nums; }
+.reward-announcement .announce-bar-cta { gap: 8px; white-space: nowrap; padding: 4px 12px; color: var(--on-announcement); }
+.reward-announcement .announce-bar-cta:hover { background: var(--on-announcement); color: var(--announcement-bg); }
+.reward-announcement .announce-bar-cta:focus-visible { outline: 2px solid var(--on-announcement); outline-offset: 3px; }
+
+.sw-section.sw-reward-catalog { padding-block: 32px 48px; }
+.reward-tasks { max-width: 1168px; margin-inline: auto; }
+.reward-tasks-head { display: flex; align-items: end; justify-content: space-between; gap: 14px; margin-bottom: 16px; }
+.reward-tasks-head h1 { font-size: clamp(24px,3vw,32px); line-height: 1.25; letter-spacing: -.02em; }
+.reward-tasks-head p { color: var(--muted); font-size: var(--fs-sm); }
+.reward-poster-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; }
+.reward-poster {
+  position: relative; isolation: isolate; min-width: 0; aspect-ratio: 4/5; display: flex;
+  overflow: hidden; border-radius: var(--radius); background: var(--reward-poster-base); color: white;
+  box-shadow: 0 5px 12px color-mix(in srgb,var(--sw-ink) 14%,transparent);
+}
+.reward-poster[data-activity="publication"] { --reward-poster-base: #2e150f; --reward-poster-tint: #ffe2b6; }
+.reward-poster[data-activity="book"] { --reward-poster-base: #102721; --reward-poster-tint: #c4f1d6; }
+.reward-poster[data-activity="genre"] { --reward-poster-base: #121e40; --reward-poster-tint: #d0e0ff; }
+.reward-poster[data-activity="agent"] { --reward-poster-base: #2b1435; --reward-poster-tint: #efd9fa; }
+.reward-poster > a { display: flex; flex: 1; min-width: 0; align-items: flex-end; padding: 16px; }
+.reward-poster > a:focus-visible, .reward-poster.is-selected > a { outline: 2px solid var(--reward-poster-tint); outline-offset: -5px; }
+.reward-poster-art { position: absolute; z-index: -2; width: 100%; height: 100%; inset: 0; object-fit: cover; object-position: 50% 40%; transition: transform 320ms ease; }
+.reward-poster::after { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: linear-gradient(180deg,#0c090d32,transparent 34%,transparent 44%,#0c090d75 67%,#0c090def 100%); }
+.reward-poster:hover .reward-poster-art { transform: scale(1.045); }
+.reward-poster-amount, .reward-poster-status { position: absolute; top: 15px; border-radius: var(--radius-pill); font-weight: 800; }
+.reward-poster-amount { left: 15px; padding: 6px 11px; color: #1b181d; background: var(--reward-poster-tint); font-size: 22px; line-height: 1; font-variant-numeric: tabular-nums; }
+.reward-poster-status { right: 15px; padding: 5px 8px; background: #100d15e6; color: white; font-size: 12px; }
+.reward-poster-content { display: grid; gap: 7px; width: 100%; }
+.sw-catalog .reward-poster-title { color: white; font-size: clamp(20px,2.05vw,29px); line-height: 1.15; font-weight: 850; letter-spacing: -.045em; overflow-wrap: anywhere; text-shadow: 0 2px 16px #08060af0; }
+.reward-poster-action { display: flex; justify-content: space-between; gap: 7px; align-items: center; color: var(--reward-poster-tint); font-size: 13px; font-weight: 700; line-height: 1.4; }
+.reward-poster-action svg { flex: none; }
+.reward-poster:hover .reward-poster-action span { text-decoration: underline; text-underline-offset: 3px; }
+.reward-offers { margin-top: 24px; scroll-margin-top: 24px; }
+.sw-catalog .reward-offers h2 { font-size: 22px; letter-spacing: -.025em; margin-bottom: 6px; }
+.reward-offers p { color: var(--muted); }
+.reward-offer-list { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); list-style: none; margin: 16px 0 0; padding: 0; gap: 8px; }
+.reward-offer-list li > :is(a,button) { display: flex; gap: 12px; justify-content: space-between; align-items: center; min-height: 44px; width: 100%; padding: 8px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); text-align: start; }
+.reward-offer-list strong { white-space: nowrap; }
+.reward-rules { margin-top: 18px; color: var(--muted); }
+.reward-rules summary { width: fit-content; cursor: pointer; }
+.reward-rules dl { display: grid; grid-template-columns: minmax(7em,max-content) 1fr; gap: 5px 12px; }
+.reward-rules dd { margin: 0; }
+
+@media (max-width: 720px) {
+  .sw-section.sw-reward-catalog { padding-block: 24px 32px; }
+  .announce-bar.reward-announcement { display: grid; grid-template-columns: 1fr auto; gap: 3px 9px; padding: 9px 14px; }
+  .reward-announcement-copy { grid-row: 2; justify-content: flex-start; gap: 1px 9px; font-size: 12px; }
+  .reward-announcement .announce-bar-cta { grid-column: 2; grid-row: 1 / span 2; }
+  .reward-tasks-head { align-items: flex-start; flex-direction: column; gap: 3px; }
+  .reward-poster-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+  .reward-poster > a { padding: 11px; }
+  .reward-poster-amount { top: 10px; left: 10px; padding: 5px 8px; font-size: 17px; }
+  .reward-poster-status { top: 10px; right: 8px; padding: 4px 6px; font-size: 10px; }
+  .reward-poster-content { gap: 5px; }
+  .sw-catalog .reward-poster-title { font-size: clamp(15px,4.35vw,22px); }
+  .reward-poster-action { font-size: 11px; }
+  .reward-offer-list { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .reward-poster-art { transition: none; }
+  .reward-poster:hover .reward-poster-art { transform: none; }
+}

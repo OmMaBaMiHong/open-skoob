@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>预制书奖励 · 组件验收预览</title>
+<link rel="stylesheet" href="../src/styles/tokens.css"><link rel="stylesheet" href="../src/styles/global.css">
+<link rel="stylesheet" href="../src/components/ui/ui.css">
+<style>
+body{padding:16px}main{max-width:700px;margin:auto}section{display:grid;gap:12px;margin:24px 0}section label{display:flex;align-items:center;gap:12px}section label>span{width:90px;flex:none}section button{min-width:170px;min-height:44px}.is-hover{background:var(--accent-deep)!important}.is-focus{outline:2px solid var(--accent);outline-offset:2px}.is-active{transform:translateY(1px)}[data-state=error]{color:var(--warn)}[data-state=success]{color:var(--ok)}
+</style>
+<main><h1>预制书奖励 · 八状态预览</h1><p>仅供本地组件验收：使用真实弹窗组件，模拟核对响应，不调用拆书或充值接口。</p>
+<section>
+<label><span>default</span><button class="skoob-btn is-primary size-md">核对并开始拆书</button></label>
+<label><span>hover</span><button class="skoob-btn is-primary size-md is-hover">核对并开始拆书</button></label>
+<label><span>focus-visible</span><button class="skoob-btn is-primary size-md is-focus">核对并开始拆书</button></label>
+<label><span>active</span><button class="skoob-btn is-primary size-md is-active">核对并开始拆书</button></label>
+<label><span>disabled</span><button class="skoob-btn is-primary size-md" disabled>核对并开始拆书</button></label>
+<label><span>loading</span><button class="skoob-btn is-primary size-md" disabled aria-busy="true">正在核对…</button></label>
+<label><span>error</span><button class="skoob-btn is-secondary size-md" data-state="error">核对原件后重试</button></label>
+<label><span>success</span><span data-state="success">任务已启动 → 拆书进度页</span></label>
+</section><button class="skoob-btn is-secondary size-md" id="open">打开真实任务弹窗</button><p role="status" id="result"></p><div id="preview"></div></main>
+<script type="module">
+import React from 'react'; import { createRoot } from 'react-dom/client';
+import { PredefinedBookRewardDialog } from '../src/components/PredefinedBookRewardDialog.tsx';
+const root=createRoot(document.getElementById('preview')); let attempts=0;
+window.fetch=async ()=>{await new Promise(resolve=>setTimeout(resolve,500));return attempts++?new Response(JSON.stringify({deconstruction:{slug:'preview-only'}}),{status:202}):new Response(JSON.stringify({error:{code:'BOUNTY_VERIFICATION_FAILED',message:'第 50 章正文不一致，请核对完整原件后重试。'}}),{status:422});};
+document.getElementById('open').onclick=()=>root.render(React.createElement(PredefinedBookRewardDialog,{book:{assetId:'preview',title:'预制书验收示例'},onClose:()=>root.render(null),onStarted:()=>{root.render(null);document.getElementById('result').textContent='成功状态已验证（模拟响应，未启动任务）。';}}));
+</script></html>

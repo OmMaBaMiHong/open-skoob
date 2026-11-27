@@ -1,0 +1,17 @@
+{
+  "id": "system-apocalypse",
+  "type": "template",
+  "name": "System Apocalypse",
+  "version": "1.0.0",
+  "description": "流派模板：System Apocalypse",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "system-apocalypse.md"
+  ],
+  "sha256": {
+    "system-apocalypse.md": "763818de1de7ea80eede954414287e2f01b23e2b2ded2f1ffd0f01437d3171bc"
+  }
+}

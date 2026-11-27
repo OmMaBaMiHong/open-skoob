@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>隔离模板布局验收</title><style>.template-acceptance-frame { width:676px; max-width:100%; margin-top:24px; } .template-acceptance-frame > .desk-template { height:224px; } @media(min-height:901px) { .template-acceptance-frame > .desk-template { height:250px; } } @media(max-width:1320px) { .template-acceptance-frame { width:578px; } .template-acceptance-frame > .desk-template { height:214px; } } @media(max-width:768px) { .template-acceptance-frame { width:358px; } .template-acceptance-frame > .desk-template { height:auto; } }</style></head>
+<body><div id="root"></div><script type="module">
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
+import { DesktopTemplateCard } from '../src/components/DesktopTemplateCard';
+import snapshot from '../../../design/candidate-styles/client-three-directions-20261004/protagonist-card/preview-data.json';
+import '../src/styles/tokens.css';
+import '../src/styles/client-fonts.css';
+import '../src/styles/global.css';
+import '../src/styles/creation-desk.css';
+
+// Development-only read fixture. No mutation endpoint is called; this is not the current catalog.
+const nativeFetch = globalThis.fetch;
+globalThis.fetch = (input, init) => {
+  const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+  if (url.pathname.includes('/tianyan/graph/data/')) return Promise.resolve(Response.json({ nodes: [{ id: snapshot.protagonist.id, label: snapshot.protagonist.id, kind: 'Character' }, ...snapshot.neighbors], edges: snapshot.edges }));
+  if (url.pathname.includes('/assets/opening')) return Promise.resolve(Response.json({ items: [{ id: 'worldview', name: '世界观', fields: [{ label: '主角', value: snapshot.protagonist.id }] }], total: 1 }));
+  return nativeFetch(input, init);
+};
+const e = React.createElement;
+const books = [{ id: snapshot.slug, slug: snapshot.slug, graphId: snapshot.slug, title: snapshot.title, genre: snapshot.genre, tags: ['仙侠', '魔门修真'], author: '', ready: true, status: 'ready' }];
+function App() {
+  const [long, setLong] = React.useState(false);
+  const [events, setEvents] = React.useState([]);
+  const log = value => setEvents(previous => [...previous, value]);
+  return e('div', { className: 'app-layout create-home--desktop', 'data-ui-shell': 'desktop', style: { display: 'block', padding: 32, minHeight: '100vh' } },
+    e('p', {}, '隔离布局验收：2026-10-04 已保存的八条关系样本；不代表当前目录或完整图谱，选用只记录回调。'),
+    e('label', {}, e('input', { id: 'long-title', type: 'checkbox', checked: long, onChange: event => setLong(event.target.checked) }), '长标题压力样本'),
+    e('div', { className: 'template-acceptance-frame' },
+      e(DesktopTemplateCard, { templates: long ? [{ ...books[0], title: '这是用于布局压力验收的很长书名，人物关系和世界规则仍然需要可以正常打开' }] : books, loading: false, error: null, useBusy: null, useError: null, onRetry: () => {}, onOpen: (book, section, preview) => log({ action: 'open', book: book.id, section, protagonist: preview?.protagonist.label }), onUse: book => log({ action: 'use', book: book.id }), onPendingAction: book => log({ action: 'prepare', book: book.id }) })),
+    e('pre', { id: 'events', style: { whiteSpace: 'pre-wrap' } }, JSON.stringify(events)));
+}
+document.documentElement.dataset.theme = 'light';
+createRoot(document.getElementById('root')).render(e(MemoryRouter, { initialEntries: ['/create?previewShell=desktop'] }, e(App)));
+</script></body></html>

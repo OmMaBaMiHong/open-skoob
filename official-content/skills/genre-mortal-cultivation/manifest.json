@@ -1,0 +1,17 @@
+{
+  "id": "genre-mortal-cultivation",
+  "type": "skill",
+  "name": "凡人流",
+  "version": "1.0.0",
+  "description": "流派设定:凡人流(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "c917c351ce0bb80d306104b7fa754089e8324f5ba968437ea6b13ab80e0209e9"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "id": "history-rebirth",
+  "type": "template",
+  "name": "History Rebirth",
+  "version": "1.0.0",
+  "description": "流派模板：History Rebirth",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "history-rebirth.md"
+  ],
+  "sha256": {
+    "history-rebirth.md": "1e9fd1374629cce31250c4fb975c93571ea3db6a4d25af4b088b91f17f570100"
+  }
+}

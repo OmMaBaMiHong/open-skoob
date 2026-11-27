@@ -1,0 +1,35 @@
+.novel-references { margin: 20px 0; border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; background: var(--panel); font-family: var(--font-sans); font-size: var(--fs-md); }
+.novel-references-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 20px; }
+.novel-references-head > strong { font-weight: 500; }
+.novel-references-selected { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 20px 16px; }
+.novel-references-chip { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 4px 10px; background: var(--accent-soft); border: 1px solid var(--line); border-radius: var(--radius-sm); font-size: var(--fs-sm); }
+.novel-references-chip > span { overflow-wrap: anywhere; }
+.novel-references-chip button { display: flex; padding: 4px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.novel-references-muted, .novel-references-row small { color: var(--muted); font-size: var(--fs-sm); }
+.novel-references-picker { border-top: 1px solid var(--line); }
+.novel-references-search { display: flex; gap: 8px; padding: 16px 20px; }
+.novel-references-search label { display: flex; align-items: center; flex: 1; min-width: 0; gap: 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--muted); }
+.novel-references-search input { width: 100%; min-width: 0; border: 0; background: transparent; color: var(--text); font: inherit; }
+.novel-references-search button { flex-shrink: 0; }
+.novel-references-search button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-deep); }
+.novel-references-list { max-height: 300px; overflow-y: auto; overscroll-behavior: contain; padding: 0 20px; }
+.novel-references-row { border-top: 1px solid var(--line); padding: 12px 0; }
+.novel-references-row label { display: flex; align-items: flex-start; gap: 12px; cursor: pointer; }
+.novel-references-row input { width: 16px; height: 16px; flex-shrink: 0; margin: 5px 0 0; accent-color: var(--accent-deep); }
+.novel-references-row strong { display: block; font-size: var(--fs-lg); font-weight: 500; overflow-wrap: anywhere; }
+.novel-references-row small { display: block; margin-top: 4px; }
+.novel-references-row details { margin: 6px 0 0 28px; font-size: var(--fs-sm); color: var(--muted); }
+.novel-references-row summary { cursor: pointer; }
+.novel-references-note { margin: 0; padding: 12px 20px; background: var(--panel2); color: var(--muted); font-size: var(--fs-xs); }
+.novel-references-note a { color: var(--accent-deep); margin-left: 4px; }
+.novel-references-footer { padding: 12px 20px; border-top: 1px solid var(--line); }
+.novel-references-footer p { font-size: var(--fs-sm); color: var(--muted); }
+.novel-references-action { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 16px 0; border-top: 1px solid var(--line); }
+.novel-references-action > span { color: var(--muted); font-size: var(--fs-sm); }
+.novel-references-action > button { flex-shrink: 0; }
+.novel-references :is(button,input,summary,[tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 640px) { .novel-references-action { flex-direction: column; align-items: stretch; } .novel-references-head, .novel-references-search { padding-left: 12px; padding-right: 12px; } }
+
+.novel-references-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.novel-references-actions > button { min-height: 44px; }
+.novel-references-row label > span { min-width: 0; }

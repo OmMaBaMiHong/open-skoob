@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light"><head>
+    <meta charset="UTF-8">
+    <link rel="icon" type="image/svg+xml" href="/brand/c-book-spark-color.svg">
+    <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="google-site-verification" content="qqz0fDba2kS-rqUgO33YDS2gF7IY7W6nqTLpBPhK9Yc">
+    <meta name="baidu-site-verification" content="codeva-mTLC0XktVP">
+    <meta name="msvalidate.01" content="EF6B6CB6825567CB4F1B2DF60506F566">
+    <title>焚诀 Skoob · 小说 Agent 与知识库</title>
+    <meta name="description" content="焚诀 Skoob 是小说领域的 Agent 与知识库：灵感、拆书、世界仿真与分阶段创作，让故事设定沉淀为带档案的智能体。">
+    <script type="module" crossorigin="" src="/assets/index-PqA6UPdu.js"></script>
+    <link rel="stylesheet" crossorigin="" href="/assets/index-BsV9LVLz.css">
+  <style type="text/css">.float-tooltip-kap {
+  position: absolute;
+  width: max-content; /* prevent shrinking near right edge */
+  max-width: max(50%, 150px);
+  padding: 3px 5px;
+  border-radius: 3px;
+  font: 12px sans-serif;
+  color: #eee;
+  background: rgba(0,0,0,0.6);
+  pointer-events: none;
+}
+</style><style type="text/css">.force-graph-container canvas {
+  display: block;
+  user-select: none;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.force-graph-container .clickable {
+  cursor: pointer;
+}
+
+.force-graph-container .grabbable {
+  cursor: move;
+  cursor: grab;
+  cursor: -moz-grab;
+  cursor: -webkit-grab;
+}
+
+.force-graph-container .grabbable:active {
+  cursor: grabbing;
+  cursor: -moz-grabbing;
+  cursor: -webkit-grabbing;
+}
+</style><style type="text/css">.scene-nav-info {
+  position: absolute;
+  bottom: 5px;
+  width: 100%;
+  text-align: center;
+  color: slategrey;
+  opacity: 0.7;
+  font-size: 10px;
+  font-family: sans-serif;
+  pointer-events: none;
+  user-select: none;
+}
+
+.scene-container canvas:focus {
+  outline: none;
+}</style><style type="text/css">.graph-info-msg {
+  top: 50%;
+  width: 100%;
+  text-align: center;
+  color: lavender;
+  opacity: 0.7;
+  font-size: 22px;
+  position: absolute;
+  font-family: Sans-serif;
+}
+
+.scene-container .clickable {
+  cursor: pointer;
+}
+
+.scene-container .grabbable {
+  cursor: move;
+  cursor: grab;
+  cursor: -moz-grab;
+  cursor: -webkit-grab;
+}
+
+.scene-container .grabbable:active {
+  cursor: grabbing;
+  cursor: -moz-grabbing;
+  cursor: -webkit-grabbing;
+}</style><script type="application/ld+json">[{"@context":"https://schema.org","@type":"Organization","name":"焚诀 Skoob","alternateName":["Skoob","OpenSkoob","焚诀","焚决"],"url":"https://skoob.cc","logo":"https://skoob.cc/brand/apple-touch-icon.png","sameAs":["https://github.com/OmMaBaMiHong/open-skoob"]},{"@context":"https://schema.org","@type":"WebSite","name":"焚诀 Skoob","url":"https://skoob.cc","inLanguage":"zh-CN"}]</script><style type="text/css">.float-tooltip-kap {
+  position: absolute;
+  width: max-content; /* prevent shrinking near right edge */
+  max-width: max(50%, 150px);
+  padding: 3px 5px;
+  border-radius: 3px;
+  font: 12px sans-serif;
+  color: #eee;
+  background: rgba(0,0,0,0.6);
+  pointer-events: none;
+}
+</style><style type="text/css">.force-graph-container canvas {
+  display: block;
+  user-select: none;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.force-graph-container .clickable {
+  cursor: pointer;
+}
+
+.force-graph-container .grabbable {
+  cursor: move;
+  cursor: grab;
+  cursor: -moz-grab;
+  cursor: -webkit-grab;
+}
+
+.force-graph-container .grabbable:active {
+  cursor: grabbing;
+  cursor: -moz-grabbing;
+  cursor: -webkit-grabbing;
+}
+</style><style type="text/css">.scene-nav-info {
+  position: absolute;
+  bottom: 5px;
+  width: 100%;
+  text-align: center;
+  color: slategrey;
+  opacity: 0.7;
+  font-size: 10px;
+  font-family: sans-serif;
+  pointer-events: none;
+  user-select: none;
+}
+
+.scene-container canvas:focus {
+  outline: none;
+}</style><style type="text/css">.graph-info-msg {
+  top: 50%;
+  width: 100%;
+  text-align: center;
+  color: lavender;
+  opacity: 0.7;
+  font-size: 22px;
+  position: absolute;
+  font-family: Sans-serif;
+}
+
+.scene-container .clickable {
+  cursor: pointer;
+}
+
+.scene-container .grabbable {
+  cursor: move;
+  cursor: grab;
+  cursor: -moz-grab;
+  cursor: -webkit-grab;
+}
+
+.scene-container .grabbable:active {
+  cursor: grabbing;
+  cursor: -moz-grabbing;
+  cursor: -webkit-grabbing;
+}</style></head>
+  <body>
+    <div id="root"><div class="skd-root skd-light"><header class="skd-topbar"><div class="skd-topbar-inner"><a class="skd-back" href="/site"><svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-left"><path d="m12 19-7-7 7-7"></path><path d="M19 12H5"></path></svg> 返回首页</a><div class="skd-topbar-title"><svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-scroll-text"><path d="M15 12h-5"></path><path d="M15 8h-5"></path><path d="M19 17V5a2 2 0 0 0-2-2H4"></path><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"></path></svg><strong>文档中心</strong><span>/ 接入指南</span></div><button type="button" class="skd-topbar-link" title="切换深色主题"><svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-moon"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path></svg><span>深色</span></button></div></header><div class="skd-body"><aside class="skd-side"><div class="skd-side-sec"><span class="skd-side-label">创作者文档</span><nav class="skd-doc-list" aria-label="创作者文档"><button type="button" class=""><svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-compass"><path d="m16.24 7.76-1.804 5.411a2 2 0 0 1-1.265 1.265L7.76 16.24l1.804-5.411a2 2 0 0 1 1.265-1.265z"></path><circle cx="12" cy="12" r="10"></circle></svg><span><strong>产品手册</strong><small>Product Manual</small></span></button><button type="button" class=""><svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-book-open"><path d="M12 7v14"></path><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"></path></svg><span><strong>用户指南</strong><small>User Guide</small></span></button></nav></div><div class="skd-side-sec"><span class="skd-side-label">开发者文档</span><nav class="skd-doc-list" aria-label="开发者文档"><button type="button" class=""><svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-file-code2"><path d="M4 22h14a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v4"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="m5 12-3 3 3 3"></path><path d="m9 18 3-3-3-3"></path></svg><span><strong>能力与计费</strong><small>Engine API</small></span></button><button type="button" class="is-active" aria-current="page"><svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-file-code2"><path d="M4 22h14a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v4"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="m5 12-3 3 3 3"></path><path d="m9 18 3-3-3-3"></path></svg><span><strong>接入指南</strong><small>Integration Guide</small></span></button></nav></div><div class="skd-side-sec skd-toc-sec"><span class="skd-side-label">本页目录</span><nav class="skd-toc"><button type="button" class="lvl-2">服务域名与接口版本</button><button type="button" class="lvl-2">开通前准备这些信息</button><button type="button" class="lvl-2">开通时应获得什么</button><button type="button" class="lvl-2">从你的服务端调用</button><button type="button" class="lvl-2">按能力准备输入与处理结果</button><button type="button" class="lvl-2">长任务、失败与重试</button><button type="button" class="lvl-2">联调与费用核对</button><button type="button" class="lvl-2">下一步</button></nav></div></aside><main class="skd-content"><div class="skd-content-card"><article class="doc-md"><h1 id="开发者接入指南">开发者接入指南</h1><p>把焚诀引擎接入你自己的产品。先从 <a href="/site/docs/api">能力与计费</a> 选择 API，再准备应用、用量与测试方案。</p>
+<blockquote>
+<p><strong>当前为接入准备文档。</strong> 正式端点与自助开通尚未发布，本文不会将平台内部接口作为付费调用地址。以下流程与调用框架供接入准备，实际可用合同以开通资料为准。</p>
+</blockquote>
+<h2 id="服务域名与接口版本">服务域名与接口版本</h2><p>规划服务域名为 <strong><code>https://skoob.cc</code></strong>。对外调用使用 HTTPS 域名，不需要了解平台内部部署端口。</p>
+<p>正式开通资料会给出完整 <strong>Base URL、版本前缀和端点路径</strong>，以及对应的请求、响应与错误码。域名规划不表示当前已有可购买调用的生产端点；接入时复制开通资料中的完整地址，不从创作网页地址推测接口路径。</p>
+<h2 id="开通前准备这些信息">开通前准备这些信息</h2><div class="skd-table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table>
+<thead>
+<tr>
+<th>信息</th>
+<th>示例</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>应用场景</td>
+<td>在编辑器中检测提交的章节</td>
+</tr>
+<tr>
+<td>需要的能力</td>
+<td>天工 AI 检测；或天魔热点 + 脑洞</td>
+</tr>
+<tr>
+<td>输入与产出</td>
+<td>每篇约 3,000 字，需要报告和问题片段</td>
+</tr>
+<tr>
+<td>月用量与并发</td>
+<td>预计每月 2,000 篇，峰值同时 5 个任务</td>
+</tr>
+<tr>
+<td>数据范围</td>
+<td>自有文本；需要引用的模板或设定范围</td>
+</tr>
+<tr>
+<td>预算与运行方式</td>
+<td>月预算、超额是否停用、结果允许等待多久</td>
+</tr>
+</tbody></table></div>
+<p>当前没有自助申请或购买入口。开放时会在 <a href="/site/docs/api">开放平台</a> 公布，不要用创作者会员订单代替 API 开通。</p>
+<h2 id="开通时应获得什么">开通时应获得什么</h2><ul>
+<li>应用身份与 API Key，明确可调用的能力和数据范围。</li>
+<li>正式服务地址、版本化端点、字段说明及可运行示例。</li>
+<li>价格、配额、输入限制、并发与限流规则。</li>
+<li>请求或任务标识、状态查询方式、异常处理及结算规则。</li>
+<li>用量查询、账单核对、密钥撤销或轮换、技术支持入口。</li>
+</ul>
+<p>拿到这些资料后再进入联调。API Key 属于你的服务端凭据；用户登录态、创作者会员和 API 调用身份分别使用。</p>
+<h2 id="从你的服务端调用">从你的服务端调用</h2><p>建议调用链为：<strong>你的客户端 → 你的业务服务 → 焚诀开放 API → 返回结果</strong>。API Key 放在服务端密钥配置中，不写入网页、移动端安装包或公开仓库。</p>
+<p>鉴权采用 Bearer API Key 的接入方向：</p>
+<pre><code class="language-http">Authorization: Bearer &lt;开通的应用APIKey&gt;
+Content-Type: application/json
+</code></pre>
+<p>下面是 <strong>JSON POST 的接入骨架，不是当前可执行的接口示例</strong>。<code>SKOOB_API_ENDPOINT</code> 必须替换为开通资料中的完整 HTTPS URL，<code>request.json</code> 必须符合该版本的请求 schema；查询类接口使用其规定的方法和参数。</p>
+<pre><code class="language-bash"># 在你的服务端运行环境中设置这两个变量：
+# SKOOB_API_ENDPOINT：开通资料中的完整端点地址
+# SKOOB_API_KEY：该应用的 API Key
+curl --fail-with-body "$SKOOB_API_ENDPOINT" \
+  --header "Authorization: Bearer $SKOOB_API_KEY" \
+  --header "Content-Type: application/json" \
+  --data-binary @request.json
+</code></pre>
+<p>正式示例会按能力分别提供，不要求所有 API 共享同一个请求体。不要把密钥放进 URL 查询参数。</p>
+<h2 id="按能力准备输入与处理结果">按能力准备输入与处理结果</h2><p>下表说明集成所需的信息，不是已发布的 JSON 字段名。</p>
+<div class="skd-table-scroll" tabindex="0" role="region" aria-label="表格，可横向滚动"><table>
+<thead>
+<tr>
+<th>能力</th>
+<th>准备输入</th>
+<th>处理产出</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>天魔扫榜</td>
+<td>可用榜单、时间范围和分析目标</td>
+<td>报告、题材与卖点，保留来源和分析时间</td>
+</tr>
+<tr>
+<td>天魔脑洞</td>
+<td>题材、素材、期望数量与模板策略</td>
+<td>故事种子、候选书名简介，交给作者筛选</td>
+</tr>
+<tr>
+<td>天魔热点</td>
+<td>分类、关键词和时间范围</td>
+<td>结构化资讯、来源与采集时间，区分新旧信息</td>
+</tr>
+<tr>
+<td>天工 AI 检测</td>
+<td>文本及检测规格</td>
+<td>报告、覆盖与问题定位，按返回的文本偏移规则展示</td>
+</tr>
+<tr>
+<td>天衍仿真</td>
+<td>世界规则、初始设定、推演目标与规模</td>
+<td>任务进度、事件、状态变化；使用已完成的结果</td>
+</tr>
+<tr>
+<td>天王模板</td>
+<td>创作步骤、题材、风格或指定模板版本</td>
+<td>可用模板及适用范围，记录选择与版本</td>
+</tr>
+<tr>
+<td>天王设定</td>
+<td>查询意图、设定类型、允许使用的资产范围</td>
+<td>档案与关系，保留来源、版本和使用范围</td>
+</tr>
+</tbody></table></div>
+<h2 id="长任务-失败与重试">长任务、失败与重试</h2><p>脑洞批次、检测大文本和多轮仿真可能需要任务式处理。以正式接口说明为准，区分“已受理”和“已完成”：拿到任务标识后查询已有任务，不因等待时间较长就反复创建新任务。</p>
+<ul>
+<li><strong>网络中断或服务暂时不可用</strong>：先确认请求是否已被受理；只有接口明确支持幂等时，才使用同一幂等标识重试创建。</li>
+<li><strong>限流</strong>：按接口给出的等待时间和重试规则处理，控制并发。</li>
+<li><strong>参数、密钥、权限或额度问题</strong>：修正原因后再调用，避免无效重试。</li>
+<li><strong>部分完成或取消</strong>：区分可用产物与未完成部分；按商品约定核对结算，不能推断必定全免或全额收费。</li>
+</ul>
+<p>已完成的任务应保存结果标识及版本，方便后续复用与核对。具体轮询间隔、有效期、幂等窗口与恢复方法随接口版本发布。</p>
+<h2 id="联调与费用核对">联调与费用核对</h2><p>上线前，用获批的测试额度完成一次小规模调用，验证输入、输出、任务状态和页面展示。再验证错误参数、无效密钥、权限不足、限流和中断后的处理方式。</p>
+<p>每次调用保留接口版本、请求或任务标识、时间、状态与结算回执，避免记录密钥和不必要的原文。核对“已完成数量、计量单位、对应单价”与商品规则一致，确认超额策略后再放大调用量。</p>
+<p>遇到问题时，向开通资料中的支持渠道提供上述标识和脱敏错误信息。正式 SDK、错误码表、服务状态页和在线调试入口会在能力开放时一并说明，当前不提供未发布的安装命令或入口。</p>
+<h2 id="下一步">下一步</h2><ul>
+<li><a href="/site/docs/api">能力与计费</a>：选择引擎能力，了解套餐和报价口径。</li>
+<li><a href="/site/docs/product-manual">产品手册</a>：了解这些能力在创作产品中的用途。</li>
+</ul>
+</article></div><footer class="skd-content-foot"><span>© 2026 Skoob · 焚诀（Burn Art）文档中心</span><p><a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">浙ICP备2026010374号-3</a><span aria-hidden="true">&nbsp;·&nbsp;</span>主办单位：煊光（杭州）智能科技有限公司</p></footer></main></div></div></div>
+  
+
+</body></html>

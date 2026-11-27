@@ -1,0 +1,17 @@
+{
+  "id": "xianxia-sect",
+  "type": "template",
+  "name": "Xianxia Sect",
+  "version": "1.0.0",
+  "description": "流派模板：Xianxia Sect",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "xianxia-sect.md"
+  ],
+  "sha256": {
+    "xianxia-sect.md": "f4cd69f75211c8c1dc97044fbc5dd745cd143136a15bcd677ed3cbd31cb37413"
+  }
+}

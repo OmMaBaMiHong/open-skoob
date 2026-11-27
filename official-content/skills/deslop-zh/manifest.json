@@ -1,0 +1,31 @@
+{
+  "id": "deslop-zh",
+  "type": "skill",
+  "name": "去AI味",
+  "version": "1.0.0",
+  "description": "按白名单规则清除成稿中的 AI 写作痕迹：小说与文章分策略，检测标记可定位、信息守恒、未命中的句子逐字保留。",
+  "author": "Skoob",
+  "category": "quality",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md",
+    "references/ai_patterns.yaml",
+    "references/article-rules.md",
+    "references/novel-rules.md",
+    "references/research-notes.md",
+    "scripts/check-structure.py",
+    "scripts/check-translationese.py",
+    "scripts/check_text.py"
+  ],
+  "sha256": {
+    "SKILL.md": "410d4d6acc9be83ae81f1c1de8b38750c28ab9d4e691738adc1baec0048750bb",
+    "references/ai_patterns.yaml": "a83936a6fe3d5e7a70ef5a329db3ff316b9e0c766d68892b4d0a6eef598ae510",
+    "references/article-rules.md": "52488ad72d60dca897da00dbbc8616854c1e41ced3df44b512af5c4c21865b22",
+    "references/novel-rules.md": "e52bd6b358ac9a6a4c5537101c4316b922d794a290d5d54ffedf5010c1fece59",
+    "references/research-notes.md": "477ead70e6492e5f1bfc8c84acab490914cc4a29485c87fe2d50894e37495a09",
+    "scripts/check-structure.py": "287fc3bbc8299bdadb1b9ad660b3c3b7ed6a030259b3398bb05bc23cc0b9a7ec",
+    "scripts/check-translationese.py": "09233c35e5f2e341f301265482a1a3e124dcd32d312102d86447f0c5bc0667bf",
+    "scripts/check_text.py": "49bd4c08048564fb99d5b7de6f385c871a7c96b4c7ccc1288925b6bf2ac21a2b"
+  }
+}

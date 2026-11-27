@@ -1,0 +1,21 @@
+{
+  "code": 0,
+  "data": {
+    "result": [
+      {
+        "book_id": "captured-001",
+        "book_name": "榜单样本甲",
+        "author": "作者甲",
+        "category": "玄幻",
+        "hot": 123456
+      },
+      {
+        "book_id": "captured-002",
+        "book_name": "榜单样本乙",
+        "author": "作者乙",
+        "category": "悬疑",
+        "hot": 98765
+      }
+    ]
+  }
+}

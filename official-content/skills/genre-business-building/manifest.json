@@ -1,0 +1,17 @@
+{
+  "id": "genre-business-building",
+  "type": "skill",
+  "name": "经营建设流",
+  "version": "1.0.0",
+  "description": "流派设定:经营建设流(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "04244345a8265be605fc8c96118601165b7c372e436fc0dc8cb62d9c6a881d8e"
+  }
+}

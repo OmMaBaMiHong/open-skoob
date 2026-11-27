@@ -1,0 +1,36 @@
+{
+  "name": "@skoob/web-research",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "scripts", "THIRD_PARTY_NOTICES.md"],
+  "scripts": {
+    "build": "rm -rf dist tsconfig.tsbuildinfo && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@oh-my-pi/pi-natives": "18.3.1",
+    "better-sqlite3": "12.11.1",
+    "cheerio": "1.0.0-rc.12",
+    "fast-xml-parser": "5.10.1",
+    "jszip": "3.10.1",
+    "mammoth": "1.12.2",
+    "puppeteer-core": "25.3.0",
+    "sharp": "0.35.4",
+    "yaml": "2.9.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.3",
+    "typescript": "5.9.3",
+    "vitest": "3.2.4"
+  }
+}

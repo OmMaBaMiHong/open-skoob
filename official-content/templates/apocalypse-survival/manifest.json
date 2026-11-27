@@ -1,0 +1,17 @@
+{
+  "id": "apocalypse-survival",
+  "type": "template",
+  "name": "Apocalypse Survival",
+  "version": "1.0.0",
+  "description": "流派模板：Apocalypse Survival",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "apocalypse-survival.md"
+  ],
+  "sha256": {
+    "apocalypse-survival.md": "7c3143cc978a512cb79af92e108095dc1952a1beb50bc08fc90019dc3c5d878b"
+  }
+}

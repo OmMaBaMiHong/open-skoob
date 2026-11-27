@@ -1,0 +1,17 @@
+{
+  "id": "urban-power",
+  "type": "template",
+  "name": "Urban Power",
+  "version": "1.0.0",
+  "description": "流派模板：Urban Power",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "urban-power.md"
+  ],
+  "sha256": {
+    "urban-power.md": "a404117d2e46adac9e870964c5069085a7654cddac6fc8cb246d8a22b5e3c362"
+  }
+}

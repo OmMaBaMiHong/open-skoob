@@ -1,0 +1,54 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "焚诀",
+  "version": "0.2.6",
+  "identifier": "com.skoob.desktop",
+  "build": {
+    "beforeBuildCommand": "node scripts/prepare-runtime.mjs",
+    "frontendDist": "bootstrap"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'",
+      "capabilities": []
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "externalBin": [
+      "binaries/node"
+    ],
+    "resources": {
+      "resources/": "resources/"
+    },
+    "icon": [
+      "../icons/32x32.png",
+      "../icons/128x128.png",
+      "../icons/128x128@2x.png",
+      "../icons/icon.icns",
+      "../icons/icon.ico"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "13.0",
+      "entitlements": "Entitlements.plist"
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "skoob"
+        ]
+      }
+    },
+    "updater": {
+      "endpoints": [
+        "https://skoob.cc/downloads/desktop/latest.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVBQzFGNzIyNUM5RThGOTkKUldTWmo1NWNJdmZCNmhpZWswQkFNNm41M0w4OFViWHNDdU5uT2g0d2FsUGI5aDZUSDRINlFDU0kK"
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "id": "wuxia-traditional",
+  "type": "template",
+  "name": "Wuxia Traditional",
+  "version": "1.0.0",
+  "description": "流派模板：Wuxia Traditional",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "wuxia-traditional.md"
+  ],
+  "sha256": {
+    "wuxia-traditional.md": "fa20cdb25b4b7e4a3f3a91863bff449e9ac268fbb225d97c026315a1b7e2bb3f"
+  }
+}

@@ -1,0 +1,107 @@
+/* OnboardingModal —— C 端接入引导（图标流程图版，只用设计 token）。 */
+.onb-overlay {
+  position: fixed; inset: 0; z-index: 400;
+  display: grid; place-items: center; padding: 20px;
+  background: rgba(0, 0, 0, .45); backdrop-filter: blur(3px);
+  animation: onb-in .18s ease;
+}
+@keyframes onb-in { from { opacity: 0; } to { opacity: 1; } }
+
+.onb-card {
+  width: min(460px, 100%);
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--radius-xl); padding: 26px 26px 16px; box-shadow: var(--shadow-xl);
+  text-align: center;
+}
+
+.onb-title { font-family: var(--font-serif); font-size: 22px; font-weight: 700; margin: 0 0 8px; }
+.onb-sub { font-size: 13px; line-height: 1.7; color: var(--muted); margin: 0 0 20px; }
+
+/* gate 壳（RequireLogin 全页）专用 */
+.onb-brand {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 13px; font-weight: 700; color: var(--accent); margin-bottom: 12px;
+}
+.onb-links { display: flex; align-items: center; gap: 10px; margin: 14px 0 12px; }
+.onb-link-item { font-size: 13px; color: var(--accent); text-decoration: none; }
+.onb-link-item:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* ── 图标流程图：节点 + 连线 ── */
+.onb-flow { display: flex; align-items: flex-start; margin: 4px 6px 20px; }
+.onb-node {
+  flex-shrink: 0; width: 92px;
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+}
+.onb-node-ic {
+  position: relative; width: 48px; height: 48px; border-radius: 999px;
+  display: grid; place-items: center;
+  border: 1.5px solid var(--line); background: var(--panel2); color: var(--faint);
+  transition: background .2s, border-color .2s, color .2s, box-shadow .2s;
+}
+.onb-node.is-active .onb-node-ic {
+  background: var(--accent); border-color: var(--accent); color: var(--on-accent);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+.onb-node.is-done .onb-node-ic {
+  background: var(--ok-soft); border-color: transparent; color: var(--ok);
+}
+.onb-node-check {
+  position: absolute; top: -3px; right: -3px; width: 17px; height: 17px;
+  border-radius: 999px; background: var(--ok); color: var(--on-ok);
+  display: grid; place-items: center; border: 2px solid var(--panel);
+}
+.onb-node-name { font-size: 13px; font-weight: 700; color: var(--faint); }
+.onb-node.is-active .onb-node-name { color: var(--accent); }
+.onb-node.is-done .onb-node-name { color: var(--ok); }
+.onb-node-state { font-size: 12px; color: var(--faint); }
+
+/* 连接线：左侧步骤完成即填充焚橙并带箭头 */
+.onb-link {
+  flex: 1; height: 2px; background: var(--line);
+  margin-top: 24px; position: relative; align-self: flex-start;
+}
+.onb-link.is-fill { background: var(--accent); }
+.onb-link.is-fill::after {
+  content: ""; position: absolute; right: -1px; top: -3px;
+  border-left: 6px solid var(--accent);
+  border-top: 4px solid transparent; border-bottom: 4px solid transparent;
+}
+
+/* ── 当前步骤的操作区 ── */
+.onb-action { display: flex; flex-direction: column; gap: 8px; }
+.onb-primary { width: 100%; font-size: 14px; }
+.onb-action-hint { font-size: 12px; line-height: 1.6; color: var(--muted); margin: 0; }
+
+.onb-keyrow { display: flex; gap: 8px; }
+.onb-input, select.onb-input {
+  flex: 1; min-width: 0; width: 100%; text-align: left;
+  border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--panel2); padding: 8px 12px; font-size: 13px; color: var(--text);
+  font-family: var(--font-sans);
+}
+.onb-input::placeholder { color: var(--faint); }
+.onb-input:focus { outline: none; border-color: var(--accent); }
+
+.onb-details { font-size: 12px; color: var(--muted); text-align: left; }
+.onb-details summary { cursor: pointer; color: var(--muted); padding: 2px 0; }
+.onb-details summary:hover { color: var(--text); }
+
+/* ── 会员旁路（金色） ── */
+.onb-member {
+  width: 100%; margin-top: 14px;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  border-color: rgba(161, 98, 7, .4); background: rgba(161, 98, 7, .08); color: var(--gold);
+  font-weight: 700;
+}
+.onb-member:hover { background: rgba(161, 98, 7, .14); }
+
+.onb-skip {
+  display: block; margin: 14px auto 0; background: none; border: none; cursor: pointer;
+  font-size: 12px; color: var(--faint); text-decoration: underline; text-underline-offset: 3px;
+}
+.onb-skip:hover { color: var(--muted); }
+
+@media (max-width: 768px) {
+  .onb-card { padding: 22px 16px 12px; }
+  .onb-node { width: 76px; }
+}

@@ -1,0 +1,145 @@
+import { BaseAgent } from "./base.js";
+import { unwrapWholeOutputFence } from "../utils/model-json.js";
+import type { LengthNormalizeMode, LengthSpec } from "../models/length-governance.js";
+import { countChapterLength, chooseNormalizeMode, isOutsideHardRange, isOutsideSoftRange, splitChapterAgentCards } from "../utils/length-metrics.js";
+
+export interface NormalizeLengthInput {
+  readonly chapterContent: string;
+  readonly lengthSpec: LengthSpec;
+  readonly chapterIntent?: string;
+  readonly reducedControlBlock?: string;
+}
+
+export interface NormalizeLengthOutput {
+  readonly normalizedContent: string;
+  readonly finalCount: number;
+  readonly applied: boolean;
+  readonly mode: LengthNormalizeMode;
+  readonly warning?: string;
+  readonly tokenUsage?: {
+    readonly promptTokens: number;
+    readonly completionTokens: number;
+    readonly totalTokens: number;
+  };
+}
+
+export class LengthNormalizerAgent extends BaseAgent {
+  get name(): string {
+    return "length-normalizer";
+  }
+
+  async normalizeChapter(input: NormalizeLengthInput): Promise<NormalizeLengthOutput> {
+    const { prose, agentCards } = splitChapterAgentCards(input.chapterContent);
+    const originalCount = countChapterLength(prose, input.lengthSpec.countingMode);
+    const mode = input.lengthSpec.normalizeMode === "none"
+      ? chooseNormalizeMode(originalCount, input.lengthSpec)
+      : input.lengthSpec.normalizeMode;
+
+    if (mode === "none") {
+      return {
+        normalizedContent: input.chapterContent,
+        finalCount: originalCount,
+        applied: false,
+        mode,
+      };
+    }
+
+    const systemPrompt = this.buildSystemPrompt(mode);
+    const userPrompt = this.buildUserPrompt({ ...input, chapterContent: prose }, originalCount, mode);
+    const response = await this.chat(
+      [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userPrompt },
+      ],
+      {
+        temperature: 0.2,
+      },
+    );
+
+    const normalizedProse = splitChapterAgentCards(this.sanitizeNormalizedContent(response.content, prose)).prose.trim() || prose;
+    const applied = normalizedProse !== prose;
+    const normalizedContent = applied
+      ? [normalizedProse, ...agentCards].join("\n\n")
+      : input.chapterContent;
+    const finalCount = countChapterLength(normalizedContent, input.lengthSpec.countingMode);
+    const warning = this.buildWarning(finalCount, input.lengthSpec);
+
+    return {
+      normalizedContent,
+      finalCount,
+      applied,
+      mode,
+      warning,
+      tokenUsage: response.usage,
+    };
+  }
+
+  private buildSystemPrompt(mode: LengthNormalizeMode): string {
+    const action = mode === "compress"
+      ? "compress"
+      : "expand";
+
+    return `你是一位章节长度修正器。你的任务是对章节正文做一次单次修正，只能执行一次，不得递归重写。
+
+修正目标：
+- ${action} 章节长度到给定目标区间
+- 作者明确篇幅要求优先；给定目标区间作为未明确篇幅时的默认值，冲突时按本次作者要求修订
+- 保留章节原有事实、关键钩子、角色名和必须保留的标记
+- 不要引入新的支线、未来揭示或额外总结
+- 不要在正文外输出任何解释`;
+  }
+
+  private buildUserPrompt(
+    input: NormalizeLengthInput,
+    originalCount: number,
+    mode: LengthNormalizeMode,
+  ): string {
+    const intentBlock = input.chapterIntent
+      ? `\n## Chapter Intent\n${input.chapterIntent}\n`
+      : "";
+    const controlBlock = input.reducedControlBlock
+      ? `\n## Reduced Control Block\n${input.reducedControlBlock}\n`
+      : "";
+
+    return `请对下面正文做一次${mode === "compress" ? "压缩" : "扩写"}修正。
+
+## Length Spec
+- Target: ${input.lengthSpec.target}
+- Soft Range: ${input.lengthSpec.softMin}-${input.lengthSpec.softMax}
+- Hard Range: ${input.lengthSpec.hardMin}-${input.lengthSpec.hardMax}
+- Counting Mode: ${input.lengthSpec.countingMode}
+
+## Current Count
+${originalCount}
+
+## Correction Rules
+- 只修正一次，不要递归
+- 保留正文中的关键标记、人物名、地点名和已有事实
+- 不要凭空新增子情节
+- 不要插入解释性总结或分析
+- 输出修正后的完整正文，不要加标签
+
+${intentBlock}${controlBlock}
+## Chapter Content
+${input.chapterContent}`;
+  }
+
+  private buildWarning(finalCount: number, lengthSpec: LengthSpec): string | undefined {
+    if (!isOutsideSoftRange(finalCount, lengthSpec)) {
+      return undefined;
+    }
+
+    if (isOutsideHardRange(finalCount, lengthSpec)) {
+      return `Final count ${finalCount} is outside the hard range ${lengthSpec.hardMin}-${lengthSpec.hardMax} after one normalization pass.`;
+    }
+
+    return `Final count ${finalCount} is outside the soft range ${lengthSpec.softMin}-${lengthSpec.softMax} after one normalization pass.`;
+  }
+
+  private sanitizeNormalizedContent(rawContent: string, fallbackContent: string): string {
+    const trimmed = rawContent.trim();
+    if (!trimmed) return fallbackContent;
+
+    return unwrapWholeOutputFence(trimmed) ?? trimmed;
+  }
+}

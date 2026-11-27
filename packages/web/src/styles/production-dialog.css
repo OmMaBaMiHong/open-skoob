@@ -1,0 +1,16 @@
+.production-field { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; font-size: 12px; color: var(--screenplay-muted); }
+.production-field input,
+.production-field textarea,
+.production-field select,
+.production-source-form select,
+.production-source-form input { width: 100%; min-width: 0; border: 1px solid var(--screenplay-line); border-radius: 8px; padding: 8px 10px; color: var(--screenplay-text); background: var(--screenplay-paper); }
+.production-field textarea { resize: vertical; line-height: 1.7; }
+.production-field :focus-visible,
+.production-source-form :focus-visible,
+.production-storyboard-card :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.production-dialog-backdrop { position: fixed; inset: 0; z-index: var(--z-modal); display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(33, 27, 22, .34); backdrop-filter: blur(5px); }
+.production-create-dialog { width: min(620px, 100%); max-height: min(90dvh, 900px); overflow: auto; padding: 22px; border: 1px solid var(--screenplay-line); border-radius: 18px; background: var(--screenplay-bg); box-shadow: var(--shadow-xl); }
+.production-create-dialog > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.production-create-dialog > header > div > span { color: var(--accent-deep); font-size: 11px; }
+.production-create-dialog h2 { margin: 4px 0; font: 500 20px/1.5 var(--font-serif); }
+.production-create-dialog > footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 19px; }

@@ -1,0 +1,17 @@
+{
+  "id": "creation-chapter-plan",
+  "type": "skill",
+  "name": "卷与循环规划",
+  "version": "1.0.0",
+  "description": "生成循环卷、章节目录、逐章摘要和当前章完整章纲。",
+  "author": "Skoob",
+  "category": "creation",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "f1a50ff66d005cc76cc97d31a85b2badd25e32b7657c02cc5655c2e3bafe1a49"
+  }
+}

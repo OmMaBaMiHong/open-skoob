@@ -1,0 +1,17 @@
+{
+  "id": "genre-kehuan-future",
+  "type": "skill",
+  "name": "科幻未来",
+  "version": "1.0.0",
+  "description": "流派设定:科幻未来(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "ef8b781c4f36c7872286e63189a520de1e12ab79fb3a5617be39dc088a30107f"
+  }
+}

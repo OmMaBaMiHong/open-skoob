@@ -1,0 +1,688 @@
+/* ════════════════════════════════════════════════════════════════════════
+   AB-v4 设计令牌 · 暖纸白(浅) / 暖炭黑(深) + 焚橙
+   ════════════════════════════════════════════════════════════════════════ */
+:root,
+[data-theme="light"] {
+  /* 2026-10-14 approved screenplay V5 surfaces */
+  --screenplay-bg: #f8f6f3;
+  --screenplay-paper: #fff;
+  --screenplay-glass: rgba(255,255,255,.78);
+  --screenplay-text: #29241f;
+  --screenplay-muted: #726960;
+  --screenplay-line: rgba(76,55,37,.10);
+  --screenplay-soft: #fff3ea;
+  --screenplay-well: #f6f2eb;
+  --screenplay-hover: #f4f0e9;
+  --screenplay-selected: #fff8f3;
+  --screenplay-selected-line: rgba(240,83,28,.4);
+  --screenplay-pending: #eee9e2;
+  --screenplay-shadow: 0 3px 16px rgba(55,39,24,.025);
+  /* 背景 */
+  --bg: #FAF7F2;
+  --panel: #FFFFFF;
+  --panel2: #F3EEE6;
+  /* 文字 */
+  --text: #211B16;
+  --muted: rgba(33, 27, 22, 0.64);
+  --faint: rgba(33, 27, 22, 0.40);
+  /* 边框 */
+  --line: rgba(33, 27, 22, 0.10);
+  --line2: rgba(33, 27, 22, 0.06);
+  /* 品牌:焚橙 */
+  --accent: #E8590C;
+  --accent-deep: #C2410C;
+  --accent-soft: rgba(232, 89, 12, 0.08);
+  /* 实底按钮上的文字色：亮色白字，暗色深字（橙底白字对比不够） */
+  --on-accent: #FFFFFF;
+  --on-ok: #FFFFFF;
+  --on-warn: #FFFFFF;
+  --on-gold: #FFFFFF;
+  /* 语义色 */
+  --ok: #15803D;
+  --ok-soft: rgba(21, 128, 61, 0.08);
+  --warn: #B45309;
+  --warn-soft: rgba(180, 83, 9, 0.08);
+  --gold: #A16207;
+  /* 书库作品类型文字 */
+  --library-kind-long: #205F96;
+  --library-kind-short: #176E5D;
+  --library-kind-screenplay: #6E4CA4;
+  --library-kind-production: #963C63;
+  --library-kind-deconstruction: #805913;
+  /* 阴影 */
+  --shadow: 0 1px 3px rgba(33, 27, 22, 0.06), 0 8px 24px rgba(33, 27, 22, 0.05);
+  --shadow-lg: 0 4px 16px rgba(33, 27, 22, 0.08), 0 12px 36px rgba(33, 27, 22, 0.06);
+  --shadow-xl: 0 8px 32px rgba(33, 27, 22, 0.10), 0 24px 64px rgba(33, 27, 22, 0.08);
+}
+
+[data-theme="dark"] {
+  --screenplay-bg: var(--bg);
+  --screenplay-paper: var(--panel);
+  --screenplay-glass: var(--panel);
+  --screenplay-text: var(--text);
+  --screenplay-muted: var(--muted);
+  --screenplay-line: var(--line);
+  --screenplay-soft: var(--accent-soft);
+  --screenplay-well: var(--panel2);
+  --screenplay-hover: var(--panel2);
+  --screenplay-selected: var(--accent-soft);
+  --screenplay-selected-line: var(--accent-deep);
+  --screenplay-pending: var(--line);
+  --screenplay-shadow: var(--shadow);
+
+  --bg: #131110;
+  --panel: #1B1917;
+  --panel2: #26221F;
+  --text: #F0EBE4;
+  --muted: rgba(240, 235, 228, 0.62);
+  --faint: rgba(240, 235, 228, 0.36);
+  --line: rgba(240, 235, 228, 0.09);
+  --line2: rgba(240, 235, 228, 0.05);
+  --accent: #F97316;
+  --accent-deep: #EA580C;
+  --accent-soft: rgba(249, 115, 22, 0.12);
+  --on-accent: #1A120B;
+  --on-ok: #131110;
+  --on-warn: #131110;
+  --on-gold: #131110;
+  --ok: #4ADE80;
+  --ok-soft: rgba(74, 222, 128, 0.09);
+  --warn: #FBBF24;
+  --warn-soft: rgba(251, 191, 36, 0.09);
+  --gold: #EAB308;
+  --library-kind-long: #8BC4FF;
+  --library-kind-short: #74D6B5;
+  --library-kind-screenplay: #C4ACF5;
+  --library-kind-production: #F0A7C0;
+  --library-kind-deconstruction: #E7C27A;
+  --shadow: 0 1px 3px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.25);
+  --shadow-lg: 0 4px 16px rgba(0, 0, 0, 0.35), 0 12px 36px rgba(0, 0, 0, 0.30);
+  --shadow-xl: 0 8px 32px rgba(0, 0, 0, 0.40), 0 24px 64px rgba(0, 0, 0, 0.35);
+}
+
+/* 字体 */
+:root {
+  --font-sans: "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-serif: "Noto Serif SC", "Songti SC", serif;
+  --font-mono: "JetBrains Mono", "Fira Code", monospace;
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-pill: 999px;
+  /* 字阶（docs/design-system.md §3.1）：全站仅此 7 档，下限 12px。 */
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-md: 14px;
+  --fs-lg: 15px;
+  --fs-xl: 18px;
+  --fs-2xl: 22px;
+  --fs-hero: 28px;
+  /* 层级（docs/design-system.md §8）：吸顶/浮层/抽屉/弹窗/全局提示。 */
+  --z-sticky: 100;
+  --z-dropdown: 200;
+  --z-drawer: 300;
+  --z-modal: 400;
+  --z-toast: 500;
+}
+
+/* 语义色补齐（docs/design-system.md §2.2）：危险 / 中性提示。 */
+:root,
+[data-theme="light"] {
+  --danger: #B42318;
+  --danger-soft: rgba(180, 35, 24, 0.08);
+  --on-danger: #FFFFFF;
+  --info: #0E74B4;
+  --info-soft: rgba(14, 116, 180, 0.08);
+  --graph-author: #6685A5;
+  --graph-book: #A85D50;
+  --graph-genre: #198568;
+  --graph-setting: #8A6D3F;
+  --graph-link: rgba(120, 113, 108, 0.25);
+  --graph-link-muted: rgba(120, 113, 108, 0.06);
+  --graph-link-highlight: rgba(232, 89, 12, 0.9);
+  /* 实体类型色板（novel-graph，规范 §2.4）：kind → 语义色，TS 侧绘制时经 cssToken() 读取。 */
+  --graph-character: #E8590C; /* 角色=焚橙(品牌主色) */
+  --graph-location: #14946E; /* 地点=青绿 */
+  --graph-event: #0E74B4; /* 事件=语义蓝(非默认蓝) */
+  --graph-organization: #685339; /* 势力=墨褐 */
+  --graph-item: #A16207; /* 器物=赭金 */
+  --graph-concept: #78716C; /* 概念=暖灰 */
+  --graph-creature: #B42318; /* 生灵=深红 */
+  --graph-ability: #F28C45; /* 能力=亮橙 */
+  --graph-rule: #57534E; /* 规则=深暖灰 */
+  --graph-faction: #0C6B4E; /* 阵营=深青绿 */
+  /* 知识库层标签色（天王引擎跨库视图；Setting/Genre/Author 共用上方既有令牌）。 */
+  --graph-agent-template: #E2856B;
+  --graph-skill: #C08A2D;
+  --graph-source-book: #C97B6B;
+  --graph-book-shelf: #A8A29E;
+  /* 连接度分档色：暖灰 → 纸白 → 淡青绿 → 青绿 → 赭金 → 焚橙 → 深红，鲜艳度递增。 */
+  --graph-degree-1: #A8A29E; /* 暖灰(孤立,最弱) */
+  --graph-degree-2: #EAE2D8; /* 纸白 */
+  --graph-degree-3: #8FC7B0; /* 淡青绿 */
+  --graph-degree-4: #14946E; /* 青绿 */
+  --graph-degree-5: #C08A2D; /* 赭金 */
+  --graph-degree-6: #E8590C; /* 焚橙(品牌,次强) */
+  --graph-degree-7: #B42318; /* 深红(最强) */
+  /* 画布节点描边：浅色环，两套主题都保持浅色（暗色不另设值，沿用 :root）。 */
+  --graph-node-stroke: #FFFFFF;
+}
+[data-theme="dark"] {
+  --danger: #F87171;
+  --danger-soft: rgba(248, 113, 113, 0.10);
+  --on-danger: #131110;
+  --info: #7DD3FC;
+  --info-soft: rgba(125, 211, 252, 0.10);
+  --graph-author: #9FC5E3;
+  --graph-book: #E59A8B;
+  --graph-genre: #66D6BB;
+  --graph-setting: #D7C49E;
+  --graph-link: rgba(168, 162, 158, 0.28);
+  --graph-link-muted: rgba(168, 162, 158, 0.06);
+  --graph-link-highlight: rgba(249, 115, 22, 0.9);
+  /* 实体类型色板（novel-graph）：暗色按既有暗色块规律提亮同色相（参考 --graph-author 两套主题的差）。 */
+  --graph-character: #F97316;
+  --graph-location: #66D6BB;
+  --graph-event: #7DD3FC;
+  --graph-organization: #BFA78A;
+  --graph-item: #EAB308;
+  --graph-concept: #C2BDB7;
+  --graph-creature: #F87171;
+  --graph-ability: #F8B078;
+  --graph-rule: #A5A19B;
+  --graph-faction: #45C4A6;
+  --graph-agent-template: #F2AC96;
+  --graph-skill: #DBA84E;
+  --graph-source-book: #E9A897;
+  --graph-book-shelf: #CAC5BF;
+  --graph-degree-1: #CAC5BF;
+  --graph-degree-2: #F0E8DD;
+  --graph-degree-3: #A5DFC9;
+  --graph-degree-4: #66D6BB;
+  --graph-degree-5: #DBA84E;
+  --graph-degree-6: #F97316;
+  --graph-degree-7: #F87171;
+}
+
+/*
+ * 触控最小尺寸。
+ *
+ * ── 这个数为什么是写死的 ──
+ *
+ * 它不是布局尺寸，是**人手的物理常量**：成年人指尖接触面约 8–10mm，
+ * 换算过来就是 44px 左右。屏幕再大再小、横屏竖屏，手指都是那么粗。
+ * 布局要自适应，这个不用——按比例缩放反而会在小屏上把它缩到点不中。
+ *
+ * 用法是 `min-height`，不是 `height`：它是**下限**，内容多了照样长高。
+ * 而且只在 `pointer: coarse`（手指操作的设备）下生效——鼠标能点中 24px 的
+ * 东西，桌面上一律套 44px 会让界面变得又空又笨。
+ */
+:root {
+  --tap: 44px;
+  /* 密集列表里放宽一档：一屏要放下更多条目时，40 也还点得住。 */
+  --tap-dense: 40px;
+}
+
+/* r8.5 首页批准稿的局部尺寸与强调色，不改变工作台正文阶梯。 */
+.ch-home {
+  --fs-home-hero: clamp(34px, 4.8vw, 54px);
+  --fs-home-input: 17px;
+  --home-gradient-end: #F5A623;
+  --shadow-home-composer: 0 4px 10px rgba(0, 0, 0, .04), 0 18px 50px rgba(0, 0, 0, .07);
+}
+
+/* 工作台顶栏角色图标（2026-09-23 燎原开关/剧场入口改版）：
+   小火人 = logo「吃书的火花」原色；脸谱三色；说明浮层墨底。两套主题共用自己的品牌色。 */
+:root {
+  --brand-flame: #ED5A2B;
+  --brand-ink: #302923;
+  --brand-paper: #FAF7F0;
+  --spark-gold: #FDBA4D;
+  --mask-red: #C23B2A;
+  --mask-blue: #2F5FA3;
+  --mask-gold: #C99235;
+  --wb-tip-bg: #2A211A;
+  --wb-tip-text: #F5EFE6;
+  --wb-tip-title: #F7C97B;
+}
+
+/* 分享海报固定调色板：有意不随应用明暗主题变化；导出时会解析并内联。 */
+:root {
+  --share-poster-paper: #faf7f2;
+  --share-poster-ink: #211b16;
+  --share-poster-orange: #b94408;
+  --share-poster-soft: #ede7dd;
+  --share-poster-dark: #171613;
+  --share-poster-dim: #655d54;
+  --share-poster-on-dark: #f6efe5;
+  --share-poster-muted-dark: #c1b4a5;
+  --share-poster-green: #819d89;
+  --share-poster-focus: #f29860;
+  --share-poster-edge: #958575;
+  --share-poster-line: rgba(33,27,22,.18);
+}
+
+/* 二维码固定墨/纸色：扫码识别依赖「深码浅底」，不随应用明暗主题反转（照 --share-poster-* 先例）。 */
+:root {
+  --qr-paper: #FFFFFF;
+  --qr-ink: #211B16;
+}
+
+/* 兜底海报书名金字（BookCover 叠印层）：压在底部暗场渐变上的宋体金字，海报不随主题反转。 */
+:root {
+  --cover-fallback-title: #F7E7BD;
+}
+
+/* Approved work sharing templates A/B/C — 2026-09-27. */
+
+.work-share-page{--paper:#faf7f2;--ink:#211b16;--orange:#e8590c;--orange-deep:#b94408;--soft:#ede7dd;--dark:#171613;--dim:#655d54;--line:rgba(33,27,22,.15);--on-dark:#f6efe5;--muted-dark:#c1b4a5;--green:#607d68;--edge:#958575;--serif:'Songti SC','STSong','Noto Serif SC',serif;--sans:'PingFang SC','Microsoft YaHei',sans-serif;--shadow:0 28px 55px rgba(33,27,22,.18);--nav-h:72px;--z-nav:20;--z-sticky:10}.work-share-page{--nav-h:64px}.work-share-page{--fs-share-clamp-44px-5vw-72px:clamp(44px,5vw,72px);--fs-share-clamp-28px-3vw-42px:clamp(28px,3vw,42px);--fs-share-18px:18px;--fs-share-12px:12px;--fs-share-22px:22px;--fs-share-13px:13px;--fs-share-14px:14px;--fs-share--74em:.74em;--fs-share-16px:16px;--fs-share-15px:15px;--radius-share-2px-8px-8px-2px:2px 8px 8px 2px;--fs-share-26px:26px;--fs-share-36px:36px;--radius-share-4px:4px;--fs-share-30px:30px;--fs-share-32px:32px;--fs-share-24px:24px;--fs-share-58px:58px;--fs-share--7em:.7em;--fs-share-72px:72px;--fs-share--58em:.58em;--fs-share-20px:20px;--fs-share-40px:40px;--fs-share-28px:28px;--fs-share-44px:44px;--fs-share--65em:.65em}
+
+.work-share-page { --fs-share-42px:42px; --z-share-scene:-2; }
+
+.work-share-page { --nav-h:72px; --fs-share-name:clamp(28px, calc(200px / var(--share-name-length, 2)), 80px); }
+@media(max-width:768px){.work-share-page { --nav-h:64px; --fs-share-name:clamp(22px, calc(100px / var(--share-name-length, 2)), 36px); }}
+
+/* 工作台角色/分类识别色（2026-09-30 UI 守门收编）：与后端 AGENT_TYPE_DEFS 九类
+   一一对应的固定识别色，浅暗主题共用——配对的 rgba 软底写死在同族样式里，
+   故前景不随主题反转（反转会产生前景/底色不同调的漂移）。 */
+:root {
+  --wb-cat-faction: #685339;    /* 门派/上级：暖褐 */
+  --wb-cat-ally: #14946E;       /* 友方：青绿 */
+  --wb-cat-media: #0E74B4;      /* 媒体：语义蓝 */
+  --wb-cat-specialist: #BE780A; /* 专门：赭金 */
+  --wb-cat-side: #5A6E82;       /* 配角：灰蓝 */
+  --wb-cat-public: #78828F;     /* 公开：中性灰蓝 */
+}
+
+/* 图片上黑色蒙层里的文字（封面状态角标/封面蒙层）：蒙层恒暗，文字恒浅。 */
+:root {
+  --on-scrim: #FFFFFF;
+}
+
+/* QR 码底色：恒白，保证任何主题下可扫描。 */
+:root {
+  --qr-bg: #ffffff;
+}
+
+/* 官网内容色。首屏人脸墙和火焰仍是暗色舞台，不跟这两套走。
+   浅色是默认；.dark 由 SiteHomePage 按主题加上。site-home.css 会再覆盖一层。 */
+.nova-runtime {
+  --nova-bg: #FAF7F2;
+  --nova-text: #211B16;
+  --nova-accent-2: #15803D;
+  --nova-hero-ink: #F7F1E8;
+  --nova-code-bg: #1B1917;
+  --nova-code-ink: #EDE6DA;
+  --nova-footer-bg: #F3EEE6;
+  --nova-on-accent: #FFFFFF;
+  --nova-relay-cyan: #0E7490;
+  /* 暖纸·焚光背景带：engines→showcase→pricing 首尾同色衔接成连续渐变，
+     docs 深墨对比带与页脚从带尾续到最深处（两主题同一条衔接链）。 */
+  --nova-band-engines: linear-gradient(180deg, rgba(247, 242, 235, 0) 0%, #F7F2EB 200px, #F1E9DA 100%);
+  --nova-band-showcase: linear-gradient(180deg, #F1E9DA 0%, #F8F3EC 22%, #F8F3EC 74%, #EFE5D3 100%);
+  --nova-band-pricing-glow: radial-gradient(640px 300px at 50% 24%, rgba(232, 89, 12, 0.055), transparent 72%);
+  --nova-band-pricing: linear-gradient(180deg, #EFE5D3 0%, #FAF6EF 32%, #FAF6EF 100%);
+  --nova-band-docs: linear-gradient(180deg, #1A1410 0%, #251C13 52%, #191309 100%);
+  --nova-band-footer: linear-gradient(180deg, #191309 0%, #100C08 100%);
+  /* 深带/页脚就地翻浅的文字三件套（子元素标题/引导/链接全走这三档）。 */
+  --nova-band-ink: #F0EBE4;
+  /* 首屏文案焰色渐变与显示字号（uI 守门字阶不覆盖 display 型大字，走令牌豁免）。 */
+  --nova-grad-hero-title: linear-gradient(96deg, #FFF3E2 0%, #FFC890 32%, #FF8A3D 58%, #FF5D1F 82%, #FFA14E 100%);
+  --nova-grad-hero-char: linear-gradient(178deg, #FFF3E2 8%, #FFC890 40%, #FF8A3D 72%, #FF5D1F 100%);
+  --fs-hero-title: clamp(40px, 4.6vw, 58px);
+  --fs-hero-sub: 17px;
+  --nova-band-ink-muted: rgba(240, 235, 228, 0.62);
+  --nova-band-line: rgba(240, 235, 228, 0.1);
+}
+.nova-runtime.dark {
+  --nova-bg: #131110;
+  --nova-text: #F0EBE4;
+  --nova-accent-2: #4ADE80;
+  --nova-hero-ink: #F7F1E8;
+  --nova-code-bg: #0c0c0f;
+  --nova-code-ink: #d1d5db;
+  --nova-footer-bg: #0E0D0C;
+  --nova-on-accent: #1A120B;
+  --nova-relay-cyan: #22d3ee;
+  --nova-band-engines: linear-gradient(180deg, rgba(22, 19, 17, 0) 0%, #161311 200px, #120F0B 100%);
+  --nova-band-showcase: linear-gradient(180deg, #120F0B 0%, #171310 24%, #171310 72%, #110E0B 100%);
+  --nova-band-pricing-glow: radial-gradient(640px 300px at 50% 24%, rgba(251, 146, 60, 0.05), transparent 72%);
+  --nova-band-pricing: linear-gradient(180deg, #110E0B 0%, #171210 32%, #171210 100%);
+  --nova-band-docs: linear-gradient(180deg, #1A1410 0%, #251C13 52%, #191309 100%);
+  --nova-band-footer: linear-gradient(180deg, #191309 0%, #0D0A07 100%);
+}
+
+/* 产品插画（官网引擎与定价之间的产品演示窗）固定调色板：暗窗铬 + 暖纸画布。
+   同为固定舞台色，不随主题变化；近似色已归并（四阶窗铬灰 / 三阶纸面文字 / 六阶纸褐梯）。 */
+:root {
+  --nova-stage: #090a0c;        /* 演示区外底 */
+  --nova-win: #121315;          /* 窗体底 */
+  --nova-side: #141517;         /* 左栏底 */
+  --nova-tabbar: #161719;       /* 页签条底 */
+  --nova-context: #17181b;      /* 右栏底 */
+  --nova-titlebar: #191a1d;     /* 标题栏底 */
+  --nova-card: #202125;         /* 暗侧卡片底 */
+  --nova-win-line: #343336;     /* 窗体描边 */
+  --nova-hairline: rgba(255, 255, 255, 0.10);  /* 暗侧发丝线（原 0b/12/14/17 四档归一） */
+  --nova-shadow-deep: rgba(0, 0, 0, 0.7);
+  --nova-shadow-soft: rgba(0, 0, 0, 0.07);
+  --nova-ink: #a5a3a3;          /* 暗侧正文灰 */
+  --nova-ink-hi: #dedce0;       /* 暗侧亮字 */
+  --nova-ink-dim: #818187;      /* 暗侧弱字（原 74~96 九档归一） */
+  --nova-white: #ffffff;
+  --nova-card-glass: rgba(255, 255, 255, 0.78); /* 纸面半透明卡底（原 ff fc/f8/f6 归一） */
+  --nova-accent: #f28c45;
+  --nova-accent-text: #f6ab77;
+  --nova-accent-wash: rgba(242, 140, 69, 0.08);
+  --nova-dot: #b57354;          /* 窗控点（暖） */
+  --nova-ok: #719d8a;           /* 暗侧完成绿 */
+  --nova-sage: #8a9e88;         /* 重写块灰绿 */
+  --nova-gold: #d4a17c;         /* 暗侧暖金图标 */
+  --nova-gold-soft: #dbac86;    /* 暗侧暖金文字 */
+  --nova-paper: #f4f0e9;        /* 画布纸底 */
+  --nova-paper-ink: #362f28;    /* 纸面标题墨 */
+  --nova-paper-body: #5a5047;   /* 纸面正文 */
+  --nova-paper-deep: #665442;   /* 纸面强调（原 6a/6d/7c 五档归一） */
+  --nova-paper-label: #8a8178;  /* 纸面标签（原 89~9b 六档归一） */
+  --nova-paper-faint: #9d8c7c;  /* 纸面浅签（原 95~a4 九档归一） */
+  --nova-paper-hairline: rgba(64, 48, 32, 0.10); /* 纸面发丝线（原 10/14/15 三档归一） */
+  --nova-paper-accent-deep: #7f4323; /* 纸面深橙（选中态文字） */
+  --nova-tan-stroke: #c3b198;   /* 纸褐描边 */
+  --nova-tan-line: #d9c8b5;     /* 纸褐分隔线（原 c8~df 六档归一） */
+  --nova-tan-fill: #ece0cf;     /* 纸褐浅底 */
+  --nova-tan-bar: rgba(198, 148, 102, 0.5); /* 章节柱状图底色 */
+  --nova-tan-deep: #a9794d;     /* 纸褐深 accent（原 9a~b5 五档归一） */
+  --nova-mark-bg: #ecd5ad;      /* 润色高亮底 */
+}
+
+/* 文档中心 skd 固定调色板：浅/暗两套由 .skd-dark 类切换（SiteDocsPage 控制），
+   不随 data-theme 反转，故不能映射到会随主题变化的 --panel/--text 等根令牌。 */
+.skd-root {
+  --skd-surface: #FFFFFF;
+  --skd-ink: #211B16;
+  --skd-pre-bg: #26221F;
+  --skd-pre-ink: #EDE6DA;
+}
+.skd-root.skd-dark {
+  --skd-bg: #131110;
+  --skd-surface: #1B1917;
+  --skd-surface-2: #26221F;
+  --skd-ink: #F0EBE4;
+  --skd-pre-bg: #0D0C0B;
+  --skd-pre-ink: #D8D2C8;
+}
+
+/* DeAi 检测报告（独立导出的单文件 HTML）：固定浅色版式，有意不随应用明暗主题
+   变化（同 --share-poster-* 先例）。颜色唯一事实源仍是这里——生成报告时经
+   cssToken() 读取真值内联进导出 HTML；档位色（人工绿/疑似琥珀/AI 红）
+   复用随主题的 --ok/--warn/--danger。 */
+:root {
+  --report-ink: #292524; /* 正文墨色 */
+  --report-ink-soft: #57534e; /* 引文深灰 / 兜底档位色 */
+  --report-muted: #78716c; /* 次要文字 */
+  --report-faint: #a8a29e; /* 页脚最浅文字 */
+  --report-line: #e7e5e4; /* 主分隔线/卡片描边 */
+  --report-line-soft: #f0efee; /* 表格线/虚线分隔 */
+  --report-soft: #fafaf9; /* 检测原文底色 */
+  --report-ok-soft: #f0fdf4; /* 通过态底色 */
+  --report-ok-line: #bbf7d0; /* 通过态描边 */
+  --report-warn-line: #fde68a; /* 证据标签描边 */
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   UI 守门清零（2026-09-30）补录：业务文件里的固定色统一收进这里。
+   以下均为内容/画布/装饰固定色，不随应用明暗主题变化（同 --share-poster-* 先例）。
+   ════════════════════════════════════════════════════════════════════════ */
+
+/* 天衍图谱节点权重分档色（LiveGraph）：灰→纸白→淡青→青绿→赭金→焚橙→深红，
+   越重越鲜艳；数值取自老前端 novel-graph 的 DEGREE_COLOR_STEPS。 */
+:root {
+  --graph-weight-0: #A8A29E;
+  --graph-weight-1: #EAE2D8;
+  --graph-weight-2: #8FC7B0;
+  --graph-weight-3: #14946E;
+  --graph-weight-4: #C08A2D;
+  --graph-weight-5: #E8590C;
+  --graph-weight-6: #B42318;
+}
+
+/* 热榜题材轨道占位渐变（HotboardPanel 无封面兜底）：每题材一对 [亮, 深] 端色。 */
+:root {
+  --hotboard-track-1: #E8590C;  --hotboard-track-1-deep: #C2410C;
+  --hotboard-track-2: #685339;  --hotboard-track-2-deep: #46392A;
+  --hotboard-track-3: #14946E;  --hotboard-track-3-deep: #0C6B4E;
+  --hotboard-track-4: #A16207;  --hotboard-track-4-deep: #7A4A05;
+  --hotboard-track-5: #78716C;  --hotboard-track-5-deep: #57534E;
+}
+
+/* 仿真剧场角色头像固定色（AvatarArt SVG）：肤色 / 肤色阴影 / 墨线 / 古铜金。 */
+:root {
+  --sim-avatar-skin: #F1D6BD;
+  --sim-avatar-skin-shade: #DCB694;
+  --sim-avatar-ink: #2B2320;
+  --sim-avatar-metal: #C3922F;
+}
+
+/* 官网首页（SiteHomePage）：方块墙画布衬底/描边 + 四大引擎卡强调色。
+   画布经 cssToken() 在运行时读取，故必须挂在 :root 上。 */
+:root {
+  --home-wall-bg: #090a0d;
+  --home-wall-face-dark: #11141a;
+  --home-wall-highlight-dark: #252a33;
+  --home-wall-edge: #596474;
+  --home-wall-glyph-dark: #64d98b;
+  --home-wall-glyph-glow-dark: #287044;
+  --home-wall-glyph-stroke-dark: #07110b;
+  --workspace-wall-veil-dark: rgba(9,10,13,.28);
+  --workspace-wall-veil-soft-dark: rgba(9,10,13,.08);
+  --workspace-fire-opacity-dark: 1;
+  /* 浅色保留官网动态方块与流体火焰，块面改白，暖色由火焰和少量视频染色承担。 */
+  --home-wall-bg-light: #fafaf8;
+  --home-wall-face-light: #f7f7f4;
+  --home-wall-tint-light: #f9dabf;
+  --home-wall-edge-light: #b4afa6;
+  --home-wall-glyph-light: #948577;
+  --home-wall-glyph-glow-light: #d9b69a;
+  --nova-engine-flame: #FB923C;
+  --nova-engine-gold: #E8C77B;
+  --nova-engine-teal: #7DD3C8;
+  --nova-engine-iris: #B3BEFC;
+}
+
+/* 封面书名排版默认字色（CoverStudio → CoverTypography.color）：该值作为数据
+   传给后端生图与 <input type="color">，必须是真实色值，运行时经 cssToken() 读取。 */
+:root {
+  --cover-type-ink: #ffffff;
+}
+
+/* 公告横幅固定品牌色，浅深主题一致。 */
+:root { --announcement-bg: #d2ff5e; --on-announcement: #101400; }
+
+/* Native client B writing desk. Scoped so the public site's theme remains independent. */
+.app-layout[data-ui-shell="desktop"],
+body:has(.app-layout[data-ui-shell="desktop"]) :is(.composer-flyout,.sim-engine-menu,.desk-template-detail,.hb-case--desktop) {
+  --font-sans: 'Skoob Interface', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-serif: 'Skoob Display', 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+  --workspace-serif: var(--font-serif);
+  --workspace-paper: #faf9f7;
+  --workspace-solid: #ffffff;
+  --workspace-glass: rgba(255,255,255,.72);
+  --workspace-ink: #252523;
+  --workspace-muted: #64728a;
+  --workspace-line: rgba(126,112,102,.14);
+  --workspace-orange: #c7430a;
+  --workspace-brand: #ff4c09; --workspace-link: #263960;
+  --workspace-soft: #fff2e9;
+  --workspace-shadow: rgba(61,48,39,.055);
+  --text: var(--workspace-ink); --muted: var(--workspace-muted);
+  --panel: var(--workspace-solid); --panel2: var(--workspace-soft); --line: var(--workspace-line);
+  --accent: #f3530a; --accent-deep: #d94306; --on-accent: #ffffff;
+  --radius-sm: 10px; --fs-sm: 15px;
+  font-family: var(--font-sans);
+}
+[data-theme="dark"] .app-layout[data-ui-shell="desktop"],
+[data-theme="dark"] body:has(.app-layout[data-ui-shell="desktop"]) :is(.composer-flyout,.sim-engine-menu,.desk-template-detail,.hb-case--desktop) {
+  --workspace-paper: #211e1b; --workspace-solid: #2d2824; --workspace-glass: rgba(45,40,36,.82);
+  --workspace-ink: #f6f0e9; --workspace-muted: #b8ada5; --workspace-line: rgba(224,206,189,.18);
+  --workspace-orange: #ffad7c; --workspace-brand: #ff9659; --workspace-link: #c2d2f0; --workspace-soft: #403025; --workspace-shadow: rgba(0,0,0,.14);
+  --accent: #ff9659; --accent-deep: #ffad7c; --on-accent: #211e1b;
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+   液态玻璃（html[data-ui="liquid"]）。
+   规范与设计板：原 design/candidate-styles/liquid-system-20261005/（已删，归档提交 acdaaeae1 可恢复；令牌照旧生效）。
+   组件怎么吃这些令牌见 styles/liquid-glass.css。五条规则：
+   材质分四层 · 控件是胶囊 · 图标同笔画 · 字重三档 · 强调色只给动作。
+   ════════════════════════════════════════════════════════════════════════ */
+:root[data-ui="liquid"] {
+  /* 文字三级：实色而不是透明黑，对比度在任何玻璃上都可预期 */
+  --text: #1A1410;      /* 白底 18.2:1 */
+  --muted: #6B625C;     /* 白底 5.95:1 */
+  --faint: #9C948E;     /* 2.98:1，只给占位符与禁用 */
+  --line: rgba(26, 20, 16, 0.08);
+  --line2: rgba(26, 20, 16, 0.05);
+  --bg: #FBF7F4;
+  --panel: rgba(255, 255, 255, 0.62);
+  --panel2: rgba(26, 20, 16, 0.045);
+
+  /* 焰色：#F0531C 只做填充；文字、选中图标用 accent-deep（白底 5.18:1） */
+  --accent: #F0531C;
+  --accent-deep: #C2410C;
+  --accent-soft: rgba(240, 83, 28, 0.10);
+  --accent-line: rgba(240, 83, 28, 0.34);
+  --on-accent: #FFFFFF;
+  --danger: #D92D20;
+  --lg-active-ink: var(--accent-deep);
+
+  /* 圆角四档：控件胶囊 / 内层 12 / 卡片 24 / 弹窗 28。内层 = 外层 − 内边距 */
+  --radius-sm: 12px;
+  --radius: 16px;
+  --radius-lg: 24px;
+  --radius-xl: 28px;
+  --ui-r-ctl: 999px;
+
+  /* 字：PingFang 只取 400/500/600 三个字面，见 liquid-glass.css 的 Skoob UI */
+  --font-sans: "Skoob UI", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --fs-home-hero: clamp(32px, 4vw, 44px);
+
+  /* 光场 */
+  --lg-base: #FBF7F4;
+  --lg-glow-1: rgba(255, 122, 66, 0.50);
+  --lg-glow-2: rgba(255, 190, 110, 0.48);
+  --lg-glow-3: rgba(255, 128, 170, 0.34);
+  --lg-glow-4: rgba(84, 200, 190, 0.38);
+  --lg-glow-5: rgba(150, 178, 255, 0.30);
+
+  /* 材质四层 */
+  --ui-well: rgba(26, 20, 16, 0.045);
+  --ui-well-edge: inset 0 1px 2px rgba(48, 28, 16, 0.08), inset 0 0 0 1px rgba(26, 20, 16, 0.04);
+  --lg-fill: linear-gradient(160deg, rgba(255, 255, 255, 0.74), rgba(255, 255, 255, 0.50));
+  --lg-blur: blur(20px) saturate(1.6);
+  --lg-blur-soft: blur(14px) saturate(1.5);
+  --lg-rim: rgba(255, 255, 255, 0.85);
+  --lg-edge: inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 0 0 1px rgba(255, 255, 255, 0.55);
+  --lg-drop: 0 1px 2px rgba(48, 28, 16, 0.05), 0 12px 32px -12px rgba(48, 28, 16, 0.16);
+  --lg-drop-hover: 0 2px 4px rgba(48, 28, 16, 0.06), 0 18px 40px -14px rgba(48, 28, 16, 0.22);
+  --lg-fill-strong: linear-gradient(rgba(255, 255, 255, 0.84), rgba(255, 255, 255, 0.84));
+  --lg-blur-float: blur(28px) saturate(1.8);
+  --lg-drop-float: 0 2px 6px rgba(48, 28, 16, 0.06), 0 18px 48px -16px rgba(48, 28, 16, 0.24);
+  --lg-fill-modal: linear-gradient(rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.92));
+  --lg-drop-modal: 0 2px 6px rgba(48, 28, 16, 0.06), 0 32px 80px -24px rgba(48, 28, 16, 0.36);
+  --shadow: var(--lg-edge), var(--lg-drop);
+  --shadow-lg: var(--lg-edge), var(--lg-drop-hover);
+  --shadow-xl: var(--lg-edge), var(--lg-drop-float);
+
+  /* 按钮四变体 */
+  --ui-primary-fill: linear-gradient(180deg, #F7743A 0%, #EC5B22 46%, #C93B0A 100%);
+  --ui-primary-edge: inset 0 1px 0 rgba(255, 255, 255, 0.42), inset 0 -1px 0 rgba(110, 24, 0, 0.22), 0 1px 2px rgba(160, 40, 0, 0.20), 0 8px 20px -8px rgba(236, 91, 34, 0.60);
+  --ui-primary-edge-hover: inset 0 1px 0 rgba(255, 255, 255, 0.5), inset 0 -1px 0 rgba(110, 24, 0, 0.22), 0 2px 4px rgba(160, 40, 0, 0.20), 0 12px 28px -8px rgba(236, 91, 34, 0.70);
+  --ui-primary-edge-press: inset 0 2px 6px rgba(110, 24, 0, 0.35), 0 1px 2px rgba(160, 40, 0, 0.20);
+  --ui-glass: rgba(255, 255, 255, 0.64);
+  --ui-glass-hover: rgba(255, 255, 255, 0.86);
+  --ui-glass-edge: inset 0 1px 0 #FFFFFF, 0 0 0 1px rgba(26, 20, 16, 0.07), 0 1px 2px rgba(48, 28, 16, 0.06), 0 4px 12px -4px rgba(48, 28, 16, 0.12);
+  --ui-plain-hover: rgba(26, 20, 16, 0.05);
+  --ui-plain-press: rgba(26, 20, 16, 0.08);
+  --ui-disabled-bg: rgba(26, 20, 16, 0.05);
+  --ui-pearl: linear-gradient(180deg, #FFFFFF, rgba(255, 255, 255, 0.86));
+  --ui-pearl-edge: inset 0 1px 0 #FFFFFF, 0 0 0 1px rgba(26, 20, 16, 0.05), 0 2px 6px rgba(48, 28, 16, 0.10), 0 8px 18px -8px rgba(48, 28, 16, 0.20);
+  --ui-chip: rgba(255, 255, 255, 0.56);
+  --ui-chip-line: rgba(26, 20, 16, 0.07);
+
+  /* 动作 */
+  --ui-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ui-ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ui-ease-thumb: cubic-bezier(0.3, 1.3, 0.5, 1);
+}
+
+:root[data-ui="liquid"][data-theme="dark"] {
+  --text: #F4EFEA;
+  --muted: #B5ACA5;
+  --faint: #7D756F;
+  --line: rgba(255, 255, 255, 0.10);
+  --line2: rgba(255, 255, 255, 0.06);
+  --bg: #15121A;
+  --panel: rgba(255, 255, 255, 0.08);
+  --panel2: rgba(255, 255, 255, 0.05);
+  --accent: #FF7438;
+  --accent-deep: #FFA274;
+  --accent-soft: rgba(255, 116, 56, 0.16);
+  --accent-line: rgba(255, 116, 56, 0.40);
+  --danger: #FF6B5E;
+
+  --lg-base: #0D0B10;
+  --lg-glow-1: rgba(255, 106, 43, 0.30);
+  --lg-glow-2: rgba(255, 170, 90, 0.16);
+  --lg-glow-3: rgba(214, 92, 160, 0.20);
+  --lg-glow-4: rgba(40, 170, 160, 0.20);
+  --lg-glow-5: rgba(96, 120, 255, 0.16);
+
+  --ui-well: rgba(0, 0, 0, 0.24);
+  --ui-well-edge: inset 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+  --lg-fill: linear-gradient(160deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.05));
+  --lg-rim: rgba(255, 255, 255, 0.14);
+  --lg-edge: inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --lg-drop: 0 1px 2px rgba(0, 0, 0, 0.35), 0 16px 36px -14px rgba(0, 0, 0, 0.6);
+  --lg-drop-hover: 0 2px 4px rgba(0, 0, 0, 0.4), 0 24px 52px -16px rgba(0, 0, 0, 0.7);
+  --lg-fill-strong: linear-gradient(rgba(36, 31, 42, 0.88), rgba(36, 31, 42, 0.88));
+  --lg-drop-float: 0 2px 6px rgba(0, 0, 0, 0.45), 0 30px 80px -20px rgba(0, 0, 0, 0.8);
+  --lg-fill-modal: linear-gradient(rgba(34, 30, 40, 0.94), rgba(34, 30, 40, 0.94));
+  --lg-drop-modal: 0 2px 6px rgba(0, 0, 0, 0.45), 0 40px 90px -24px rgba(0, 0, 0, 0.85);
+
+  --ui-primary-fill: linear-gradient(180deg, #FF8A52 0%, #F2601F 50%, #D24A10 100%);
+  --ui-glass: rgba(255, 255, 255, 0.09);
+  --ui-glass-hover: rgba(255, 255, 255, 0.15);
+  --ui-glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 0 1px rgba(255, 255, 255, 0.08), 0 4px 12px -4px rgba(0, 0, 0, 0.5);
+  --ui-plain-hover: rgba(255, 255, 255, 0.07);
+  --ui-plain-press: rgba(255, 255, 255, 0.11);
+  --ui-disabled-bg: rgba(255, 255, 255, 0.06);
+  --ui-pearl: linear-gradient(180deg, rgba(255, 255, 255, 0.20), rgba(255, 255, 255, 0.11));
+  --ui-pearl-edge: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 0 0 1px rgba(255, 255, 255, 0.06), 0 6px 16px -6px rgba(0, 0, 0, 0.6);
+  --ui-chip: rgba(255, 255, 255, 0.07);
+  --ui-chip-line: rgba(255, 255, 255, 0.09);
+}
+
+/* 系统"减少透明度"：玻璃退回实心面，阴影保留 */
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-ui="liquid"] { --panel: #FFFFFF; --lg-fill: linear-gradient(#FFFFFF, #FFFFFF); --lg-fill-strong: linear-gradient(#FFFFFF, #FFFFFF); --lg-fill-modal: linear-gradient(#FFFFFF, #FFFFFF); --ui-glass: #FFFFFF; --ui-chip: #FFFFFF; }
+  :root[data-ui="liquid"][data-theme="dark"] { --panel: #1E1A23; --lg-fill: linear-gradient(#1E1A23, #1E1A23); --lg-fill-strong: linear-gradient(#221E27, #221E27); --lg-fill-modal: linear-gradient(#221E27, #221E27); --ui-glass: #26222B; --ui-chip: #26222B; }
+}
+/* 不支持背景模糊：浮层与弹窗要实心，不然字压字 */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root[data-ui="liquid"] { --lg-fill-strong: linear-gradient(#FFFFFF, #FFFFFF); --lg-fill-modal: linear-gradient(#FFFFFF, #FFFFFF); }
+  :root[data-ui="liquid"][data-theme="dark"] { --lg-fill-strong: linear-gradient(#221E27, #221E27); --lg-fill-modal: linear-gradient(#221E27, #221E27); }
+}
+
+/* Approved web create home, 2026-10-13; component scope preserves the client palette. */
+:is(#skoob-liquid,html):has(.app-header--web) {
+  --create-page:#faf7f2; --create-surface:#fff; --create-ink:#211b16; --create-muted:#74685f;
+  --create-accent:#b53b09; --create-accent-ink:var(--create-accent); --create-hover:#a6370a; --create-soft:#fceadd;
+  --create-line:#e9e1d9; --create-glass:rgba(255,255,255,.78);
+  --create-font:"PingFang SC","Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;
+  --create-shadow:0 14px 40px #5130140e;
+}
+:is(#skoob-liquid,html)[data-theme="dark"]:has(.app-header--web) {
+  --create-page:#090a0d; --create-surface:#13161d; --create-ink:#f0f3f7; --create-muted:#b6bec9;
+  --create-accent-ink:#ffae68;
+  --create-line:#2c323c; --create-glass:#13161d; --create-soft:var(--accent-soft);
+}

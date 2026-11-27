@@ -1,0 +1,20 @@
+/* finesse · component: library batch controls · register=product
+ * states: default · hover · focus-visible · active · disabled · loading · error · success
+ * tokens: inherited */
+.library-batch { display:flex; align-items:center; flex-wrap:wrap; gap:12px; padding:16px 0; }
+.library-batch .skoob-btn, .library-batch-dialog .skoob-btn { min-height:var(--tap); white-space:nowrap; }
+.library-batch-dialog .skoob-btn { min-width:132px; }
+.library-select { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-width:var(--tap); min-height:var(--tap); cursor:pointer; white-space:nowrap; }
+.library-select input { width:20px; height:20px; margin:0; accent-color:var(--accent); cursor:pointer; }
+.library-select input:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+.library-select input:disabled, .library-batch .skoob-btn:disabled, .library-batch-dialog .skoob-btn:disabled { opacity:.5; cursor:not-allowed; }
+.library-select input:active:not(:disabled), .library-batch .skoob-btn:active:not(:disabled), .library-batch-dialog .skoob-btn:active:not(:disabled) { transform:translateY(1px); }
+.library-batch-results { max-height:240px; overflow:auto; padding-left:24px; }
+.library-batch-results li { padding:8px 0; overflow-wrap:anywhere; }
+.library-batch-results span { display:block; margin-top:4px; color:var(--muted); font-size:var(--fs-sm); }
+.library-batch-results .is-failed { color:var(--danger); }
+.library-batch-results .is-deleted { color:var(--ok); }
+@media (hover:hover) { .library-select:hover { color:var(--accent); } }
+@media (max-width:768px) { .library-batch { gap:8px; } .library-batch-dialog .dcr-dialog-footer .skoob-btn { flex:1; min-width:0; } }
+.lib-row:has(.library-select input:checked) { border-color:var(--accent); background:var(--panel2); }
+@media (prefers-reduced-motion:reduce) { .library-batch .skoob-btn, .library-batch-dialog .skoob-btn { transition:none; } .library-batch-dialog .spin { animation:none; } }

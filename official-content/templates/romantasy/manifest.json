@@ -1,0 +1,17 @@
+{
+  "id": "romantasy",
+  "type": "template",
+  "name": "Romantasy",
+  "version": "1.0.0",
+  "description": "流派模板：Romantasy",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "romantasy.md"
+  ],
+  "sha256": {
+    "romantasy.md": "f0b5e4d8e02ace497480386237e9cf706e5f7ba39822eeecd7e071a9fe913688"
+  }
+}

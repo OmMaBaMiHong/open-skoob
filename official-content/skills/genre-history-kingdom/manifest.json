@@ -1,0 +1,17 @@
+{
+  "id": "genre-history-kingdom",
+  "type": "skill",
+  "name": "架空争霸",
+  "version": "1.0.0",
+  "description": "流派设定:架空争霸(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "76ab2a29dddf59edacecce17776c9e7c0a1c04fab0d3f2a265d85c648cc326cc"
+  }
+}

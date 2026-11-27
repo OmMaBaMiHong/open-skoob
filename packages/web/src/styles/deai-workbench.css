@@ -1,0 +1,67 @@
+/* 焚诀的暖纸、衬线标题与橙色动作，独立入口和首页共用。 */
+.deai-workbench { scroll-margin-top: 96px; padding: 32px 24px 64px; }
+.ch-home .ch-evaluation .deai-workbench { max-width: none; padding: 0; }
+.deai-workbench-head { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-bottom: 24px; }
+.deai-eyebrow { color: var(--accent-deep); font-size: var(--fs-xs); font-weight: 500; letter-spacing: .08em; }
+.deai-workbench-head h1 { margin: 8px 0; font-family: var(--font-serif); font-size: var(--fs-hero); font-weight: 500; line-height: 1.3; }
+.deai-workbench-head h1 em { color: var(--accent); font-style: normal; }
+.deai-workbench-head p { margin: 0; color: var(--muted); font-size: var(--fs-md); }
+.deai-access-note { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
+.deai-access-note svg { color: var(--accent); }
+.deai-workbench .deai-work { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; }
+.deai-workbench .deai-card { border-color: var(--line); border-radius: var(--radius-xl); box-shadow: var(--shadow); }
+.deai-section-head, .deai-workbench .deai-report-head { padding: 24px; border-bottom: 1px solid var(--line2); margin: 0; }
+.deai-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.deai-section-head > div, .deai-report-heading > div { display: flex; align-items: center; gap: 12px; }
+.deai-workbench h2 { margin: 0; font-size: var(--fs-xl); font-weight: 500; font-family: var(--font-serif); color: var(--text); }
+.deai-section-number { color: var(--accent-deep); font-size: var(--fs-xs); font-family: var(--font-mono); }
+.deai-engine-label { color: var(--muted); background: var(--panel2); padding: 4px 12px; border-radius: var(--radius-pill); font-size: var(--fs-xs); }
+.deai-workbench .deai-samples { padding: 16px 24px 0; border: 0; gap: 8px; }
+.deai-workbench .deai-sample-chip { min-height: 32px; padding: 4px 12px; border-radius: var(--radius-pill); background: var(--panel2); color: var(--muted); border-color: transparent; }
+.deai-workbench .deai-sample-chip:hover { color: var(--accent-deep); background: var(--accent-soft); }
+.deai-workbench .deai-input.is-work, .deai-workbench .deai-editor { min-height: 360px; padding: 24px; font-size: var(--fs-lg); line-height: 1.8; border: 0; background: transparent; }
+.deai-workbench .deai-input::placeholder { color: var(--muted); }
+.deai-workbench .deai-input:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
+.deai-workbench .deai-card-bar { padding: 16px 24px; gap: 8px; border-top: 1px solid var(--line2); background: var(--panel); }
+.deai-workbench .deai-bar-today { flex-basis: 100%; margin: 0; order: 2; color: var(--muted); }
+.deai-workbench .deai-run { margin-left: auto; }
+.deai-workbench .deai-run-menu { top: auto; bottom: calc(100% + 8px); left: auto; right: 0; min-width: 260px; box-shadow: var(--shadow-lg); }
+.deai-billing-note { margin: 0; padding: 0 24px 20px; color: var(--muted); font-size: var(--fs-xs); line-height: 1.6; }
+.deai-workbench .deai-pane-report { padding: 0; }
+.deai-report-heading { margin-right: auto; }
+.deai-workbench .deai-report-mode { display: block; margin: 4px 0 0 28px; font-size: var(--fs-xs); font-family: var(--font-sans); font-weight: 400; }
+.deai-workbench .deai-arch-toggle { min-height: 36px; padding: 8px 12px; background: var(--panel); }
+.deai-workbench .deai-arch-panel { border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); }
+.deai-report-empty { min-height: 440px; padding: 48px 24px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+.deai-empty-icon { display: grid; place-items: center; width: 64px; height: 64px; border-radius: var(--radius-xl); background: var(--accent-soft); color: var(--accent-deep); margin-bottom: 24px; }
+.deai-report-empty h3 { margin: 0 0 12px; font-family: var(--font-serif); font-size: var(--fs-2xl); font-weight: 500; }
+.deai-report-empty p { margin: 0; color: var(--muted); font-size: var(--fs-sm); line-height: 1.7; }
+.deai-report-empty ul { list-style: none; padding: 0; margin: 24px 0; display: flex; flex-direction: column; gap: 12px; text-align: left; }
+.deai-report-empty li { display: flex; align-items: center; gap: 12px; font-size: var(--fs-sm); color: var(--muted); }
+.deai-report-empty li svg { color: var(--accent-deep); flex: none; }
+.deai-empty-foot { font-size: var(--fs-xs); color: var(--muted); }
+.deai-workbench .deai-pane-report > .deai-vchart, .deai-workbench .deai-pane-report > .deai-panel-sec { margin: 24px; }
+.deai-workbench .deai-right-empty { margin: 24px; border: 0; background: var(--panel2); min-height: 320px; }
+.deai-workbench .deai-rewrite, .deai-workbench .deai-error, .deai-workbench .deai-locked, .deai-workbench .deai-progress { margin: 0 24px 24px; }
+.deai-workbench .deai-rewrite { padding-top: 24px; }
+.deai-workbench button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (max-width: 1024px) {
+  .deai-workbench .deai-work { grid-template-columns: 1fr; }
+  .deai-workbench-head { align-items: flex-start; flex-direction: column; gap: 12px; }
+}
+@media (max-width: 768px) {
+  .deai-workbench { padding: 24px 16px 32px; }
+  .deai-workbench-head h1 { font-size: var(--fs-2xl); }
+  .deai-section-head, .deai-workbench .deai-report-head { padding: 20px 16px; }
+  .deai-workbench .deai-samples { padding: 16px 16px 0; }
+  .deai-workbench .deai-sample-chip { min-height: var(--tap); }
+  .deai-workbench .deai-input.is-work, .deai-workbench .deai-editor { min-height: 280px; padding: 20px 16px; font-size: var(--fs-md); }
+  .deai-workbench .deai-card-bar { padding: 16px; }
+  .deai-billing-note { padding: 0 16px 20px; }
+  .deai-workbench .deai-report-actions { flex-basis: 100%; order: 2; gap: 8px; }
+  .deai-workbench .deai-report-actions button { min-height: var(--tap); min-width: var(--tap); }
+  .deai-workbench .deai-arch-toggle { min-height: var(--tap); }
+  .deai-report-empty { min-height: 360px; padding: 32px 16px; }
+  .deai-workbench .deai-pane-report > .deai-vchart, .deai-workbench .deai-pane-report > .deai-panel-sec { margin: 16px; }
+  .deai-workbench .deai-run-caret { min-width: var(--tap); justify-content: center; }
+}

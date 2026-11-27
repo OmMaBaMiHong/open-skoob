@@ -1,0 +1,17 @@
+{
+  "id": "horror",
+  "type": "template",
+  "name": "Horror",
+  "version": "1.0.0",
+  "description": "流派模板：Horror",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "horror.md"
+  ],
+  "sha256": {
+    "horror.md": "ed14a58f1cddbaee66792f963f9cb94a164610ead04dfdbd65b634d001a57d4f"
+  }
+}

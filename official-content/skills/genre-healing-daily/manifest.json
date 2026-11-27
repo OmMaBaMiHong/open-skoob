@@ -1,0 +1,17 @@
+{
+  "id": "genre-healing-daily",
+  "type": "skill",
+  "name": "治愈日常",
+  "version": "1.0.0",
+  "description": "流派设定:治愈日常(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "14b29424928b991f3d8f1bc41c7712a3925efef95b3397009c876407a0f9d767"
+  }
+}

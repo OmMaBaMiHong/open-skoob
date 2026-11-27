@@ -1,0 +1,151 @@
+# 历史本地依赖定义，仅用于原实例恢复。
+# 2026-10-18：日常开发复用共享中间件，不运行整套 compose up 新建依赖。
+# 共享迁移状态见 deploy/production/unified-app.md；迁移前保留现有卷和端口。
+#   postgres —— 业务事实层(智能体名册 / 聊天消息 / 工作流事件 / 资产登记)。**必需**
+#   neo4j    —— 天衍引擎 / 天王 RAG 的知识图谱
+#   minio    —— 对象存储(母本原文与上传分片)。母本上传要用它
+#
+# 恢复前先核对实际容器、挂载与数据；不要为测试创建另一套环境。
+# 凭证:读取同目录 .env(已被 .gitignore 忽略,不提交)
+# 服务:bolt://127.0.0.1:7687(引擎默认),浏览器管理台 http://localhost:7474
+#
+# 注意:容器名与正在运行的 skoob-neo4j 一致——若容器已在运行,
+# `docker compose up` 会提示容器名冲突(说明数据库已就绪,无需重建)。
+services:
+  # Postgres 是硬依赖：智能体名册与聊天消息都在里面，没有它服务起不来。
+  # 起完之后要跑一次迁移：npm run db:migrate
+  postgres:
+    profiles: [standalone]
+    # 与本项目历史上用过的测试库一致（18），省掉 dump/restore 的跨版本麻烦。
+    image: postgres:18-alpine
+    container_name: skoob-postgres
+    environment:
+      - POSTGRES_DB=skoob
+      - POSTGRES_USER=skoob
+    # ⚠️ 这里用空默认，而不是「缺就报错」。
+    #
+    # compose 是**整份文件**一起做变量插值的，不管你只想起哪个服务。写成
+    # 「缺就报错」的后果是：只想 `up -d minio` 的人，会被一个他根本不用的
+    # postgres 变量拦下。用外部 Postgres / 外部 S3 的人天天撞这个。
+    #
+    # 安全性没有丢：密码为空时服务自己会拒绝启动并说清楚原因（postgres 是
+    # 「Database is uninitialized and superuser password is not specified」），
+    # 而且只影响**真正启动它**的人。
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-}
+    # 宿主端口可改（默认 15433）。容器内永远是 5432，只挪宿主映射。
+    #
+    # 为什么不是 15432：这台机器上 15432 被另一个项目的 Postgres 占着。
+    # 撞端口的历史代价很实在——有人绕开本服务，起了个 socat 容器把 15433
+    # 转发到**别的项目**的 Postgres 上，skoob 的数据从此寄居在人家的卷里；
+    # 那个项目的容器被清掉时，skoob 的库跟着一起没了。
+    # 本节保留历史卷映射。新共享方案必须由独立基础设施管理卷，
+    # 不能再次把数据寄放到会随其他业务项目清理的卷中。
+    ports:
+      - "${SKOOB_PG_PORT:-15433}:5432"
+    # ⚠️ 挂 `/var/lib/postgresql` 而不是它的 `data` 子目录。
+    # postgres:18 起官方镜像改了约定：数据放在挂载点下的子目录里，
+    # 这样 `pg_upgrade --link` 不会跨挂载点。照老写法挂 `.../data` 会被
+    # 镜像判成「有数据但挂载点没用上」，容器起不来并反复重启。
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U skoob -d skoob"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  neo4j:
+    image: neo4j:5.26-community
+    container_name: skoob-neo4j
+    # 不使用 env_file: .env —— 那会把 .env 中所有变量(含 SKOOB_*、NEO4J_PASSWORD)注入容器,
+    # Neo4j 严格校验会将其当作非法配置拒绝启动。
+    # 密码通过 ${NEO4J_PASSWORD} 在 compose 插值阶段从 .env 读取,再拼进 NEO4J_AUTH。
+    environment:
+    # 空密码时 neo4j 自己会拒绝启动——理由同 postgres 那段。
+      - NEO4J_AUTH=neo4j/${NEO4J_PASSWORD:-}
+      - NEO4J_server_jvm_additional=--add-modules jdk.incubator.vector
+      # Memory optimization settings
+      - NEO4J_dbms_memory_pagecache_size=512M
+      - NEO4J_dbms_memory_heap_max__size=1G
+      - NEO4J_dbms_memory_heap_initial__size=512M
+    # 2026-10-21 起本机只有这一个 Neo4j（Homebrew 版已卸载，备份在
+    # local-infra/backups/neo4j-homebrew-20261021），宿主直接用标准端口 7474/7687，
+    # 与代码默认值 bolt://127.0.0.1:7687 一致，宿主脚本/测试不再需要显式改端口。
+    ports:
+      - "${SKOOB_NEO4J_HTTP_PORT:-7474}:7474"
+      - "${SKOOB_NEO4J_BOLT_PORT:-7687}:7687"
+    volumes:
+      - neo4j_data:/data
+    # 同时挂到共享网络 local-infra：compose.shared.yml 里的 skoob-app 按容器名
+    # skoob-neo4j 连它，不声明的话重建后只在默认网络里，应用会找不到图库。
+    networks: [default, shared]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "--quiet", "http://localhost:7474/"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # 对象存储：母本原文与上传分片。API 兼容 S3，代码里同一套 client。
+  # ⚠️ bucket 必须**私有** —— 母本上了平台，"平台不持有原文"这条防线就只剩访问控制。
+  minio:
+    profiles: [standalone]
+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    container_name: skoob-minio
+    command: server /data --console-address ":9001"
+    environment:
+    # 空凭据时 minio 自己会拒绝启动——理由同 postgres 那段。
+      - MINIO_ROOT_USER=${SKOOB_S3_ACCESS_KEY:-}
+      - MINIO_ROOT_PASSWORD=${SKOOB_S3_SECRET_KEY:-}
+    # 宿主端口 19010/19011。
+    #
+    # 为什么不是 19000：那一组已经被本机另一个项目的 MinIO 占着，而且还有人
+    # 在 127.0.0.1:19000 上开了 SSH 端口转发——它比 Docker 的 IPv6 通配监听
+    # 更具体，会把 IPv4 的连接全截走。表现是 S3 客户端拿到一段 JSON 然后报
+    # 「@aws-sdk XML parse error」，看起来像我们的代码坏了。
+    #
+    # 端口号全部走 env：写死一个数字，下次撞上别的项目还得改代码。
+    ports:
+      - "${SKOOB_S3_PORT:-19010}:9000"
+      - "${SKOOB_S3_CONSOLE_PORT:-19011}:9001"
+    volumes:
+      - minio_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  # 起一次就退出：把 bucket 建出来并**确保它是私有的**。
+  minio-init:
+    profiles: [standalone]
+    image: minio/mc:RELEASE.2025-04-16T18-13-26Z
+    container_name: skoob-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      - SKOOB_S3_ACCESS_KEY=${SKOOB_S3_ACCESS_KEY}
+      - SKOOB_S3_SECRET_KEY=${SKOOB_S3_SECRET_KEY}
+      - SKOOB_S3_BUCKET=${SKOOB_S3_BUCKET:-skoob-sources}
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 $${SKOOB_S3_ACCESS_KEY} $${SKOOB_S3_SECRET_KEY} &&
+      mc mb --ignore-existing local/$${SKOOB_S3_BUCKET} &&
+      mc anonymous set none local/$${SKOOB_S3_BUCKET} &&
+      echo 'bucket ready (private)'
+      "
+    restart: "no"
+
+volumes:
+  neo4j_data:
+  postgres_data:
+  minio_data:
+
+networks:
+  shared: {external: true, name: local-infra}

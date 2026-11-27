@@ -1,0 +1,17 @@
+{
+  "id": "genre-invincible-flow",
+  "type": "skill",
+  "name": "无敌流",
+  "version": "1.0.0",
+  "description": "流派设定:无敌流(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "813ba962a3f900cb57e99a1f4a5e02d73a24092a4097ebba28473353f6f86c52"
+  }
+}

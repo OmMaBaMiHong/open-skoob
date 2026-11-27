@@ -1,0 +1,17 @@
+{
+  "id": "genre-xuanhuan",
+  "type": "skill",
+  "name": "玄幻",
+  "version": "1.0.0",
+  "description": "流派设定:玄幻(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "12adebb0aa7b7d4874c6ff8ecd4ddcbc2c8c19e84ca3b880260b53bad4348ed2"
+  }
+}

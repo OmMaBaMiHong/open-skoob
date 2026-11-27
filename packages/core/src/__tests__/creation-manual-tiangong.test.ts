@@ -1,0 +1,23 @@
+import { beforeEach, expect, it, vi } from "vitest";
+import { CreationCycleAgent } from "../agents/creation-cycle.js";
+import { runChapterWritingSession } from "../agents/chapter-writing-session.js";
+import { rewriteFingerprint } from "@skoob/tiangong";
+import { settleCreationChapter } from "../agents/creation-settlement.js";
+import { __resetBookPersistence } from "../state/book-persistence.js";
+vi.mock("../agents/chapter-writing-session.js", () => ({ runChapterWritingSession: vi.fn() }));
+vi.mock("@skoob/tiangong", async original => ({ ...await original<typeof import("@skoob/tiangong")>(), rewriteFingerprint: vi.fn() }));
+vi.mock("../creation-loop/skill-assembly.js", async original => ({ ...await original<typeof import("../creation-loop/skill-assembly.js")>(), renderSkill: () => "写正文", getStepSkillProtocol: vi.fn().mockResolvedValue({ markdown: "写正文" }), getSettlementSummarySpec: vi.fn().mockResolvedValue(""), getSceneBeatSpec: vi.fn().mockResolvedValue(""), getChapterOutlineDirectorySpec: vi.fn().mockResolvedValue("") }));
+vi.mock("../agents/creation-settlement.js", () => ({ settleCreationChapter: vi.fn().mockResolvedValue({ settled: true }) }));
+beforeEach(() => { vi.clearAllMocks(); __resetBookPersistence(); });
+it.each(["fast", "simulate"])("%s delivers the Agent's saved prose without fixed TianGong or editorial stages", async strategy => {
+  const content = "# 第2章 来信\n实际保存的正文。";
+  vi.mocked(runChapterWritingSession).mockResolvedValue({ content, usage: { tokens: 2, costUsd: 0 } });
+  const stages: string[] = [], onStageText = vi.fn();
+  const agent = new CreationCycleAgent({ model: "test", client: { defaults: { maxTokens: 8000 } }, projectRoot: "/tmp", onStageText } as never);
+  const result = await agent.writeChapter({ input: { bookId: "manual-test", chapterNumber: 2, chapterWordCount: 2000, language: "zh", strategy, onGovernanceStage: (stage: string) => stages.push(stage) }, signal: new AbortController().signal, cyclePlan: { active_chapter: { title: "来信" } }, worldview: {}, character: {}, tianyanContext: "" });
+  expect(result.content).toBe(content);
+  expect(stages).toEqual(["writer"]);
+  expect(rewriteFingerprint).not.toHaveBeenCalled();
+  expect(onStageText).toHaveBeenCalledWith(expect.objectContaining({ phase: "complete", text: content }));
+  expect(settleCreationChapter).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ content }));
+});

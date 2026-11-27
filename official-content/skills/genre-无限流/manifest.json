@@ -1,0 +1,17 @@
+{
+  "id": "genre-无限流",
+  "type": "skill",
+  "name": "无限流",
+  "version": "1.0.0",
+  "description": "流派设定:无限流(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "dc23b0f1dd7c59bb53ba1b5ac458540b2470e8003d147df802bd34f86e1225d2"
+  }
+}

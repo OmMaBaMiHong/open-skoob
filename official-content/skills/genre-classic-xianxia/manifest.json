@@ -1,0 +1,17 @@
+{
+  "id": "genre-classic-xianxia",
+  "type": "skill",
+  "name": "传统仙侠",
+  "version": "1.0.0",
+  "description": "流派设定:传统仙侠(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "d811b868e82ace0f6a43af7d921aaf1d1ce172d4ead261eb8a17f6ffd62f700b"
+  }
+}

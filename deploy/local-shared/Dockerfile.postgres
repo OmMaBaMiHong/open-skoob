@@ -1,0 +1,9 @@
+FROM timescale/timescaledb-ha:pg18@sha256:e012294c38209327bb939c3b9a583438277d4a6a53eba8dd0ecb43f73ad69364
+
+USER root
+# Keep WeKnora's existing search extension while sharing the Timescale/pgvector server.
+ADD --checksum=sha256:6dca911be5d2e8395a7bc8d17c585ab8572eeda5e713b3e7366d2d5b938b69cb https://github.com/paradedb/paradedb/releases/download/v0.22.6/postgresql-18-pg-search_0.22.6-1PARADEDB-jammy_arm64.deb /tmp/pg-search.deb
+RUN dpkg -i /tmp/pg-search.deb && rm /tmp/pg-search.deb
+ADD --checksum=sha256:7a90cae9883ef95676f6529406b5271adf3f0da4ab398c077a4c3455c48ad268 https://apt.postgresql.org/pub/repos/apt/pool/main/p/pg-ivm/postgresql-18-pg-ivm_1.13-1.pgdg22.04%2B1_arm64.deb /tmp/pg-ivm.deb
+RUN dpkg -i /tmp/pg-ivm.deb && rm /tmp/pg-ivm.deb
+USER postgres

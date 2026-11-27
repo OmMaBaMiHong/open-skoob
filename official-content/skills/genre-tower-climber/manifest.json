@@ -1,0 +1,17 @@
+{
+  "id": "genre-tower-climber",
+  "type": "skill",
+  "name": "爬塔流",
+  "version": "1.0.0",
+  "description": "流派设定:爬塔流(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "722f6c6428f7005ec399876a09dbdca759b31a8eaea493fc82d54c2fb04e158b"
+  }
+}

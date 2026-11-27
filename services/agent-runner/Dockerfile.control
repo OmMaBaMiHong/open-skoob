@@ -1,0 +1,12 @@
+# Build locally and promote the resulting image. This controller runs only on a
+# dedicated execution node; its Docker access must never reach the business host.
+FROM docker:29.1.3-cli@sha256:4fa0ee1f3a7e4354c4ea34558b6d4ee32859baf4973d4c8ccc8e7fe3dd730c04 AS dockercli
+FROM node:24-bookworm-slim@sha256:2fe369e969550cde8e867afc3fe370b260140cab4a23d467074295b42163d553
+COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
+WORKDIR /opt/runner
+COPY server.mjs control.mjs state-store.mjs workspace.mjs docker-executor.mjs docker-cli.mjs execution-volume.mjs capture-protocol.mjs dependencies.mjs dependency-resolver.mjs npm-resolver.mjs python-resolver.mjs service-preview.mjs ./
+RUN mkdir -p /var/lib/skoob-runner && chown 1000:1000 /var/lib/skoob-runner && chmod 700 /var/lib/skoob-runner
+USER 1000:1000
+ENV SKOOB_AGENT_RUNNER_ROOT=/var/lib/skoob-runner SKOOB_AGENT_RUNNER_HOST=0.0.0.0 SKOOB_AGENT_RUNNER_PORT=9087
+EXPOSE 9087
+CMD ["node", "server.mjs"]

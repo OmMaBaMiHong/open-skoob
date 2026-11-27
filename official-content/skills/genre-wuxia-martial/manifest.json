@@ -1,0 +1,17 @@
+{
+  "id": "genre-wuxia-martial",
+  "type": "skill",
+  "name": "武林江湖",
+  "version": "1.0.0",
+  "description": "流派设定:武林江湖(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "8e9cafea48fc5e2ec445178ca920d335bab2e2174e3e25ff89ded11c38689b44"
+  }
+}

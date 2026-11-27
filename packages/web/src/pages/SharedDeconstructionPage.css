@@ -1,0 +1,300 @@
+/* 拆书分享页：使用全站主题语义令牌，所有规则只作用于本页。 */
+.shared-deconstruction-page {
+  min-height: 100dvh;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-serif);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 34px 16px 40px;
+  gap: 18px;
+}
+
+.shared-deconstruction-page .sdc-brand {
+  color: var(--text);
+  font-size: var(--fs-xl);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+
+.shared-deconstruction-page .sdc-brand span {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+}
+
+.shared-deconstruction-page .sdc-card {
+  width: min(860px, 100%);
+  padding: 34px 38px 30px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lg);
+}
+
+.shared-deconstruction-page .sdc-card h1 {
+  margin: 0;
+  font-size: var(--fs-hero);
+  font-weight: 900;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.shared-deconstruction-page .sdc-kicker {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  letter-spacing: 0.08em;
+}
+
+.shared-deconstruction-page .sdc-kicker b,
+.shared-deconstruction-page .sdc-error {
+  color: var(--danger);
+}
+
+.shared-deconstruction-page .sdc-byline,
+.shared-deconstruction-page .sdc-loading,
+.shared-deconstruction-page .sdc-item-loading {
+  color: var(--muted);
+  font-size: var(--fs-md);
+}
+
+.shared-deconstruction-page .sdc-byline { margin: 12px 0 0; }
+.shared-deconstruction-page .sdc-summary {
+  margin: 16px 0 0;
+  color: var(--muted);
+  font-size: var(--fs-lg);
+  line-height: 1.85;
+  overflow-wrap: anywhere;
+}
+
+.shared-deconstruction-page .sdc-foot {
+  margin-top: 26px;
+  padding-top: 20px;
+  border-top: 1px dashed var(--line);
+}
+
+.shared-deconstruction-page .sdc-foot p {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: var(--fs-md);
+  line-height: 1.7;
+}
+
+.shared-deconstruction-page .sdc-cta {
+  min-height: var(--tap-dense);
+  display: inline-flex;
+  align-items: center;
+  color: var(--accent-deep);
+  font-size: var(--fs-md);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.shared-deconstruction-page .sdc-cta:hover { text-decoration: underline; }
+
+.shared-deconstruction-page .sdc-footer {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  text-align: center;
+}
+
+.shared-deconstruction-page .sdc-stats {
+  margin-top: 24px;
+  padding: 20px 4px 18px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.shared-deconstruction-page .sdc-stat {
+  flex: 1 1 100px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.shared-deconstruction-page .sdc-stat b {
+  color: var(--accent-deep);
+  font-size: var(--fs-2xl);
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.shared-deconstruction-page .sdc-stat span {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+
+.shared-deconstruction-page .sdc-section { margin-top: 30px; }
+.shared-deconstruction-page .sdc-section h2 {
+  margin: 0 0 6px;
+  font-size: var(--fs-xl);
+  font-weight: 900;
+}
+
+.shared-deconstruction-page .sdc-section h2 span {
+  margin-left: 10px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+}
+
+.shared-deconstruction-page .sdc-entity-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.shared-deconstruction-page .sdc-entity {
+  min-width: 0;
+  overflow: hidden;
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.shared-deconstruction-page .sdc-entity.is-open {
+  grid-column: 1 / -1;
+  background: var(--panel);
+}
+
+.shared-deconstruction-page .sdc-entity-head {
+  width: 100%;
+  min-height: var(--tap);
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+
+.shared-deconstruction-page .sdc-entity-head b {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-md);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.shared-deconstruction-page .sdc-entity-head > span {
+  color: var(--accent-deep);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.shared-deconstruction-page .sdc-entity-summary {
+  margin: 0;
+  padding: 0 16px 14px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.shared-deconstruction-page .sdc-entity-body {
+  padding: 2px 16px 16px;
+  border-top: 1px dashed var(--line);
+}
+
+.shared-deconstruction-page .sdc-entity-section { margin-top: 12px; }
+.shared-deconstruction-page .sdc-field { display: flex; gap: 12px; padding: 7px 0; }
+.shared-deconstruction-page .sdc-field em {
+  width: 58px;
+  flex-shrink: 0;
+  padding-top: 2px;
+  color: var(--accent-deep);
+  font-size: var(--fs-xs);
+  font-style: normal;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.shared-deconstruction-page .sdc-field span {
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.shared-deconstruction-page .sdc-cats { margin-top: 28px; display: grid; gap: 10px; }
+.shared-deconstruction-page .sdc-cat {
+  overflow: hidden;
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.shared-deconstruction-page .sdc-cat-head {
+  width: 100%;
+  min-height: var(--tap);
+  padding: 9px 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--fs-md);
+  font-weight: 700;
+  text-align: left;
+}
+
+.shared-deconstruction-page .sdc-cat-count {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+}
+
+.shared-deconstruction-page .sdc-items {
+  margin: 0;
+  padding: 6px 16px 12px;
+  display: grid;
+  gap: 7px;
+  list-style: none;
+}
+
+.shared-deconstruction-page .sdc-items li {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.shared-deconstruction-page :where(a, button):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+@media (max-width: 768px) {
+  .shared-deconstruction-page { padding: 24px 12px 28px; gap: 14px; }
+  .shared-deconstruction-page .sdc-card { padding: 24px 18px; }
+  .shared-deconstruction-page .sdc-section h2 span { display: block; margin: 4px 0 0; }
+}
+
+@media (pointer: coarse) {
+  .shared-deconstruction-page .sdc-cta { min-height: var(--tap); }
+  .shared-deconstruction-page .sdc-footer :where(button, a) { min-height: var(--tap); }
+}

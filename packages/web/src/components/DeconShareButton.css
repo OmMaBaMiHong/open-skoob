@@ -1,0 +1,57 @@
+.dsb-dialog {
+  margin: auto;
+  width: min(520px, calc(100% - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  padding: 28px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow-xl);
+}
+.dsb-dialog h2 { margin: 0; font-size: var(--fs-xl); font-weight: 600; }
+.dsb-hint { margin: 10px 0 16px; font-size: var(--fs-xs); line-height: 1.7; color: var(--muted); }
+.dsb-linkrow { display: flex; gap: 8px; align-items: center; }
+.dsb-linkrow input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  font-size: var(--fs-xs);
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.dsb-error { margin: 10px 0 0; font-size: var(--fs-xs); color: var(--danger); }
+.dsb-poster {
+  display: block;
+  width: min(300px, 100%);
+  margin: 16px auto 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.dsb-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+.dsb-poster-empty {
+  display: flex; align-items: center; justify-content: center;
+  height: 200px; margin-top: 16px;
+  border: 1px dashed var(--line); border-radius: var(--radius);
+  font-size: var(--fs-xs); color: var(--muted);
+}
+.dsb-template { margin: 10px 0 0; font-size: var(--fs-xs); color: var(--muted); }
+
+/* 共创弹窗的成员名单（CoCreateDialog）。 */
+.cocreate-members { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 6px; }
+.cocreate-members li { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.cocreate-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cocreate-role { font-size: 12px; padding: 1px 6px; border-radius: 999px; background: var(--surface-2, rgba(127,127,127,.12)); }
+.cocreate-avatar { font-size: 12px; opacity: .75; }
+.cocreate-members li > :last-child.btn, .cocreate-members li > button:last-child { margin-left: auto; }
+
+.cocreate-cards { display: grid; gap: 8px; margin: 8px 0; }
+.cocreate-card { padding: 8px; border-radius: 8px; background: var(--surface-2, rgba(127,127,127,.08)); display: grid; gap: 4px; font-size: 13px; }
+.cocreate-voters { opacity: .75; font-size: 12px; }
+.cocreate-shares { width: 100%; border-collapse: collapse; font-size: 12px; margin: 8px 0 0; }
+.cocreate-shares th, .cocreate-shares td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--border, rgba(127,127,127,.2)); }
+.cocreate-shares td:nth-child(n+2), .cocreate-shares th:nth-child(n+2) { text-align: right; }
+.dsb-dialog .dsb-reward { display: flex; align-items: center; flex-wrap: wrap; gap: .4em; color: var(--accent); font-weight: 650; }

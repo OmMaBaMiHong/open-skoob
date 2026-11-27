@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+  <title>焚诀 · 燃烧的书</title>
+  <circle cx="48" cy="48" r="48" fill="#302923"/>
+  <circle cx="48" cy="48" r="43" fill="none" stroke="#70513C" stroke-width="1.5"/>
+  <path fill="#ED5A2B" d="M49 13c-1 12 12 15 15 25 3 9-3 19-16 23-13-3-22-10-20-21 1-6 5-10 8-13-1 7 2 10 5 9 6-2-1-12 8-23Z"/>
+  <path fill="#FBBF24" d="M49 33c0 7 7 9 7 15 0 5-4 9-9 11-6-3-9-7-7-12 1-4 6-7 9-14Z"/>
+  <path fill="#ED5A2B" d="M19 57c11-1 20 2 29 8 9-6 18-9 29-8v18c-11 0-20 3-29 8-9-5-18-8-29-8V57Z"/>
+  <path fill="#FAF7F0" d="M23 53c9 0 17 3 23 8v15c-7-4-14-6-23-6V53Zm50 0c-9 0-17 3-23 8v15c7-4 14-6 23-6V53Z"/>
+  <path fill="none" stroke="#DCCBB5" stroke-width="2" stroke-linecap="round" d="M28 60c4 0 8 2 12 4m-12 2c4 0 8 2 12 4m28-10c-4 0-8 2-12 4m12 2c-4 0-8 2-12 4"/>
+</svg>

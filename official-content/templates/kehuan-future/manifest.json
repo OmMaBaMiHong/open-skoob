@@ -1,0 +1,17 @@
+{
+  "id": "kehuan-future",
+  "type": "template",
+  "name": "Kehuan Future",
+  "version": "1.0.0",
+  "description": "流派模板：Kehuan Future",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "kehuan-future.md"
+  ],
+  "sha256": {
+    "kehuan-future.md": "4c140c3bdc5512086249439b06f95da4f3b1b59f540d142c4d473938a9fd61bc"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "id": "genre-cozy",
+  "type": "skill",
+  "name": "温馨奇幻",
+  "version": "1.0.0",
+  "description": "流派设定:温馨奇幻(平台能力库下载)",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "SKILL.md"
+  ],
+  "sha256": {
+    "SKILL.md": "e52106993537e75fe725565e4c6396ff6a91fd0a56fa8a1e76d0560c0249c504"
+  }
+}

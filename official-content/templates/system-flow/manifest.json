@@ -1,0 +1,17 @@
+{
+  "id": "system-flow",
+  "type": "template",
+  "name": "System Flow",
+  "version": "1.0.0",
+  "description": "流派模板：System Flow",
+  "author": "Skoob",
+  "category": "genre",
+  "requiresMembership": true,
+  "minAppVersion": "0.1.0",
+  "files": [
+    "system-flow.md"
+  ],
+  "sha256": {
+    "system-flow.md": "7045925846e167cfe005a119f5f79620f90ee89a8244ad346285db2a05f94154"
+  }
+}
