@@ -64,9 +64,10 @@ async function captureChapterCommit(bookId: string, write: () => Promise<void>, 
   const unsupported = async (): Promise<never> => { throw new Error("Unsupported write while planning chapter commit."); };
   const overlay: BookPersistence = Object.assign(Object.create(persistence) as BookPersistence, {
     saveBook: unsupported, deleteBook: unsupported, putFileBytes: unsupported,
-    async listChapters(id) {
+    async listChapters(id, number) {
       if (id !== bookId) throw new Error("Chapter commit read outside current book.");
-      return chapters?.content ?? persistence.listChapters(id);
+      if (!chapters) return persistence.listChapters(id, number);
+      return number === undefined ? chapters.content : chapters.content.filter(row => row.meta.number === number);
     },
     async saveChapters(id, rows) {
       if (!chapters) return unsupported();

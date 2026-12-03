@@ -686,3 +686,22 @@ body:has(.app-layout[data-ui-shell="desktop"]) :is(.composer-flyout,.sim-engine-
   --create-accent-ink:#ffae68;
   --create-line:#2c323c; --create-glass:#13161d; --create-soft:var(--accent-soft);
 }
+
+:root {
+  --cp-model-badge-image-ink: #0284c7;
+  --cp-model-badge-image-ink-2: #7dd3fc;
+  --cp-model-badge-image-line: #38bdf8;
+  --cp-model-badge-text-ink: #059669;
+  --cp-model-badge-text-ink-2: #6ee7b7;
+  --cp-model-badge-text-line: #34d399;
+  --cp-thinking-toggle-hover-surface: #beb8ac;
+  --cp-thinking-toggle-surface: #cfc9be;
+  --fs-compact-label: 11px;
+  --fs-compact-meta: 11.5px;
+  --fs-log-timestamp: 10.5px;
+  --radius-progress-track: 2px;
+  --radius-studio-control: 9px;
+  --surface-model-image: #0ea5e9;
+  --surface-model-text: #10b981;
+  --surface-white: #ffffff;
+}

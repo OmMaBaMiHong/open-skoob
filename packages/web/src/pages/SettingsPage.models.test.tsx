@@ -4,6 +4,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { SettingsPage } from "./SettingsPage";
+import { fetchServiceModels } from "../lib/api";
+import { resetApiCacheIdentity } from "../lib/api-cache";
+import { MODEL_CONFIG_CHANGED } from "../lib/model-choice";
 vi.mock("../hooks/use-features", () => ({ useFeatureAllowed: () => true }));
 vi.mock("../i18n", () => ({ useI18n: () => ({ t: (s: string) => s }) }));
 vi.mock("../lib/account", () => ({ fetchAccountStatus: async () => ({}) }));
@@ -12,12 +15,16 @@ vi.mock("../lib/auth-storage", () => ({ readAuth: () => ({ userId: "fixture", to
 let root: Root, host: HTMLDivElement;
 let defaultModel: string, saved: Array<Record<string, unknown>>;
 let persist = true;
-let activeKey: string | null, connected: boolean;
-const modelsFor = (key: string | null) => key === "b" ? [{ id: "other-model", name: "Other" }] : [{ id: "deepseek-flash", name: "DeepSeek" }, { id: "other-model", name: "Other" }];
+let activeKey: string | null, connected: boolean, deepSeekAvailable: boolean;
+const modelsFor = (key: string | null) => [
+  ...(key !== "b" && deepSeekAvailable ? [{ id: "deepseek-flash", name: "DeepSeek" }] : []),
+  { id: "other-model", name: "Other" },
+];
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   defaultModel = "gpt-5.6-sol"; saved = []; persist = true;
-  activeKey = "a"; connected = true;
+  activeKey = "a"; connected = true; deepSeekAvailable = true;
+  resetApiCacheIdentity();
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const parsed = new URL(url, "http://localhost");
@@ -33,8 +40,8 @@ beforeEach(() => {
     else if (path === "/project/default-model") body = { service: "gaotk", defaultModel };
     else if (path === "/project") body = {};
     else if (path.endsWith("/secret")) body = { configured: connected, last4: activeKey ?? "", upstreamId: activeKey };
-    else if (path.endsWith("/models")) body = { models: modelsFor(parsed.searchParams.get("gatewayKeyId")) };
-    else if (path.endsWith("/test")) body = { ok: true, selectedModel: "other-model", models: modelsFor(JSON.parse(init!.body as string).gatewayKeyId).reverse() };
+    else if (path.endsWith("/models")) body = { models: modelsFor(parsed.searchParams.get("gatewayKeyId") ?? activeKey) };
+    else if (path.endsWith("/test")) body = { ok: true, catalogSynced: true, selectedModel: "other-model", models: modelsFor(JSON.parse(init!.body as string).gatewayKeyId).reverse() };
     else throw new Error(`Unexpected request ${path}`);
     return new Response(JSON.stringify(body), { status: 200 });
   }));
@@ -105,6 +112,25 @@ it("ignores an older Key model response after the user switches to another Key",
   await act(async () => finishOld(Response.json({ models: modelsFor("a") })));
   expect(host.querySelector(".st-model-grid")?.textContent).not.toContain("DeepSeek");
   expect(host.querySelector(".st-model-grid")?.textContent).toContain("Other");
+});
+
+it.each(["刷新授权列表", "测试连接", "刷新"])("%s syncs the workbench and drops an unavailable model", async label => {
+  await act(async () => root.render(<MemoryRouter><SettingsPage tab="models" /></MemoryRouter>));
+  expect((await fetchServiceModels("gaotk")).map(model => model.id)).toContain("deepseek-flash");
+  expect((await fetchServiceModels("gaotk", false, "a")).map(model => model.id)).toContain("deepseek-flash");
+  const changed = vi.fn();
+  window.addEventListener(MODEL_CONFIG_CHANGED, changed);
+  try {
+    deepSeekAvailable = false;
+    if (label === "刷新授权列表") {
+      await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="刷新授权列表"]')!.click());
+    } else await click(label);
+    expect(host.querySelector(".st-model-grid")?.textContent).not.toContain("DeepSeek");
+    expect(changed).toHaveBeenCalledOnce();
+    expect(await fetchServiceModels("gaotk")).toEqual(modelsFor("a"));
+    expect(await fetchServiceModels("gaotk", false, "a")).toEqual(modelsFor("a"));
+    expect(saved).toEqual([]);
+  } finally { window.removeEventListener(MODEL_CONFIG_CHANGED, changed); }
 });
 
 it("uses the shared service form to save a video endpoint independently of the text default", async () => {

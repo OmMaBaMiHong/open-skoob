@@ -82,11 +82,8 @@ export function createBookGraphCallbacks(deps: BookGraphCallbackDeps, options: B
           signal: options.signal, assertActive: options.assertActive });
         await active();
       }
-      if (input.content?.trim() || input.targets?.length || targetUids.size) {
-        await graph.appendAgentMemory(graphId, { uid: actor.uid, name: actor.name,
-          memory: input.content?.trim() ? `R${input.round} ${input.actionType}: ${input.content.slice(0, 120)}` : `R${input.round} 与 ${input.targets?.join("、") ?? [...targetUids].join("、")} 互动(${input.actionType})`,
-          signal: options.signal, assertActive: options.assertActive });
-      }
+      // Narrative character memories are consolidated into PostgreSQL AgentMemoryStore & profile_extra.memoryDigest
+      // via sink.ts; do not duplicate unbounded FIFO Entity.memory strings into Neo4j.
     },
     graphReader: async (_runtimeGraphId: string, agentName: string, round: number, agentUid?: string): Promise<string> => {
       await active();

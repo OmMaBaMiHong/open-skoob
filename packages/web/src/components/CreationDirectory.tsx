@@ -4,15 +4,16 @@ import { ChevronDown } from "lucide-react";
 export type DirectoryState = "done" | "active" | "review" | "waiting" | "failed";
 
 /** Shared directory presentation; each workspace supplies its own assets and states. */
-export function CreationDirectory({ title, summary, progress, className, ariaLabel, children }: {
-  title: string; summary?: ReactNode; progress?: number; className?: string; ariaLabel?: string; children: ReactNode;
+export function CreationDirectory({ title, summary, progress, className, ariaLabel, headerActions, children }: {
+  title: string; summary?: ReactNode; progress?: number; className?: string; ariaLabel?: string; headerActions?: ReactNode; children: ReactNode;
 }) {
   return <aside className={["cast", className].filter(Boolean).join(" ")} aria-label={ariaLabel}>
-    <div className="cast-prog">
+    <header className="cast-prog">
       <div className="cast-title">{title}</div>
+      {headerActions}
       {summary != null && <div className="cast-meta">{summary}</div>}
       {progress !== undefined && <div className="cast-bar"><i style={{ width: `${progress}%` }} /></div>}
-    </div>
+    </header>
     {children}
   </aside>;
 }

@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import type { Pool } from "pg";
-import { AgentMemoryStore, type MemoryScope, type MemoryReadSnapshot, type SourceEvidence } from "@skoob/memory";
+import { AgentMemoryStore, extractQueryTerms, type MemoryScope, type MemoryReadSnapshot, type SourceEvidence } from "@skoob/memory";
 import { createMemorySearch } from "@skoob/memory/native";
+import { getMemoryRuntimePorts } from "../utils/memory-retrieval.js";
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 
@@ -114,10 +115,19 @@ export class UserMemory {
     return projection;
   }
 
-  async recall(query: string, maxChars = 900): Promise<string> {
+  async recall(query: string, maxChars = 900, options?: { allowedKeyPrefixes?: readonly string[] }): Promise<string> {
     const snapshot = await this.freeze();
-    const search = await createMemorySearch(this.store, snapshot, null);
-    const result = await search(query.slice(0, 200), 0);
-    return result.items.map(item => `[${item.kind}] ${item.brief}`).join("\n").slice(0, maxChars);
+    if (!snapshot.entries.length) return "";
+    const { memoryIndex } = getMemoryRuntimePorts();
+    const search = await createMemorySearch(this.store, snapshot, memoryIndex);
+    const trimmed = query.trim();
+    const normalized = trimmed.length > 200
+      ? (extractQueryTerms(trimmed, undefined, []).slice(0, 8).join(" ").slice(0, 180) || trimmed.slice(0, 180))
+      : trimmed;
+    const result = await search(normalized, 0);
+    const items = options?.allowedKeyPrefixes?.length
+      ? result.items.filter(item => options.allowedKeyPrefixes!.some(prefix => item.logicalKey.startsWith(prefix)))
+      : result.items;
+    return items.map(item => `[${item.kind}] ${item.brief}`).join("\n").slice(0, maxChars);
   }
 }

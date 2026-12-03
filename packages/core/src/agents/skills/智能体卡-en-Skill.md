@@ -50,6 +50,15 @@ media / specialist / public / background
 
 `type` is an open plot role, distinct from `kind` and major/minor tier. Locations and artifacts typically use background; organizations typically use faction_leader. New plot roles are allowed; keep newly observed attributes as their own fields.
 
+For a character, record their actual role in this novel, such as protagonist, antagonist, supporting character, ally, or background character. Record occupations and temperament in the tags.
+
+### flow_tags: character tags
+
+- For each character card, extract searchable tags from this novel's setting, outlines, character design and prose. Use a separate short phrase for each supported identity or occupation, personality, pattern of behaviour, archetype, or genre trait that applies to the character.
+- Examples include wandering swordsman and feudal lord for identity, and hot-blooded, dark, or self-sacrificing for behaviour. These are examples. Add vocabulary grounded in the novel. Characters with different plot roles can share these traits.
+- Use established character choices, actions or explicit facts as evidence. The tone of the novel alone does not establish a character's personality. A briefly appearing character can still have a known occupation. Omit traits the source does not support.
+- Reuse equivalent short tags already used in the novel when available. Merge duplicates and synonyms. For non-character entities, record only applicable setting tags.
+
 ### plot_weight reference
 
 protagonist 99 / antagonist 90 / faction_leader 80 / ally_mentor 70 / supporting 55 /
@@ -78,7 +87,7 @@ apply to non-character entities.
 JSON field structure (extension fields welcome):
 
 ```json
-{"roles":[{"tier":"major|minor","name":"name","kind":"character","type":"open category","persona":"identity tags + temperament + how they act","appearance":"appearance","bio":"2-3 sentences: identity, background, situation; prefer under 500 characters, not a hard limit","goal":"what they want","conflict":"who or what blocks them","abilities":"abilities and key resources","relationships":"ties to people and factions","growth":"character arc when known, empty when not","plot_weight":55,"flow_tags":["genre tags"]}]}
+{"roles":[{"tier":"major|minor","name":"name","kind":"character","type":"open category","persona":"identity + temperament + how they act","appearance":"appearance","bio":"2-3 sentences: identity, background, situation; prefer under 500 characters, not a hard limit","goal":"what they want","conflict":"who or what blocks them","abilities":"abilities and key resources","relationships":"ties to people and factions","growth":"character arc when known, empty when not","plot_weight":55,"flow_tags":["character tag"]}]}
 ```
 
 Write every string in English.

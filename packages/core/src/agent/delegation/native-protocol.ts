@@ -155,7 +155,7 @@ type Event =
   | { type: 'model_request'; requestId: string; model: string; api: SkoobNativeModel['api'] }
   | { type: 'session_request'; requestId: string; operation: NativeSessionOperation }
   | { type: 'memory_request'; requestId: string; callId: string; operation: NativeMemoryOperation }
-  | { type: 'model_result'; requestId: string; model: string; usage: SkoobNativeUsage; stopReason: string;
+  | { type: 'model_result'; requestId: string; model: string; usage: SkoobNativeUsage; stopReason: string; taskTurn?: boolean;
       requestedThinking?: boolean; appliedThinkingMode?: 'enabled' | 'disabled' | 'low';
       gatewayRequestId?: string; httpStatus?: number; error?: string }
   | { type: 'progress'; status: string; currentTool?: string; requests: number; tokens: number }

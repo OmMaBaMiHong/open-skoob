@@ -29,7 +29,7 @@ beforeEach(() => {
 
 const roots: string[] = [];
 const stores: PgTestStore[] = [];
-async function makeRuntime(executors: ReadonlyArray<WorkflowStepExecutor>, readExecutionModel?: () => { ownerId: string; service: string; model: string }) {
+async function makeRuntime(executors: ReadonlyArray<WorkflowStepExecutor>, readExecutionModel?: () => { ownerId: string; service: string; model: string } | undefined) {
   const root = await mkdtemp(join(tmpdir(), "skoob-workflow-harness-"));
   roots.push(root);
   const pg = await createPgTestStore("harness");
@@ -59,15 +59,27 @@ it.each([
 describe.runIf(hasTestDatabase)("WorkflowHarness", () => {
   it("persists the selected execution model before the first paid step call", async () => {
     const choice = { ownerId: "owner", service: "custom:flash", model: "flash" };
+    let selected: typeof choice | undefined = choice;
     const step = { id: "writer", type: "chapter_write", version: 1, input: {}, requiresReview: true };
     const { harness, eventStore } = await makeRuntime([{
       type: step.type, version: step.version, fingerprint,
       async execute() { throw new Error("503 Service Unavailable"); },
-    }], () => choice);
+    }], () => selected);
     await harness.start({ id: WF_ID, mode: "write", steps: [step] });
     await expect(harness.runNext(WF_ID)).rejects.toThrow("503 Service Unavailable");
     expect((await harness.status(WF_ID)).status).toBe("failed");
     expect((await eventStore.read(WF_ID)).find(event => event.type === "step.started")?.data).toMatchObject({ stepId: step.id, executionModel: choice });
+    expect(await eventStore.readExecutionModel(WF_ID)).toEqual(choice);
+    selected = { ...choice, model: "deepseek-flash" };
+    await harness.rejectStep(WF_ID, step.id, "", { restartFailedAtVersion: await eventStore.version(WF_ID) });
+    expect(await eventStore.readExecutionModel(WF_ID)).toEqual(selected);
+    await expect(harness.runNext(WF_ID)).rejects.toThrow("503");
+    await harness.resume(WF_ID, { source: "automatic" });
+    expect(await eventStore.readExecutionModel(WF_ID)).toEqual(selected);
+    await expect(harness.runNext(WF_ID)).rejects.toThrow("503");
+    selected = undefined;
+    await harness.resume(WF_ID, { source: "user" });
+    expect(await eventStore.readExecutionModel(WF_ID)).toBeUndefined();
   });
 
   it("starts a fresh revision for an explicit failed-step retry and keeps earlier author feedback", async () => {
@@ -187,7 +199,12 @@ describe.runIf(hasTestDatabase)("WorkflowHarness", () => {
       executors: [executor],
     });
     expect((await reopened.status("workflow-1")).status).toBe("awaiting_review");
-    await reopened.review("workflow-1", "outline", { decision: "confirm" });
+    const confirmations = await Promise.allSettled([
+      reopened.review("workflow-1", "outline", { decision: "confirm" }),
+      reopened.review("workflow-1", "outline", { decision: "confirm" }),
+    ]);
+    expect(confirmations.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    expect((await reopenedStore.readStepEvents("workflow-1", "outline")).filter(event => event.type === "step.confirmed")).toHaveLength(1);
     await reopened.runNext("workflow-1");
 
     expect(await reopened.status("workflow-1")).toMatchObject({

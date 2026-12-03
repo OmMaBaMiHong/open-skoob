@@ -10,6 +10,7 @@
 import { describe, it, expect } from "vitest";
 import { collectSamples, readAssetPage, listAssetCategories } from "./deconstruction-view.js";
 import type { AuditGraphPort } from "./deconstruction-audit.js";
+import { deconstructionExportFiles } from "./deconstruction-export.js";
 
 it("展示新题材与新钩子，不用标准分类覆盖原始标签", async () => {
   const graph = graphWith({ "coalesce(g.genre": [{ genre: "other", genreLabel: "赛博修仙悬疑",
@@ -261,6 +262,34 @@ it("paginates the full chapter catalog even when only the trial has analysis", a
   expect(result.items).toHaveLength(50);
   expect(result.items[0]).toMatchObject({ id: "ch-51", name: "第51章 原标题", kind: "待拆" });
   expect(result.items.at(-1)?.id).toBe("ch-100");
+});
+
+it("uses original chapter titles in the downloaded analysis and skips pending chapters", async () => {
+  const catalog = [
+    { number: 1, title: "第一回 风起" },
+    { number: 2, title: "渡口" },
+    { number: 3, title: "尚未拆解" },
+  ];
+  const graph = graphWith({
+    "collect(DISTINCT e.name)": [
+      { number: 1, title: "风起", summary: "第一章的分析" },
+      { number: 2, title: "第二章 模型生成的名称", summary: "第二章的分析" },
+    ],
+    "count(c) AS n": [{ n: 2 }],
+  });
+  const visible = await readAssetPage(graph, "source", "chapters", 0, 50, catalog);
+  const analyzed = await readAssetPage(graph, "source", "chapters", 0, 50, catalog, "analyzed");
+  expect(analyzed.total).toBe(2);
+  expect(analyzed.items.map(item => item.name)).toEqual(["第一回 风起", "第 2 章 · 渡口"]);
+  expect(analyzed.items.map(item => item.name)).toEqual(visible.items.slice(0, 2).map(item => item.name));
+  const files = deconstructionExportFiles("原著", [{
+    kind: "chapters", label: "章节目录", items: analyzed.items, sourceChapterCount: catalog.length,
+  }])!;
+  const chapters = new TextDecoder().decode(files["章节目录.md"]);
+  expect(chapters).toContain("## 第一回 风起");
+  expect(chapters).toContain("## 第 2 章 · 渡口");
+  expect(chapters).not.toContain("尚未拆解");
+  expect(new TextDecoder().decode(files["成果清单.md"])).toContain("已拆 2 章，原文章节总数：3");
 });
 
 /*

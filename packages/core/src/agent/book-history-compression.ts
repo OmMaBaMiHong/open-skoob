@@ -33,6 +33,8 @@ import {
   type GeneralContextSummaryRequest,
 } from "@skoob/memory/context";
 import { estimatePiContextTokens } from "../llm/provider.js";
+import { withLlmCallScope } from "../llm/call-log.js";
+import { withMechanicalThinkingPolicy } from "../llm/thinking-policy.js";
 import { CONTEXT_ROLL_SHARE } from "../llm/context-overflow.js";
 
 export interface ContextCompressionNotice {
@@ -104,13 +106,14 @@ export function createBookHistoryCompressionTransform(options: BookHistoryCompre
     initial: options.initial,
     summarySystemPrompt: SUMMARY_SYSTEM_PROMPT,
     summarize: async (request: GeneralContextSummaryRequest, signal?: AbortSignal) => {
-      const message = await options.stream(options.model, {
-        systemPrompt: SUMMARY_SYSTEM_PROMPT,
-        messages: [{ role: "user", content: JSON.stringify(request), timestamp: Date.now() }],
-        tools: [],
-      }, {
-        ...(signal ? { signal } : {}),
-      }).result();
+      const message = await withLlmCallScope({ node: "context.summary", stage: "context.summary" }, () =>
+        withMechanicalThinkingPolicy("context.summary", () => options.stream(options.model, {
+          systemPrompt: SUMMARY_SYSTEM_PROMPT,
+          messages: [{ role: "user", content: JSON.stringify(request), timestamp: Date.now() }],
+          tools: [],
+        }, {
+          ...(signal ? { signal } : {}),
+        }).result()));
       if (message.stopReason === "error" || message.stopReason === "aborted") {
         throw new Error(`history summary request failed: ${message.errorMessage ?? message.stopReason}`);
       }

@@ -54,6 +54,7 @@ export interface MemoryHook {
   readonly expectedPayoff: string;
   readonly payoffTiming: string;
   readonly notes: string;
+  readonly meta?: Readonly<Record<string, unknown>>;
 }
 
 interface FactRow {
@@ -85,7 +86,8 @@ const HOOK_SELECT = `
   hook_id AS "hookId", start_chapter AS "startChapter", type, status,
   last_advanced_chapter AS "lastAdvancedChapter",
   expected_payoff AS "expectedPayoff",
-  payoff_timing AS "payoffTiming", notes`;
+  payoff_timing AS "payoffTiming", notes,
+  coalesce(meta, '{}'::jsonb) AS meta`;
 
 /* ── 事实（时间性） ── */
 
@@ -297,14 +299,14 @@ async function recentMemorySummaries(domain: MemoryDomain, domainId: string, cou
 
 async function upsertMemoryHook(domain: MemoryDomain, domainId: string, hook: MemoryHook): Promise<void> {
   await queryStrict(
-    `INSERT INTO memory_hook (domain, domain_id, hook_id, start_chapter, type, status, last_advanced_chapter, expected_payoff, payoff_timing, notes)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+    `INSERT INTO memory_hook (domain, domain_id, hook_id, start_chapter, type, status, last_advanced_chapter, expected_payoff, payoff_timing, notes, meta)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb)
      ON CONFLICT (domain, domain_id, hook_id) DO UPDATE SET
        start_chapter = EXCLUDED.start_chapter, type = EXCLUDED.type, status = EXCLUDED.status,
        last_advanced_chapter = EXCLUDED.last_advanced_chapter, expected_payoff = EXCLUDED.expected_payoff,
-       payoff_timing = EXCLUDED.payoff_timing, notes = EXCLUDED.notes`,
+       payoff_timing = EXCLUDED.payoff_timing, notes = EXCLUDED.notes, meta = EXCLUDED.meta`,
     [domain, domainId, hook.hookId, hook.startChapter, hook.type, hook.status,
-      hook.lastAdvancedChapter, hook.expectedPayoff, hook.payoffTiming, hook.notes],
+      hook.lastAdvancedChapter, hook.expectedPayoff, hook.payoffTiming, hook.notes, JSON.stringify(hook.meta ?? {})],
   );
 }
 
@@ -313,6 +315,40 @@ async function clearMemoryHooks(domain: MemoryDomain, domainId: string): Promise
     `DELETE FROM memory_hook WHERE domain = $1 AND domain_id = $2`,
     [domain, domainId],
   );
+}
+
+/** Keep the evidence used for adaptation when the current hook projection moves on. */
+async function recordMemoryHookVersions(domain: MemoryDomain, domainId: string, chapter: number,
+  hooks: ReadonlyArray<Pick<MemoryHook, "hookId" | "startChapter" | "status" | "type" | "expectedPayoff" | "notes">>): Promise<void> {
+  const states = hooks.map(({hookId, startChapter, type, status, expectedPayoff, notes}) =>
+    ({ hookId, state: {startChapter, type, status, expectedPayoff, notes} }));
+  await queryStrict(`WITH prior AS (
+    SELECT DISTINCT ON (hook_id) hook_id, state FROM memory_hook_version
+    WHERE domain=$1 AND domain_id=$2 AND effective_chapter <= $3
+    ORDER BY hook_id, effective_chapter DESC
+  ), incoming AS (
+    SELECT item->>'hookId' AS hook_id, item->'state' AS state FROM jsonb_array_elements($4::jsonb) item
+  )
+  INSERT INTO memory_hook_version(domain, domain_id, hook_id, effective_chapter, state)
+  SELECT $1,$2,hook_id,$3,incoming.state FROM prior FULL JOIN incoming USING (hook_id)
+  WHERE incoming.state IS DISTINCT FROM prior.state
+  ON CONFLICT(domain,domain_id,hook_id,effective_chapter) DO UPDATE SET state=EXCLUDED.state`,
+    [domain,domainId,chapter,JSON.stringify(states)]);
+}
+
+/** Open revisions that were actually in effect during at least one requested chapter. */
+async function memoryHookVersions(domain: MemoryDomain, domainId: string, start: number, end: number) {
+  return queryStrict<{ hookId: string; startChapter: number; type: string; expectedPayoff: string; notes: string; validFrom: number; validUntil: number | null }>(
+    `WITH revisions AS (
+      SELECT hook_id, state, effective_chapter,
+        lead(effective_chapter) OVER (PARTITION BY hook_id ORDER BY effective_chapter)-1 AS until
+      FROM memory_hook_version WHERE domain=$1 AND domain_id=$2 AND effective_chapter <= $4
+    )
+    SELECT hook_id AS "hookId", (state->>'startChapter')::integer AS "startChapter", state->>'type' AS type,
+      state->>'expectedPayoff' AS "expectedPayoff", state->>'notes' AS notes, effective_chapter AS "validFrom", until AS "validUntil"
+    FROM revisions WHERE state IS NOT NULL AND (until IS NULL OR until >= $3)
+      AND (state->>'startChapter')::integer <= $4 AND lower(state->>'status') NOT IN ('resolved','closed','done','已回收','已解决')
+    ORDER BY effective_chapter DESC, hook_id`, [domain,domainId,start,end]);
 }
 
 async function activeMemoryHooks(domain: MemoryDomain, domainId: string): Promise<MemoryHook[]> {
@@ -325,7 +361,7 @@ async function activeMemoryHooks(domain: MemoryDomain, domainId: string): Promis
   );
 }
 
-return { insertMemoryFact, invalidateMemoryFact, currentMemoryFacts, memoryFactsAt, memoryFactHistory, memoryFactsByPredicate, memoryFactsForCharacters, applyMemoryFactChanges, memoryAllFactsAt, clearMemoryFacts, upsertMemorySummary, clearMemorySummaries, memorySummaries, memorySummariesByCharacters, memoryChapterCount, recentMemorySummaries, upsertMemoryHook, clearMemoryHooks, activeMemoryHooks };
+return { insertMemoryFact, invalidateMemoryFact, currentMemoryFacts, memoryFactsAt, memoryFactHistory, memoryFactsByPredicate, memoryFactsForCharacters, applyMemoryFactChanges, memoryAllFactsAt, clearMemoryFacts, upsertMemorySummary, clearMemorySummaries, memorySummaries, memorySummariesByCharacters, memoryChapterCount, recentMemorySummaries, upsertMemoryHook, clearMemoryHooks, activeMemoryHooks, recordMemoryHookVersions, memoryHookVersions };
 }
 export type NarrativeStore = ReturnType<typeof createNarrativeStore>;
 
@@ -335,7 +371,7 @@ export async function purgeNarrativeDomain(
   domain: MemoryDomain,
   domainId: string,
 ): Promise<void> {
-  for (const table of ["memory_fact", "memory_summary", "memory_hook"]) {
+  for (const table of ["memory_fact", "memory_summary", "memory_hook", "memory_hook_version"]) {
     await db.query(`DELETE FROM ${table} WHERE domain=$1 AND domain_id=$2`, [domain, domainId]);
   }
 }

@@ -264,6 +264,7 @@ function tianwangRuntime(): StudioTianwangRuntime & {
     }),
     readWorkflow: () => snapshot,
     knowledgeGraphStatus: () => ({ status: "available" }),
+    readExecutionModel: vi.fn(async () => undefined),
     readEvents: vi.fn((_workflowId: string, _after?: number) => [{
       id: "event-2",
       workflowId: snapshot.workflowId,

@@ -16,6 +16,6 @@ export const ptree = {
   },
 };
 
-export const USER_AGENT = "omp/18.3.1";
+export const USER_AGENT = "skoob-research/1.0";
 // The former one-shot worker's explicit env whitelist excluded these secrets.
 export const $env: { GITHUB_TOKEN?: string; GH_TOKEN?: string } = Object.freeze({});

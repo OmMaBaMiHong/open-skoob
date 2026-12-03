@@ -29,7 +29,7 @@ import {
   FileText, Image as ImageIcon, Loader2, Zap, ListChecks, Grid2X2, Feather, Sparkles,
 } from "lucide-react";
 import { ComposerCapabilityMenu, ComposerAddButton, COMPOSER_MENU_ITEMS, type ComposerMenuKind } from "./ComposerCapabilityMenu";
-import type { ModelPickerVideoOption } from "./ModelPicker";
+import type { ModelPickerVideoOption, ModelThinkingControl } from "./ModelPicker";
 import { useComposerTeams } from "../hooks/use-composer-teams";
 import { ComposerInput } from "./ComposerInput";
 import type { SkillInfo, GraphAgent, GenreInfo, AgentTemplateInfo, CapabilityRef } from "../lib/api";
@@ -137,7 +137,7 @@ export function Composer({
   value, onChange: onText, onSend, onAbort, busy, disabled, placeholder,
   summoned, onSummonedChange, skills, genres, templates,
   files, onFilesChange,
-  model, models, selected, thinkingWhileBusy, onModelChange, onManageModels, modelNotice, modelsLoading, onLoadModels, onLoadDirectory, videoModelOptions,
+  model, models, selected, imageModels, selectedImage, onImageModelChange, thinkingWhileBusy, thinkingControl, onModelChange, onManageModels, modelNotice, modelsLoading, onLoadModels, onLoadDirectory, videoModelOptions,
   sendLabel, submitOn = "enter", banner, allowEmpty = false, presentation, homeToolStyle = "expanded", placeholderExamples, showSourceHint = true, tools = true,
   autoRun, onAutoRunChange, autoRunDisabled, toolbar,
   readOnly, textareaRef, inputLabel = "创作内容", rows, attachmentControl, attachmentButton = true, capabilityMenuKinds, onMenuControl, agentSelection = "profile",
@@ -194,7 +194,11 @@ export function Composer({
   readonly selected?: ModelChoice | null;
   readonly models?: ReadonlyArray<ModelChoice>;
   readonly onModelChange?: (m: ModelChoice) => void;
+  readonly imageModels?: ReadonlyArray<ModelChoice>;
+  readonly selectedImage?: ModelChoice | null;
+  readonly onImageModelChange?: (m: ModelChoice | null) => void;
   readonly thinkingWhileBusy?: boolean;
+  readonly thinkingControl?: ModelThinkingControl;
   /** 只读展示用（没有可选清单时的兜底，例如服务未配置）。 */
   readonly model?: string;
   readonly onManageModels?: () => void;
@@ -302,17 +306,20 @@ export function Composer({
   const distillFile = useRef<{ name: string; text: string } | null>(null);
   useEffect(() => {
     if (menu !== "style") return;
+    let active = true;
     if (!styleAssetsCache || Date.now() - styleAssetsCache.at > 60_000) {
       void fetchStyleAssets().then(items => { styleAssetsCache = { at: Date.now(), items }; setStyleAssets(items); }).catch(() => undefined);
     }
     if (bookId) {
-      void import("../lib/api").then(({ fetchBook }) => fetchBook(bookId)).then(d => {
-        const ids = (d.book as { styleAssetIds?: unknown }).styleAssetIds;
+      void import("../lib/api").then(({ fetchWorkbenchAssets }) => fetchWorkbenchAssets(bookId)).then(d => {
+        if (!active) return;
+        const ids = d.styleAssetIds;
         if (Array.isArray(ids)) setMountedStyles(ids.filter((id): id is string => typeof id === "string"));
       }).catch(() => undefined);
     } else {
       setMountedStyles(readPendingStyleAssets());
     }
+    return () => { active = false; };
   }, [menu, bookId, styleRefresh]);
   const toggleStyleAsset = useCallback((slug: string) => {
     if (styleBusy) return;
@@ -732,14 +739,15 @@ export function Composer({
         presentation={presentation} homeToolStyle={homeToolStyle} attachmentButton={attachmentButton}
         sendClassName={sendClassName ?? (presentation === "home" && homeToolStyle === "expanded" ? buttonClass({ variant: "primary" }) : undefined)}
         extraTools={distillMode ? (
-          <button type="button" className="cp-btn cp-distill is-on" disabled={distillBusy}
+          <Button surface="composerTool" className="cp-distill is-on" disabled={distillBusy}
             title={distillBusy ? "正在蒸馏文风…" : "蒸馏模式开启中：粘贴一段文章或传 txt/md 后发送即提炼风格；点击关闭"}
             aria-pressed="true" onClick={() => { setDistillMode(false); setDistillNotice(null); }}>
             {distillBusy ? <Loader2 size={12} className="cp-spin" /> : <Sparkles size={12} />}蒸馏
-          </button>
+          </Button>
         ) : undefined}
         files={tools ? { onPick: pickFiles, onOpen: openFiles, inputRef: fileRef, uploading, accept: attachmentControl ? undefined : ".txt,.md,.markdown,.json,.csv,image/*" } : undefined}
-        model={models ? { models, allowThinkingWhileDisabled: thinkingWhileBusy && !disabled, selected: selected ?? null, onChange: m => onModelChange?.(m),
+        model={models ? { models, allowThinkingWhileDisabled: thinkingWhileBusy && !disabled, thinkingControl, selected: selected ?? null, onChange: m => onModelChange?.(m),
+          imageModels, selectedImage, onImageChange: onImageModelChange,
           onManage: onManageModels, fallback: model, notice: modelNotice, loading: modelsLoading, onLoadModels, videoOptions: videoModelOptions,
           triggerClassName: presentation === "home" && homeToolStyle === "expanded" ? buttonClass() : undefined } : model}
         onManageModels={onManageModels}
@@ -752,7 +760,7 @@ export function Composer({
                 自动态橙色点亮，斜杠菜单两条目与它共用同一状态。 */}
             {onAutoRunChange && <div ref={modeRootRef} style={{ display: "inline-flex" }}>
               <button type="button" ref={modeBtnRef}
-                className={`cp-btn cp-mode${autoRun ? " is-auto" : ""}`}
+                className={buttonClass({ surface: "composerTool" }, autoRun ? "cp-mode is-auto" : "cp-mode")}
                 disabled={autoRunDisabled}
                 aria-haspopup="menu" aria-expanded={modeOpen}
                 title="选择推进方式：自动一路到底，或每步停下等确认"

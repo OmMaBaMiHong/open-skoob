@@ -48,14 +48,26 @@ function pagination(details: Record<string, unknown>, unit: "字符" | "分段")
   return [`还有后续${unit === "字符" ? "内容" : "分段"}`, ...(next === undefined ? [] : [`下一${unit}位置 ${next}`])];
 }
 
+function safeProgressText(result?: { content?: ReadonlyArray<{ type?: string; text?: string }>; details?: unknown }): string | undefined {
+  if (!result) return undefined;
+  const details = record(result.details);
+  // Only project explicit host-curated progress labels; never leak raw message/content/URLs/credentials.
+  const candidate = [details.progressText, details.stageLabel]
+    .find((value): value is string => typeof value === "string" && value.trim().length > 0);
+  if (!candidate) return undefined;
+  const cleaned = candidate.replace(/[\x00-\x1f\x7f]|[\u202a-\u202e\u2066-\u2069]/gu, " ").replace(/\s+/gu, " ").trim();
+  if (!cleaned || /https?:\/\/|[:@?=]/u.test(cleaned)) return undefined;
+  return cleaned.length > 120 ? `${cleaned.slice(0, 119)}…` : cleaned;
+}
+
 /** Call finished only after the receipt is durable. Artifacts must be committed, owned host refs. */
 export function generalToolDisplay(input: {
   name: string; label: string; args: unknown; stage: "started" | "progress" | "finished";
-  result?: { details?: unknown; isError?: boolean }; artifacts?: readonly ArtifactRef[];
+  result?: { content?: ReadonlyArray<{ type?: string; text?: string }>; details?: unknown; isError?: boolean }; artifacts?: readonly ArtifactRef[];
 }): { label: string; summary: string } {
   const known = Object.hasOwn(labels, input.name);
   const label = known ? labels[input.name as keyof typeof labels] : safeLabel(input.label);
-  if (input.stage === "progress") return { label, summary: "已收到工具进度更新，仍在执行" };
+  if (input.stage === "progress") return { label, summary: safeProgressText(input.result) ?? "已收到工具进度更新，仍在执行" };
   const args = record(input.args);
   if (input.stage === "started") {
     const parts = [known ? `正在${label}` : "正在执行"];

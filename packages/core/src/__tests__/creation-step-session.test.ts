@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { createAssistantMessageEventStream, type AssistantMessage, type Model, type Api } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { runCreationStepSession, type CreationStepSessionOptions } from "../creation-loop/step-session.js";
-import { PostgresDurableStorage } from "../agent/runtime/durable-storage.js";
+import { PostgresRuntimeStateStore } from "../agent/runtime/state-store.js";
 import type { WorkflowSnapshot } from "../workflow/contracts.js";
 import { outlineGenerationKey } from "../creation-loop/outline-generation-key.js";
 
@@ -31,7 +31,7 @@ function fixture(answers: Array<Pick<AssistantMessage, "content" | "stopReason">
 function setup(stream: StreamFn): CreationStepSessionOptions {
   const scope = `creation-step-test:${randomUUID()}`;
   return { context: { client: { _piModel: model, defaults: { maxTokens: 4000 } } as never, model: model.id, projectRoot: "/tmp" },
-    generation: "initial", interactive: true, stream, openStorage: () => PostgresDurableStorage.open(pool, scope),
+    generation: "initial", interactive: true, stream, openStateStore: () => new PostgresRuntimeStateStore(pool),
     execution: { input: { bookId: "step-test", inspiration: "雨港悬疑" }, confirmedOutputs: { intent: { title: "雨港" } }, reviewFeedback: "保留既有主角",
       context: { workflowId: scope, stepId: "outline", attempt: 1, signal: new AbortController().signal,
         artifacts: { write: vi.fn(), verify: vi.fn().mockResolvedValue(true) }, recordUsage: vi.fn(), assertActive: vi.fn() } },
@@ -58,6 +58,18 @@ it("recovers ordinary tool errors with changed guidance and preserves author fee
   expect(JSON.stringify(f.requests)).toContain("之前的总纲已保存");
   expect(options.readPlan).toHaveBeenCalledOnce();
   expect(options.execution.context.recordUsage).toHaveBeenCalledTimes(5);
+});
+it("pages an explicitly opened historical material from one read and lists only its id", async () => {
+  const id = "chapter_plan-10";
+  const f = fixture([call("read_creation_material"), call("read_creation_material", { stepId: id, length: 8 }),
+    call("read_creation_material", { stepId: id, offset: 8 }), call("execute_creation_step")]);
+  const options = setup(f.stream);
+  const read = vi.fn().mockResolvedValue({ chapters: [{ title: "作者确认的新章纲" }] });
+  const list = vi.fn().mockResolvedValue([id]);
+  await runCreationStepSession({ ...options, execution: { ...options.execution, readConfirmedMaterial: read, listConfirmedMaterials: list } });
+  expect(read.mock.calls).toEqual([[id]]);
+  expect(list).toHaveBeenCalledOnce();
+  expect(JSON.stringify(f.requests)).toContain("作者确认的新章纲");
 });
 it("restores a saved business receipt without another model or handler call", async () => {
   const f = fixture([call("execute_creation_step")]); const options = setup(f.stream);

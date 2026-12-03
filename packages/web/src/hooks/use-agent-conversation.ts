@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useGeneralAgent } from "./use-general-agent";
 import { ApiError, fetchRequestModel } from "../lib/api";
-import { chatRequestParams } from "../lib/model-choice";
+import { chatRequestParams, readModelChoice } from "../lib/model-choice";
 import { AUTH_CHANGED_EVENT, readAuth } from "../lib/auth-storage";
 import { executeAgentInteraction, fetchAgentInteraction, openAgentInteraction, openDeconstructionConversation, openTheaterConversation, adoptGeneralSession, type DeconstructionOriginal } from "../lib/general-agent-api";
 import { generalInteractionActivity, type AgentInteractionActivity } from "../lib/general-agent-state";
@@ -22,7 +22,9 @@ type AgentInteractionTarget = AgentConversationReviewTarget;
 export interface AgentConversationOptions {
   session: AgentConversationSession;
   interactionKey?: unknown;
+  observeWhenHidden?: boolean;
   initialModel?: AgentMessageInput["model"];
+  useBookThinking?: boolean;
   activity?: AgentInteractionActivity;
   operationActivity?: AgentInteractionActivity;
   reviewTarget?: AgentInteractionTarget | null;
@@ -46,7 +48,7 @@ export function useAgentConversation(options: AgentConversationOptions) {
   const scopeRef = useRef(scope); scopeRef.current = scope;
   const [opened, setOpened] = useState<{ scope: string; sessionId: string; model?: AgentMessageInput["model"]; original?: DeconstructionOriginal } | null>(null);
   const [openError, setOpenError] = useState<{ scope: string; message: string; code?: string } | null>(null);
-  const [operationFailure, setOperationFailure] = useState<{ scope: string; message: string } | null>(null);
+  const [operationFailure, setOperationFailure] = useState<{ scope: string; message: string; uncertainRequestId?: string } | null>(null);
   const setOperationError = useCallback((message: string | null) => setOperationFailure(message ? { scope: scopeRef.current, message } : null), []);
   const identity = useRef(readAuth());
   useEffect(() => {
@@ -73,7 +75,7 @@ export function useAgentConversation(options: AgentConversationOptions) {
   const [draft, setDraft] = useState<GeneralAgentDraft | null>(null);
   const input = useSyncExternalStore(draft?.subscribe ?? idleSubscribe, draft?.getSnapshot ?? emptyDraft, draft?.getSnapshot ?? emptyDraft);
   const sessionId = source.kind === "session" ? source.sessionId ?? input?.sessionId ?? null : opened?.scope === scope ? opened.sessionId : null;
-  const agent = useGeneralAgent(sessionId), agentRef = useRef(agent); agentRef.current = agent;
+  const agent = useGeneralAgent(sessionId, { observeWhenHidden: options.observeWhenHidden }), agentRef = useRef(agent); agentRef.current = agent;
   const latest = agent.state?.inputs.at(-1);
   const binding = source.kind === "source" ? { kind: "source" as const, id: source.sourceId } : source.kind === "binding" ? source.binding : latest?.binding;
   const currentBindingKey = bindingKey(binding), bindingRef = useRef(binding); bindingRef.current = binding;
@@ -93,6 +95,21 @@ export function useAgentConversation(options: AgentConversationOptions) {
     setOpenError(null); setAttempt(value => value + 1);
   }, [scope, openError, snapshot]);
   const snapshotRef = useRef(snapshot); snapshotRef.current = snapshot;
+  useEffect(() => {
+    const pending = pendingCommand.current;
+    const target = snapshot?.target;
+    if (commandBusy || !pending || pending.binding.kind !== "book"
+      || bindingKey(pending.binding) !== currentBindingKey
+      || !target || target.workflowId !== pending.target.workflowId || target.version <= pending.target.version) return;
+    const advanced = pending.kind === "pause"
+      ? snapshot.status === "paused" || !snapshot.running
+      : target.stepId !== pending.target.stepId
+        || snapshot.running || snapshot.status === "awaiting_review" || snapshot.status === "succeeded";
+    if (!advanced) return;
+    pendingCommand.current = null;
+    setOperationFailure(failure =>
+      failure?.scope === scope && failure.uncertainRequestId === pending.requestId ? null : failure);
+  }, [commandBusy, currentBindingKey, scope, snapshot]);
   const loadInteraction = useCallback(async (signal?: AbortSignal) => {
     const current = bindingRef.current, currentScope = scopeRef.current, request = ++snapshotRequest.current;
     if (!current) return;
@@ -117,10 +134,16 @@ export function useAgentConversation(options: AgentConversationOptions) {
     observedProgress.current = { scope, sessionId, key: progressKey };
     if (progressKey) optionsRef.current.onProgress?.(restored ? "restored" : "changed");
   }, [scope, sessionId, progressKey, agent.connection]);
+  const recentActionVersion = useRef<{ key: string; version: number; at: number } | null>(null);
   // No separate polling loop: read on mount, domain revision, terminal tool/run
   // transitions and explicit recovery. Token/delta events do not reload business.
   useEffect(() => {
     if (!binding) return;
+    const recent = recentActionVersion.current;
+    if (recent && recent.key === currentBindingKey && typeof options.interactionKey === "number"
+      && recent.version === options.interactionKey && Date.now() - recent.at < 2000) {
+      return;
+    }
     const controller = new AbortController(); void loadInteraction(controller.signal);
     return () => controller.abort();
   }, [scope, currentBindingKey, options.interactionKey, options.activity?.running, options.activity?.stopping, progressKey, attempt, loadInteraction]);
@@ -136,32 +159,58 @@ export function useAgentConversation(options: AgentConversationOptions) {
     if ((kind === "confirm" || kind === "reject") && !sameTarget(optionsRef.current.reviewTarget, current.target)) { setOperationError("待审内容已更新，请先查看当前内容后再审阅"); return false; }
     commandRunning.current = true; setCommandBusy(true); setOperationError(null);
     const currentScope = scopeRef.current, key = bindingKey(current.binding);
+    let submitted: AgentInteractionCommand | undefined;
     try {
       const pending = pendingCommand.current;
       const same = pending && pending.kind === kind && pending.feedback === feedback && bindingKey(pending.binding) === key
         && pending.target.workflowId === current.target.workflowId && pending.target.stepId === current.target.stepId && pending.target.version === current.target.version;
-      if (!same) {
+      const actionDef = current.actions.find(action => action.kind === kind);
+      const implicitChoice = !selectedModel && actionDef?.modelSelection === "current" ? readModelChoice() : null;
+      const candidateModel = selectedModel ?? (implicitChoice ? { service: implicitChoice.service, model: implicitChoice.id } : undefined);
+      const changedRetryModel = same && current.binding.kind === "book" && (kind === "retry" || kind === "resume") && candidateModel
+        && (pending.model?.service !== candidateModel.service || pending.model?.model !== candidateModel.model);
+      if (changedRetryModel) {
+        const latest = await fetchAgentInteraction(current.binding);
+        if (scopeRef.current !== currentScope || bindingKey(bindingRef.current) !== key) return false;
+        if (!sameTarget(latest.target, current.target)) {
+          pendingCommand.current = null;
+          setBusiness({ scope: currentScope, key, snapshot: latest });
+          return false;
+        }
+      }
+      if (!same || changedRetryModel) {
         const model = selectedModel ? {service:selectedModel.service,id:selectedModel.model}
-          : current.actions.find(action=>action.kind === kind)?.modelSelection === "current" ? await fetchRequestModel() : null;
+          : actionDef?.modelSelection === "current" ? await fetchRequestModel() : null;
         if (scopeRef.current !== currentScope || bindingKey(bindingRef.current) !== key) return false;
         pendingCommand.current = { requestId: crypto.randomUUID(), binding: current.binding, kind, target: current.target,
-          ...(kind === "pause" || kind === "cancel" ? {} : { thinking: chatRequestParams().thinking }),
+          ...(kind === "pause" || kind === "cancel" || optionsRef.current.useBookThinking ? {} : { thinking: chatRequestParams().thinking }),
           ...(feedback === undefined ? {} : { feedback }), ...(model?.service && model.id ? { model: { service: model.service, model: model.id } } : {}) };
       }
-      const result = await executeAgentInteraction(pendingCommand.current!);
+      submitted = pendingCommand.current!;
+      const result = await executeAgentInteraction(submitted);
       if (scopeRef.current !== currentScope || bindingKey(bindingRef.current) !== key) return false;
+      if (result.target) recentActionVersion.current = { key, version: result.target.version, at: Date.now() };
       pendingCommand.current = null; setBusiness({ scope: currentScope, key, snapshot: result }); setBusinessError(null);
-      optionsRef.current.onProgress?.(); await agentRef.current.refresh(); return true;
+      optionsRef.current.onProgress?.();
+      // Refresh the conversation transcript asynchronously so action controls unlock immediately.
+      void agentRef.current.refresh().catch(() => undefined);
+      return true;
     } catch (cause) {
-      if (scopeRef.current === currentScope) {
-        // An authoritative validation/CAS rejection did not accept this command.
-        // Transport uncertainty must still retry its original target and choice.
-        if (cause instanceof ApiError && cause.status >= 400 && cause.status < 500 && cause.status !== 408) pendingCommand.current = null;
-        setOperationError(errorText(cause));
-      }
+      if (scopeRef.current !== currentScope || bindingKey(bindingRef.current) !== key) return false;
+      const rejected = cause instanceof ApiError && cause.status >= 400 && cause.status < 500 && cause.status !== 408;
+      if (submitted && rejected) pendingCommand.current = null;
+      setOperationFailure({
+        scope: currentScope,
+        message: errorText(cause),
+        ...(submitted && !rejected ? { uncertainRequestId: submitted.requestId } : {}),
+      });
       return false;
+    } finally {
+      if (scopeRef.current === currentScope && bindingKey(bindingRef.current) === key) {
+        commandRunning.current = false;
+        setCommandBusy(false);
+      }
     }
-    finally { if (scopeRef.current === currentScope) { commandRunning.current = false; setCommandBusy(false); } }
   }, []);
   const stopRun = useCallback((id: string) => {
     const currentScope = scopeRef.current;
@@ -169,12 +218,13 @@ export function useAgentConversation(options: AgentConversationOptions) {
       .catch(cause => { if (scopeRef.current === currentScope) setOperationError(errorText(cause)); });
   }, []);
   const external = snapshot ? { running: snapshot.running, controlOwner: "business" as const, message: snapshot.running && options.activity?.running ? options.activity.message : snapshot.message,
+    since: snapshot.running && options.activity?.running ? options.activity.since : undefined,
     stopping: snapshot.status === "stopping" || commandBusy, onStop: snapshot.actions.some(item => item.kind === "pause") ? () => void action("pause") : undefined }
     : options.activity ? { ...options.activity, controlOwner: "business" as const, onStop: binding ? undefined : options.activity.onStop } : undefined;
   const activity = operationBusy ? { running: true, message: "正在提交任务操作", stopping: true }
     : options.operationActivity?.running ? { ...options.operationActivity,controlOwner: "business" as const }
     : input?.phase === "waiting_files" || input?.phase === "sending" ? { running: true, message: input.phase === "waiting_files" ? "等待附件上传" : "正在发送" }
-    : generalInteractionActivity(agent.state, stopRun, external);
+    : generalInteractionActivity(agent.state, stopRun, external) ?? external;
   const questionEntry = Object.entries(agent.state?.questions ?? {})[0];
   const question = !operationBusy && !external?.running && questionEntry ? { ...questionEntry[1], runId: questionEntry[0] } : undefined;
   const model = opened?.scope === scope ? opened.model ?? options.initialModel : options.initialModel;

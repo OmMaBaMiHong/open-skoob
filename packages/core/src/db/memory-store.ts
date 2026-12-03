@@ -26,5 +26,5 @@ export const {
   recentMemorySummaries,
   upsertMemoryHook,
   clearMemoryHooks,
-  activeMemoryHooks
+  activeMemoryHooks, recordMemoryHookVersions, memoryHookVersions
 } = createNarrativeStore((sql, params) => queryStrict(sql, params ?? []));

@@ -13,7 +13,7 @@ import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from
 import { createPgCatalogSchema, hasCatalogDatabase, type PgCatalogSchema } from "./helpers/pg-catalog-schema.js";
 import {
   ensureChatSession, getChatSession, deleteChatSession, appendChatMessage,
-  addChatParticipants, listChatMessages, listBookChat, markChatRead,
+  addChatParticipants, listChatMessages, listBookChat, listBookRoundSessions, markChatRead,
 } from "../db/chat-store.js";
 
 const describeDb = hasCatalogDatabase ? describe : describe.skip;
@@ -51,6 +51,17 @@ describeDb("会话", () => {
     await ensureChatSession({ bookId: "另一本", uid: "round:run-A", kind: "round", title: "别的" });
     expect(await listBookChat(BOOK)).toHaveLength(1);
     expect(await listBookChat("另一本")).toHaveLength(1);
+  });
+
+  it("projects only simulation sessions for the selected workbench stage", async () => {
+    const session = await round();
+    await appendChatMessage({ sessionId: session.id, senderKind: "agent", senderName: "角色", content: "推演" });
+    await ensureChatSession({ bookId: BOOK, uid: "other-round", kind: "round", title: "正文", stage: "chapter_write" });
+    await ensureChatSession({ bookId: BOOK, uid: "discussion", kind: "custom", title: "讨论", stage: "outline" });
+    expect(await listBookRoundSessions(BOOK, "outline")).toEqual([{
+      uid: session.uid, kind: "round", stage: session.stage, runId: session.runId,
+      chapter: session.chapter, createdAt: session.createdAt, lastSeq: 1,
+    }]);
   });
 
   it("删会话连带删消息", async () => {

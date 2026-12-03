@@ -6,6 +6,7 @@ import { ContinuityAuditor } from "../agents/continuity.js";
 import { ensureCreationChapterOutline } from "../agents/creation-chapter-detail.js";
 import { LengthNormalizerAgent } from "../agents/length-normalizer.js";
 import { settleCreationChapter } from "../agents/creation-settlement.js";
+import { getStepSkillProtocol } from "../creation-loop/skill-assembly.js";
 import { sourceReferenceOrSkip } from "../creation-loop/source-reference.js";
 import { __resetBookPersistence, getBookPersistence } from "../state/book-persistence.js";
 vi.mock("../agents/chapter-writing-session.js", () => ({ runChapterWritingSession: vi.fn() }));
@@ -44,30 +45,53 @@ it("uses words for an English chapter target and preserves the author's newer le
   expect(options.targetLength).toBe(2000);
   expect(options.materials).toContain("Write this chapter in 3000 words.");
 });
-it("puts the fixed recap in the first prompt and uses only the immediate predecessor as the opening hook", async () => {
+it("starts consecutive chapters with a stable L1 skill+style cache prefix, inlines L2 previous ending, and loads L3 materials on request", async () => {
   const book = getBookPersistence();
   await book.putFile("context-book", "chapters/0001.md", "先前情节。\n门外有人敲了三下。");
   await book.putFile("context-book", "chapters/0002.md", "她在门缝下看见了失踪多年的戒指。");
   await book.putFile("context-book", "chapters/0004.md", "未来章节不进入本次写作。");
+  await book.putFile("context-book", "story/style_guide.md", "本书文风是短句。");
+  await book.saveChapters("context-book", [1, 2, 4].map(number => ({
+    meta: { number, title: "本章", status: "ready-for-review", wordCount: 12, createdAt: "now", updatedAt: "now" },
+    contentSha256: "saved", objectPath: `chapters/${String(number).padStart(4,"0")}.md`,
+  })));
   const agent = new CreationCycleAgent(context as never);
   await agent.writeChapter(request());
   await agent.writeChapter({ ...request(), input: { ...request().input, chapterNumber: 3 } });
   const [second, third] = vi.mocked(runChapterWritingSession).mock.calls.map(([options]) => options);
-  expect(second!.instructions).toContain("复盘要素（已装载）");
-  expect(second!.instructions).toContain("战利品与缴获");
+  expect(getStepSkillProtocol).toHaveBeenCalledTimes(2);
+  // L1 system prompt stays byte-identical across chapters for Prompt Cache reuse, and includes skill + book style without bookId prefix.
+  expect(second!.instructions).toContain("本书资料索引");
+  expect(second!.instructions).toContain("本书文风是短句");
+  expect(second!.instructions).toContain("写正文");
+  expect(second!.instructions).not.toMatch(/^# context-book/u);
   expect(third!.instructions).toBe(second!.instructions);
+  // L2 user prompt directly provides the prior chapter ending so routine chapters don't waste an LLM tool round-trip.
   expect(second!.materials).toContain("门外有人敲了三下");
-  expect(second!.materials).not.toContain("失踪多年的戒指");
+  expect(third!.materials).toContain("本章已确认章纲 · 3");
   expect(third!.materials).toContain("失踪多年的戒指");
-  expect(third!.materials).not.toContain("未来章节不进入本次写作");
-  expect(second!.materials).not.toContain("写复盘前用 read_skill_resource");
+  expect(second!.materials).not.toContain("未来章节不进入本次写作");
+  expect(JSON.stringify(await invoke(second!, "read_skill_resource", { path: "book/previous" }))).toContain("门外有人敲了三下");
+  expect(JSON.stringify(await invoke(third!, "read_skill_resource", { path: "book/previous" }))).toContain("失踪多年的戒指");
+  expect(JSON.stringify(await invoke(second!, "read_skill_resource", { path: "book/style" }))).toContain("本书文风是短句");
+  const skill = JSON.stringify(await invoke(second!, "read_skill_resource", { path: "SKILL.md" }));
+  expect(skill).toContain("写正文");
+  expect(skill).not.toContain("本书资料索引");
 });
 it.each(["zh", "en"])("keeps full author/confirmed inputs and selected model without a mandatory recipe (%s)", async language => {
   const input = { ...request().input, language, authorInstruction: "第一人称，不改钥匙归属" };
   await new CreationCycleAgent(context as never).writeChapter({ ...request(), input, reviewFeedback: "保留姐姐的秘密" });
   const options = vi.mocked(runChapterWritingSession).mock.calls[0]![0];
   expect(options.context.model).toBe("selected-model");
-  for (const text of ["原始要求：章末有人用父亲口吻敲门", "世界规则末尾约束", "人物档案末尾约束", "第一人称，不改钥匙归属", "保留姐姐的秘密", "已有推演事实"]) expect(options.materials).toContain(text);
+  for (const text of ["原始要求：章末有人用父亲口吻敲门", "第一人称，不改钥匙归属", "保留姐姐的秘密"]) expect(options.materials).toContain(text);
+  // Heavy L3 materials stay lazy until explicitly read; already-paid simulation is inlined in L2.
+  for (const [section, marker] of [["worldview","世界规则末尾约束"],["characters","人物档案末尾约束"]]) {
+    expect(options.materials).not.toContain(marker);
+    expect(options.instructions).not.toContain(marker);
+    expect(JSON.stringify(await invoke(options, "read_skill_resource", {path: `book/${section}`}))).toContain(marker);
+  }
+  expect(options.materials).toContain("已有推演事实");
+  expect(JSON.stringify(await invoke(options, "read_skill_resource", {path: "book/simulation"}))).toContain("已有推演事实");
   expect(ensureCreationChapterOutline).not.toHaveBeenCalled();
   expect(composeGovernedChapter).not.toHaveBeenCalled();
   expect(ContinuityAuditor).not.toHaveBeenCalled();
@@ -77,9 +101,20 @@ it("offers program-selected chapter context without a hidden planning or composi
  await new CreationCycleAgent(context as never).writeChapter(request());
  const options=vi.mocked(runChapterWritingSession).mock.calls[0]![0];
  expect(options.extraTools?.some(tool=>tool.name==="expand_chapter_outline")).toBe(false);
- const result=await invoke(options,"compose_context");
+ const result=await invoke(options,"read_skill_resource",{path:"book/state"});
  expect(JSON.stringify(result)).toContain("currentState");
  expect(composeGovernedChapter).not.toHaveBeenCalled();expect(ensureCreationChapterOutline).not.toHaveBeenCalled();
+});
+it("reads only the named character's material when the writer follows a book reference", async () => {
+  const roles = [{ name: "姐姐", uid: "a1", bio: "保管钥匙" }, { name: "信使", uid: "a2", bio: "送来家书" }];
+  await new CreationCycleAgent(context as never).writeChapter({ ...request(), character: { roles } });
+  const options = vi.mocked(runChapterWritingSession).mock.calls[0]![0];
+  const roster = JSON.stringify(await invoke(options, "read_skill_resource", { path: "book/characters" }));
+  expect(roster).toContain("信使");
+  expect(roster).not.toContain("送来家书");
+  const selected = JSON.stringify(await invoke(options, "read_skill_resource", { path: "book/characters", names: ["姐姐"] }));
+  expect(selected).toContain("保管钥匙");
+  expect(selected).not.toContain("信使");
 });
 it("audits the current draft against the composer context and returns findings without forced revision", async () => {
   const audit = vi.fn().mockResolvedValue({ passed: false, issues: [{ description: "检查钥匙归属" }], tokenUsage: { promptTokens: 2, completionTokens: 2, totalTokens: 4 } });
@@ -113,14 +148,16 @@ it("passes the chapter Agent's explicit length target to the existing normalizer
     expect(normalizer).toHaveBeenCalledWith(expect.objectContaining({ lengthSpec: expect.objectContaining({ target: 3000 }) }));
   } finally { normalizer.mockRestore(); }
 });
-it("continues carrying mother-book evidence and queries it again only when the model requests it", async () => {
+it("starts from the selected mother-book index even if retrieval is unavailable until explicitly requested", async () => {
   vi.mocked(sourceReferenceOrSkip).mockResolvedValue("母本查证片段");
   vi.mocked(runChapterWritingSession).mockImplementation(async options => {
-    expect(options.materials).toContain("母本查证片段");
-    await invoke(options, "retrieve_source_reference", { query: "对应转折" });
+    expect(sourceReferenceOrSkip).not.toHaveBeenCalled();
+    expect(options.materials).not.toContain("母本查证片段");
+    expect(options.instructions).toContain("novel-source-selected");
+    await invoke(options, "read_skill_resource", { path: "book/mother-source", query: "对应转折" });
     return { content, usage: { tokens: 0, costUsd: 0 } };
   });
-  await new CreationCycleAgent(context as never).writeChapter(request());
+  await new CreationCycleAgent(context as never).writeChapter({ ...request(), input: { ...request().input, templateIds: ["novel-source-selected"] } });
   expect(sourceReferenceOrSkip).toHaveBeenLastCalledWith(expect.objectContaining({ query: "对应转折", chapterStart: 2 }));
 });
 
@@ -167,13 +204,17 @@ it("keeps valid later cards when an earlier closed card block cannot be parsed",
   expect(result.agents).toEqual([expect.objectContaining({ name: "信使", bio: "送来家书。" })]);
 });
 
-it("supplies selected old state, hooks and stable profile references in the first writing request",async()=>{
+it("inlines lean state/hooks/profile references for CHAPTER_CHANGES_JSON and serves full state via book/state",async()=>{
  const persistence=getBookPersistence();
  await persistence.putFile("context-book","story/current_state.md","## 当前状态\n- 所在地：旧宅\n- 当前目标：寻找钥匙");
  await persistence.putFile("context-book","story/pending_hooks.md","| ID | 起始章 | 类型 | 状态 | 最近推进 | 预计回收 | 备注 |\n| --- | --- | --- | --- | --- | --- | --- |\n| H01 | 1 | 钥匙之谜 | 未回收 | 1 | 揭晓钥匙 | 姐姐藏着钥匙 | ");
  await new CreationCycleAgent(context as never).writeChapter({...request(),character:{roles:[{uid:"sister",name:"姐姐",bio:"守着旧宅。"}]},cyclePlan:{active_chapter:{title:"钥匙",goal:"姐姐寻找钥匙"}}});
  const options=vi.mocked(runChapterWritingSession).mock.calls[0]![0];
- expect(options.materials).toContain("profile:sister");expect(options.materials).toContain("姐姐藏着钥匙");expect(options.materials).toContain("旧宅");
+ // L2 user prompt carries lean hookId + profile:UID anchor so <CHAPTER_CHANGES_JSON> works in 1 turn; L1 system prompt stays clean.
+ for(const marker of ["profile:sister","H01","寻找钥匙"]) expect(options.materials).toContain(marker);
+ expect(options.instructions).not.toContain("姐姐藏着钥匙");
+ const state=JSON.stringify(await invoke(options,"read_skill_resource",{path:"book/state"}));
+ for(const marker of ["profile:sister","姐姐藏着钥匙","寻找钥匙"]) expect(state).toContain(marker);
  expect(composeGovernedChapter).not.toHaveBeenCalled();
 });
 

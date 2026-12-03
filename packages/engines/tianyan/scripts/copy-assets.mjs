@@ -15,13 +15,14 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const output = process.argv[2] ?? join(root, "dist");
 const ASSET_DIRS = ["wonderwall/social_platform/schema"];
 const isSource = (path) => /\.(ts|tsx|mts|cts)$/.test(path);
 
 const missing = [];
 for (const rel of ASSET_DIRS) {
   const from = join(root, "src", rel);
-  const dest = join(root, "dist", rel);
+  const dest = join(output, rel);
   await mkdir(dest, { recursive: true });
   await cp(from, dest, { recursive: true, filter: (src) => !isSource(src) });
 

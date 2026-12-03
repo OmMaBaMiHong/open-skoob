@@ -36,7 +36,11 @@ export function guardedStreamSimple<TApi extends Api>(
     onPayload: async (payload, payloadModel) => {
       const explicit = applyExplicitOutputLimit(payload, payloadModel, options?.maxTokens);
       const wire = (await streamOpts?.onPayload?.(explicit, payloadModel)) ?? explicit;
-      if (wire && typeof wire === "object") assertRequiredModelParameters(wire as Record<string, unknown>, payloadModel);
+      if (wire && typeof wire === "object") {
+        const cached = applyStreamPromptCaching(wire as Record<string, unknown>, String(payloadModel.api), capabilities);
+        assertRequiredModelParameters(cached, payloadModel);
+        return cached;
+      }
       return wire;
     },
     onResponse: async (response, responseModel) => {
@@ -92,6 +96,65 @@ export function withFatalResponsesNotRetried(base: typeof fetch = globalThis.fet
     headers.set("x-should-retry", "false");
     return new Response(body, { status: response.status, statusText: response.statusText, headers });
   };
+}
+
+function applyStreamPromptCaching(
+  payload: Record<string, unknown>,
+  api: string,
+  capabilities: { readonly supportsPromptCaching?: boolean },
+): Record<string, unknown> {
+  if (!capabilities.supportsPromptCaching) return payload;
+  if (api === "anthropic-messages") {
+    let next: Record<string, unknown> = payload;
+    const system = payload.system;
+    if (typeof system === "string" && system.trim()) {
+      next = { ...next, system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }] };
+    } else if (Array.isArray(system) && system.length > 0 && !system.some(b => b && typeof b === "object" && "cache_control" in b)) {
+      const updated = system.map((block, index) =>
+        index === system.length - 1 && block && typeof block === "object"
+          ? { ...(block as Record<string, unknown>), cache_control: { type: "ephemeral" } }
+          : block);
+      next = { ...next, system: updated };
+    }
+    // For multi-turn tool sessions, place one incremental cache breakpoint on the penultimate message
+    // so subsequent tool steps hit cached prefix instead of re-prefilling 20k-40k tokens every turn.
+    const messages = next.messages;
+    if (Array.isArray(messages) && messages.length >= 2) {
+      const hasMessageCache = messages.some(msg => {
+        const content = (msg as { content?: unknown })?.content;
+        return Array.isArray(content) && content.some(part => part && typeof part === "object" && "cache_control" in part);
+      });
+      if (!hasMessageCache) {
+        const targetIdx = messages.length - 2;
+        const target = messages[targetIdx] as { role?: string; content?: unknown } | undefined;
+        if (target && typeof target === "object") {
+          let patchedTarget: Record<string, unknown> | undefined;
+          if (typeof target.content === "string" && target.content.trim()) {
+            patchedTarget = { ...target, content: [{ type: "text", text: target.content, cache_control: { type: "ephemeral" } }] };
+          } else if (Array.isArray(target.content) && target.content.length > 0) {
+            const lastIdx = target.content.length - 1;
+            const lastPart = target.content[lastIdx];
+            if (lastPart && typeof lastPart === "object" && (lastPart as { type?: string }).type !== "thinking") {
+              patchedTarget = {
+                ...target,
+                content: target.content.map((part, i) => i === lastIdx ? { ...(part as Record<string, unknown>), cache_control: { type: "ephemeral" } } : part),
+              };
+            }
+          }
+          if (patchedTarget) {
+            const updatedMessages = messages.slice();
+            updatedMessages[targetIdx] = patchedTarget;
+            next = { ...next, messages: updatedMessages };
+          }
+        }
+      }
+    }
+    return next;
+  }
+  if (api.endsWith("-responses") && payload.prompt_cache_options === undefined) {
+    return { ...payload, prompt_cache_options: { mode: "implicit", ttl: "30m" } };
+  }
+  return payload;
 }
 
 /**

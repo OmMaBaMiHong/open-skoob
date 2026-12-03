@@ -15,11 +15,14 @@ import { readAuth, AUTH_CHANGED_EVENT } from "../lib/auth-storage";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   fetchSkills, fetchGraphAgents, fetchGenres, fetchAgentTemplates,
-  fetchServices, fetchServiceModels, fetchDefaultModel,
+  fetchServices, fetchServiceModels, fetchImageModelGroups, fetchDefaultModel, fetchModelOverrides,
+  invalidateServiceModels, invalidateImageModels,
   type SkillInfo, type GraphAgent, type GenreInfo, type AgentTemplateInfo, type ProjectLlmInfo,
 } from "../lib/api";
 import {
-  readModelChoice, writeModelChoice, subscribeModelChoice, MODEL_CONFIG_CHANGED,
+  readModelChoice, writeModelChoice, subscribeModelChoice,
+  readImageModelChoice, writeImageModelChoice, subscribeImageModelChoice,
+  isImageOnlyModel, isVideoOnlyModel, notifyModelConfigChanged, MODEL_CONFIG_CHANGED,
 } from "../lib/model-choice";
 import { useInstalledSkills } from "./use-installed-skills";
 import { EMPTY_SUMMON } from "../types/composer";
@@ -47,16 +50,21 @@ export interface ComposerData {
   readonly templates: ReadonlyArray<AgentTemplateInfo>;
   readonly llm: ProjectLlmInfo | null;
   readonly loadDirectory: (kind: ComposerDirectory) => void;
-  /** 已连接服务下的全部可选模型。 */
+  /** 已连接服务下的全部可选文本模型（已过滤视频与纯生图模型）。 */
   readonly models: ReadonlyArray<ModelChoice>;
-  /** 当前窗口的临时选择；未选择时显示用户数据库默认。 */
+  /** 当前窗口的临时文本模型；未选择时显示用户数据库默认。 */
   readonly selected: ModelChoice | null;
+  /** 已连接服务下的全部可选生图模型（含设置页「AI生图」路由项）。 */
+  readonly imageModels: ReadonlyArray<ModelChoice>;
+  /** 当前生效的生图模型（窗口临时选择优先，否则回显设置页 image 路由）。 */
+  readonly selectedImage: ModelChoice | null;
   /** 当前选择的模型服务错误；保持所选模型，不自动回落。 */
   readonly modelNotice: string | null;
   readonly modelsLoading: boolean;
   /** 打开菜单时按需读取目录，refresh=true 为用户主动重载。 */
   readonly loadModels: (refresh?: boolean) => void;
   readonly selectModel: (m: ModelChoice) => void;
+  readonly selectImageModel: (m: ModelChoice | null) => void;
   /** 已安装技能 id（技能栏点 ＋ 装的）。 */
   readonly installed: ReadonlyArray<string>;
 }
@@ -82,23 +90,30 @@ export function useComposerData(opts: { graphId?: string; preserveExplicitModel?
   const [llm, setLlm] = useState<ProjectLlmInfo | null>(null);
   const [models, setModels] = useState<ReadonlyArray<ModelChoice>>([]);
   const [selected, setSelected] = useState<ModelChoice | null>(null);
+  const [imageModels, setImageModels] = useState<ReadonlyArray<ModelChoice>>([]);
+  const [selectedImage, setSelectedImage] = useState<ModelChoice | null>(null);
   const [modelNotice, setModelNotice] = useState<string | null>(null);
   const [modelsLoading, setModelsLoading] = useState(false);
   const loadingRef = useRef(false);
+  const instanceId = useRef({});
   const refreshModelsRef = useRef<(refresh: boolean) => void>(() => {});
+  const verifyServiceRef = useRef<(service: string) => void>(() => {});
   const { installed } = useInstalledSkills();
 
   // Explicit selections survive catalog failures. Errors belong to the selected service only.
   const resolveRef = useRef<{
     flat: ReadonlyArray<ModelChoice>;
+    images: ReadonlyArray<ModelChoice>;
     def: { service: string | null; defaultModel: string | null };
+    imageDef: ModelChoice | null;
     errors: Record<string, string>;
+    imageErrors: Record<string, string>;
     loadError: string | null;
     catalogLoaded: boolean;
-  }>({ flat: [], def: { service: null, defaultModel: null }, errors: {}, loadError: null, catalogLoaded: false });
+  }>({ flat: [], images: [], def: { service: null, defaultModel: null }, imageDef: null, errors: {}, imageErrors: {}, loadError: null, catalogLoaded: false });
 
   const resolveSelected = useCallback(() => {
-    const { flat, def, errors, loadError, catalogLoaded } = resolveRef.current;
+    const { flat, images, def, imageDef, errors, imageErrors, loadError, catalogLoaded } = resolveRef.current;
     const stored = readModelChoice();
     const choice = stored ?? (def.defaultModel ? {
       service: def.service ?? "", serviceLabel: def.service ?? "",
@@ -106,7 +121,11 @@ export function useComposerData(opts: { graphId?: string; preserveExplicitModel?
     } : null);
     const hit = choice && flat.find(m => m.id === choice.id && (!choice.service || m.service === choice.service));
     setSelected(hit || choice);
-    setModelNotice(choice ? errors[choice.service] ?? loadError ?? (catalogLoaded && !hit ? "所选模型暂不可用，请检查模型配置。" : null) : loadError);
+    const storedImg = readImageModelChoice();
+    const imgChoice = storedImg ?? imageDef;
+    const imgHit = imgChoice && images.find(m => m.id === imgChoice.id && (!imgChoice.service || m.service === imgChoice.service));
+    setSelectedImage(imgHit || imgChoice);
+    setModelNotice((choice && errors[choice.service]) ?? (imgChoice && (imageErrors[imgChoice.service] ?? imageErrors["*"])) ?? loadError ?? (choice && catalogLoaded && !hit ? "所选模型暂不可用，请检查模型配置。" : null));
   }, []);
 
   const loadModels = useCallback((refresh = false) => {
@@ -116,6 +135,7 @@ export function useComposerData(opts: { graphId?: string; preserveExplicitModel?
 
   // 本窗口的其他实例改了临时选择：就地重解析，本页下拉立即跟上。
   useEffect(() => subscribeModelChoice(resolveSelected), [resolveSelected]);
+  useEffect(() => subscribeImageModelChoice(resolveSelected), [resolveSelected]);
 
   /**
    * 挂载即查询目录（2026-10-07）：模型目录在前端永久缓存（api-cache 白名单，
@@ -134,57 +154,184 @@ export function useComposerData(opts: { graphId?: string; preserveExplicitModel?
       loadingRef.current = catalog && Boolean(readAuth());
       setModelsLoading(loadingRef.current);
       if (!catalog || !readAuth()) {
-        resolveRef.current = { ...resolveRef.current, flat: [], errors: {}, loadError: null, catalogLoaded: false };
-        setModels([]); setModelNotice(null);
+        resolveRef.current = { ...resolveRef.current, flat: [], images: [], errors: {}, imageErrors: {}, loadError: null, catalogLoaded: false };
+        setModels([]); setImageModels([]); setModelNotice(null);
       }
       if (!readAuth()) {
         resolveRef.current.def = { service: null, defaultModel: null };
-        setSelected(null); setLlm(null); return;
+        resolveRef.current.imageDef = null;
+        setSelected(null); setSelectedImage(null); setLlm(null); return;
       }
       let loadError: string | null = null;
       const errors: Record<string, string> = {};
-      const [list, def] = await Promise.all([
+      const [list, def, overrides] = await Promise.all([
         catalog ? fetchServices().catch(error => { loadError = modelErrorMessage(error); return []; }) : Promise.resolve([]),
         fetchDefaultModel().catch(error => { loadError = modelErrorMessage(error); return resolveRef.current.def; }),
+        typeof fetchModelOverrides === "function" ? fetchModelOverrides().catch(() => ({} as Record<string, unknown>)) : Promise.resolve({} as Record<string, unknown>),
       ]);
       const connected = list.filter(s => s.connected && s.kind !== "video");
       if (cancelled || current !== revision) return;
+      const rawImageRoute = overrides && typeof overrides === "object" ? (overrides as Record<string, unknown>).image : undefined;
+      const parsedImageRoute: { service: string; model: string } | null = typeof rawImageRoute === "string" && rawImageRoute.trim()
+        ? { service: def.service ?? "", model: rawImageRoute.trim() }
+        : rawImageRoute && typeof rawImageRoute === "object" && typeof (rawImageRoute as { model?: unknown }).model === "string" && (rawImageRoute as { model: string }).model.trim()
+          ? { service: typeof (rawImageRoute as { service?: unknown }).service === "string" && (rawImageRoute as { service: string }).service.trim() ? (rawImageRoute as { service: string }).service.trim() : (def.service ?? ""), model: (rawImageRoute as { model: string }).model.trim() }
+          : null;
+      const imageServiceLabel = parsedImageRoute
+        ? (connected.find(s => s.service === parsedImageRoute.service)?.label ?? parsedImageRoute.service)
+        : "";
+      const imageDef: ModelChoice | null = parsedImageRoute
+        ? { service: parsedImageRoute.service, serviceLabel: imageServiceLabel || parsedImageRoute.service, id: parsedImageRoute.model, name: parsedImageRoute.model }
+        : null;
       const choice = readModelChoice() ?? (def.defaultModel ? {
         service: def.service ?? "", serviceLabel: def.service ?? "",
         id: def.defaultModel, name: def.defaultModel,
       } : null);
       setSelected(choice);
+      setSelectedImage(readImageModelChoice() ?? imageDef);
       setLlm(def.defaultModel ? { model: def.defaultModel } : null);
       setModelNotice(loadError);
       if (!catalog) {
-        resolveRef.current = { ...resolveRef.current, def, loadError };
+        resolveRef.current = { ...resolveRef.current, def, imageDef, loadError };
         resolveSelected();
         return;
       }
-      const groups = await Promise.all(connected.map(async svc => {
-        try {
-          return (await fetchServiceModels(svc.service, force)).map(m => ({
-            service: svc.service, serviceLabel: svc.label || svc.service,
-            id: m.id, name: m.name || m.id,
-            ...(typeof m.thinkingAlwaysOn === "boolean" ? { thinkingAlwaysOn: m.thinkingAlwaysOn } : {}),
-          }));
-        } catch (error) { errors[svc.service] = modelErrorMessage(error); return []; }
-      }));
+      let imageErrors: Record<string, string> = {};
+      const [groups, backendImageGroups] = await Promise.all([
+        Promise.all(connected.map(async svc => {
+          try {
+            return (await fetchServiceModels(svc.service, force)).map(m => ({
+              service: svc.service, serviceLabel: svc.label || svc.service,
+              id: m.id, name: m.name || m.id,
+              ...(typeof m.thinkingAlwaysOn === "boolean" ? { thinkingAlwaysOn: m.thinkingAlwaysOn } : {}),
+            }));
+          } catch (error) { errors[svc.service] = modelErrorMessage(error); return []; }
+        })),
+        typeof fetchImageModelGroups === "function" ? fetchImageModelGroups(force, faults => { imageErrors = faults; }).catch(error => { imageErrors = { "*": modelErrorMessage(error) }; return []; }) : Promise.resolve([]),
+      ]);
       if (cancelled || current !== revision) return;
       const stored = readModelChoice();
+      const imageServices = new Set(backendImageGroups.map(g => g.service));
       // 仅成功读取的服务列表能证明配置已删除；网络故障不能清掉选择。
       if (!loadError && stored && !connected.some(s => s.service === stored.service)) writeModelChoice(null);
-      const flat = groups.flat();
-      resolveRef.current = { flat, def, errors, loadError, catalogLoaded: true };
+      const storedImg = readImageModelChoice();
+      if (!loadError && storedImg && !imageErrors["*"] && !imageErrors[storedImg.service] && !connected.some(s => s.service === storedImg.service) && !imageServices.has(storedImg.service)) {
+        writeImageModelChoice(null);
+      }
+      const allModels = groups.flat();
+      const textModels = allModels.filter(m => !isImageOnlyModel(m.serviceLabel, m.service, m.id, m.name) && !isVideoOnlyModel(m.id, m.name));
+      const imageMap = new Map<string, ModelChoice>();
+      for (const m of resolveRef.current.images) {
+        if (imageErrors["*"] || imageErrors[m.service]) imageMap.set(`${m.service}:${m.id}`, m);
+      }
+      for (const grp of backendImageGroups) {
+        for (const m of grp.models) {
+          imageMap.set(`${grp.service}:${m.id}`, {
+            service: grp.service, serviceLabel: grp.label || grp.service,
+            id: m.id, name: m.name || m.id,
+          });
+        }
+      }
+      for (const m of allModels) {
+        if (isImageOnlyModel(m.serviceLabel, m.service, m.id, m.name)) {
+          imageMap.set(`${m.service}:${m.id}`, m);
+        }
+      }
+      if (imageDef && !imageMap.has(`${imageDef.service}:${imageDef.id}`)) {
+        const matched = allModels.find(m => m.id === imageDef.id && (!imageDef.service || m.service === imageDef.service));
+        imageMap.set(`${matched?.service ?? imageDef.service}:${imageDef.id}`, matched ?? imageDef);
+      }
+      const resolvedImages = [...imageMap.values()];
+      resolveRef.current = { flat: textModels, images: resolvedImages, def, imageDef, errors, imageErrors, loadError, catalogLoaded: true };
       loadingRef.current = false;
       setModelsLoading(false);
-      setModels(flat);
+      setModels(textModels);
+      setImageModels(resolvedImages);
       resolveSelected();
+      if (force) {
+        for (const svc of connected) notifyModelConfigChanged(false, svc.service, instanceId.current);
+        if (connected.length === 0) notifyModelConfigChanged(false, "*", instanceId.current);
+      }
     };
-    const onRefresh = () => { void refresh(); };
+    const verifyService = async (service: string) => {
+      if (!service || !readAuth() || !resolveRef.current.catalogLoaded) return;
+      const current = revision;
+      try {
+        let imageErrors: Record<string, string> = {};
+        const [freshServiceModels, freshImageGroups] = await Promise.all([
+          fetchServiceModels(service, true),
+          typeof fetchImageModelGroups === "function" ? fetchImageModelGroups(true, faults => { imageErrors = faults; }).catch(error => { imageErrors = { "*": modelErrorMessage(error) }; return null; }) : Promise.resolve(null),
+        ]);
+        if (cancelled || current !== revision) return;
+        const prev = resolveRef.current;
+        const serviceLabel = prev.flat.find(m => m.service === service)?.serviceLabel
+          ?? prev.images.find(m => m.service === service)?.serviceLabel
+          ?? service;
+        const mapped = freshServiceModels.map(m => ({
+          service, serviceLabel,
+          id: m.id, name: m.name || m.id,
+          ...(typeof m.thinkingAlwaysOn === "boolean" ? { thinkingAlwaysOn: m.thinkingAlwaysOn } : {}),
+        }));
+        const nextTextForService = mapped.filter(m => !isImageOnlyModel(m.serviceLabel, m.service, m.id, m.name) && !isVideoOnlyModel(m.id, m.name));
+        const keptOtherText = prev.flat.filter(m => m.service !== service);
+        const nextFlat = [...keptOtherText, ...nextTextForService];
+        let nextImages = prev.images;
+        if (freshImageGroups) {
+          const imgMap = new Map<string, ModelChoice>();
+          for (const m of prev.images) {
+            if (imageErrors[m.service]) imgMap.set(`${m.service}:${m.id}`, m);
+          }
+          for (const grp of freshImageGroups) {
+            for (const m of grp.models) {
+              imgMap.set(`${grp.service}:${m.id}`, { service: grp.service, serviceLabel: grp.label || grp.service, id: m.id, name: m.name || m.id });
+            }
+          }
+          for (const m of [...keptOtherText, ...mapped]) {
+            if (isImageOnlyModel(m.serviceLabel, m.service, m.id, m.name)) imgMap.set(`${m.service}:${m.id}`, m);
+          }
+          if (prev.imageDef && !imgMap.has(`${prev.imageDef.service}:${prev.imageDef.id}`)) {
+            imgMap.set(`${prev.imageDef.service}:${prev.imageDef.id}`, prev.imageDef);
+          }
+          nextImages = [...imgMap.values()];
+        }
+        const nextErrors = { ...prev.errors };
+        delete nextErrors[service];
+        resolveRef.current = { ...prev, flat: nextFlat, images: nextImages, imageErrors, errors: nextErrors };
+        setModels(nextFlat);
+        setImageModels(nextImages);
+        resolveSelected();
+        notifyModelConfigChanged(false, service, instanceId.current);
+      } catch (error) {
+        if (cancelled || current !== revision) return;
+        resolveRef.current = {
+          ...resolveRef.current,
+          errors: { ...resolveRef.current.errors, [service]: modelErrorMessage(error) },
+        };
+        resolveSelected();
+      }
+    };
+    const onRefresh = (event: Event) => {
+      const rawDetail = (event as CustomEvent<unknown>).detail;
+      const source = rawDetail && typeof rawDetail === "object" ? (rawDetail as { source?: unknown }).source : undefined;
+      if (source !== undefined && source === instanceId.current) return;
+      const refreshedService = typeof rawDetail === "string"
+        ? rawDetail
+        : rawDetail && typeof rawDetail === "object" && typeof (rawDetail as { refreshedService?: unknown }).refreshedService === "string"
+          ? (rawDetail as { refreshedService: string }).refreshedService
+          : undefined;
+      if (refreshedService) {
+        if (refreshedService !== "*") invalidateServiceModels(refreshedService);
+        else if (typeof invalidateImageModels === "function") invalidateImageModels();
+        void refresh(true);
+      } else {
+        if (typeof invalidateImageModels === "function") invalidateImageModels();
+        void refresh();
+      }
+    };
     const onReturn = () => { if (!loadingRef.current) void refresh(true); };
     const onVisible = () => { if (document.visibilityState === "visible") onReturn(); };
     refreshModelsRef.current = force => { void refresh(true, force); };
+    verifyServiceRef.current = service => { void verifyService(service); };
     void refresh(true);
     window.addEventListener(MODEL_CONFIG_CHANGED, onRefresh);
     window.addEventListener(AUTH_CHANGED_EVENT, onRefresh);
@@ -197,6 +344,7 @@ export function useComposerData(opts: { graphId?: string; preserveExplicitModel?
       window.removeEventListener("focus", onReturn);
       document.removeEventListener("visibilitychange", onVisible);
       refreshModelsRef.current = () => {};
+      verifyServiceRef.current = () => {};
     };
   }, [resolveSelected]);
 
@@ -241,14 +389,29 @@ export function useComposerData(opts: { graphId?: string; preserveExplicitModel?
 
   /**
    * 切换临时模型：仅本窗口内存与事件同步，
-   * 同页其他 useComposerData 实例（工作台+六师随行）立刻同步。
+   * 同页其他 useComposerData 实例（工作台+六师随行）立刻同步，
+   * 并触发一次所选服务的实时目录核验（停用/下架模型即刻移除并标为不可用）。
    */
   const selectModel = useCallback((m: ModelChoice) => {
+    const current = readModelChoice() ?? (resolveRef.current.def.defaultModel ? {
+      service: resolveRef.current.def.service ?? "",
+      id: resolveRef.current.def.defaultModel,
+    } : null);
+    const switched = Boolean(m.service) && (m.service !== current?.service || m.id !== current?.id);
     writeModelChoice({ service: m.service, serviceLabel: m.serviceLabel, id: m.id, name: m.name });
     resolveSelected();
+    if (switched) verifyServiceRef.current(m.service);
   }, [resolveSelected]);
 
-  return { skills, agents, genres, templates, llm, loadDirectory, installed, models, selected, modelNotice, modelsLoading, loadModels, selectModel };
+  const selectImageModel = useCallback((m: ModelChoice | null) => {
+    const current = readImageModelChoice() ?? resolveRef.current.imageDef;
+    const switched = Boolean(m?.service) && (m!.service !== current?.service || m!.id !== current?.id);
+    writeImageModelChoice(m ? { service: m.service, serviceLabel: m.serviceLabel, id: m.id, name: m.name } : null);
+    resolveSelected();
+    if (switched && m) verifyServiceRef.current(m.service);
+  }, [resolveSelected]);
+
+  return { skills, agents, genres, templates, llm, loadDirectory, installed, models, selected, imageModels, selectedImage, modelNotice, modelsLoading, loadModels, selectModel, selectImageModel };
 }
 
 export { EMPTY_SUMMON };

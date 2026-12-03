@@ -6,6 +6,7 @@ import { buildCreationLoopPlan } from "../../../core/src/creation-loop/model.js"
 import { requestThinkingOverride, withRequestThinkingOverride } from "@skoob/core";
 import { executeAgentInteraction } from "./general-agent/interaction.js";
 import { workflowInteraction } from "@skoob/core/general-agent";
+import { projectBookInteraction } from "./creation-pending-effects.js";
 
 // Execute the actual server call arguments without loading services or database setup.
 const source = ts.createSourceFile("server.ts", await readFile(new URL("./server.ts", import.meta.url), "utf8"), ts.ScriptTarget.ES2022, true);
@@ -74,14 +75,18 @@ it.each([false, true])("saves command thinking=%s on the existing book task with
   const controlsCode = ts.transpileModule(`(${controlsDeclaration(routes)!.getText(routes).replace(/^export /, "")})`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const updateBookFieldStrict = async (_book: string, patch: { creationLoop: { thinking: boolean } }) => { saved = { ...saved, ...patch.creationLoop }; };
   const controls = runInNewContext(controlsCode, { requestThinkingOverride, inFlightAdvances: new Map(), advanceInBackground: () => {} })(
-    { resume: async () => { expect(requestThinkingOverride()).toBe(thinking); return {}; } },
+    { resume: async () => {
+      expect(requestThinkingOverride()).toBe(thinking);
+      return { workflowId: "same-workflow", status: "running", version: 2, currentStepId: "worldview",
+        steps: [{ id: "worldview", type: "worldview" }] };
+    } },
     { projectRoot: "/tmp", broadcast: () => {}, persistRequestThinking: (bookId: string, requested: boolean) => updateBookFieldStrict(bookId, { creationLoop: { thinking: requested } }),
       recoverWorkflow: async () => { expect(saved.thinking).toBe(thinking); } },
   );
   const execute = runInNewContext(code, { canWriteBook: async () => true, runAsUser: (_owner: string, run: () => unknown) => run(),
     bookWorkspaceRuntime: undefined, assertBookExecutionWritable: async () => {}, ensureLoopWorkflow: async () => {},
     currentIdentity: () => ({ userId: "owner" }),
-    updateBookFieldStrict,
+    updateBookFieldStrict, projectBookInteraction,
     creationLoopRuntime: { controls },
   });
   const binding = { kind: "book" as const, id: "same-book" };
@@ -93,7 +98,7 @@ it.each([false, true])("saves command thinking=%s on the existing book task with
   expect(partial).toBe("已经保存的1752字草稿");
 });
 
-it.each([false, true])("restores saved book thinking=%s for background advancement after request ALS has gone", async thinking => {
+it.each([false, true])("carries explicit thinking=%s into the background runner when the request scope has ended", async thinking => {
   function named(node: ts.Node): ts.FunctionDeclaration | undefined {
     if (ts.isFunctionDeclaration(node) && node.name?.text === "advanceInBackground") return node;
     return ts.forEachChild(node, named);
@@ -102,14 +107,13 @@ it.each([false, true])("restores saved book thinking=%s for background advanceme
   const body = named(routes)!;
   const statements: ts.VariableStatement[] = [];
   function collect(node: ts.Node) {
-    if (ts.isVariableStatement(node) && node.declarationList.declarations.some(d => ["requestedThinking", "savedLoop", "thinking", "advanced"].includes(d.name.getText(routes)))) statements.push(node);
+    if (ts.isVariableStatement(node) && node.declarationList.declarations.some(d => ["requestedThinking", "advanced"].includes(d.name.getText(routes)))) statements.push(node);
     ts.forEachChild(node, collect);
   }
   collect(body);
-  const selected = statements.filter(node => !node.getText(routes).includes('"succeeded"'));
-  const code = ts.transpileModule(`(async()=>{${selected.map(node => node.getText(routes)).join("\n")} return advanced;})()`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  const restored = await runInNewContext(code, { bookId: "same-book", loopId: "same-workflow", requestThinkingOverride, withRequestThinkingOverride,
-    readBook: async () => ({ config: { creationLoop: { thinking } } }),
+  const code = ts.transpileModule(`(async()=>{${statements.map(node => node.getText(routes)).join("\n")} return advanced;})()`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const restored = await runInNewContext(code, { loopId: "same-workflow", requestThinkingOverride: () => thinking, withRequestThinkingOverride,
+    stopAfterConfirmedStepId: undefined,
     service: { advance: async () => ({ thinking: requestThinkingOverride() }) }, bgAbort: new AbortController(), defaultAdvanceGuard: () => ({}), autoReview: false,
   });
   expect(restored.thinking).toBe(thinking);
@@ -128,7 +132,7 @@ it.each([false, true])("General existing-book continuation saves frozen request 
     existing: { ownerUserId: "owner", config: { generalAgentOrigin: { digest: "same-origin", sessionId: "same-session" } } },
     requestThinkingOverride: () => !thinking,
     creationLoopRuntime: { controls: { persistRequestThinking: () => { throw new Error("ambient thinking must not replace frozen request"); } } },
-    updateBookFieldStrict: async (_id: string, patch: { creationLoop: { thinking: boolean } }) => { persisted = patch.creationLoop.thinking; },
+    writeBookCreationThinking: async (_id: string, value: boolean) => { persisted = value; return true; },
   });
   expect(persisted).toBe(thinking);
 });

@@ -29,3 +29,13 @@ it("restores pending uploads after a process restart and clears the marker only 
    expect(read).toHaveBeenCalledWith("restart-loop");expect(JSON.parse(fetch.mock.calls[0][1].body).chapters[0].content).toBe("  原样保留正文\n");
  } finally {stop();}
 });
+
+it("loads the complete status directory for a partial event only with cloud sync enabled", async () => {
+ const fetch=vi.fn().mockResolvedValue(new Response("{}"));vi.stubGlobal("fetch",fetch);
+ const stateRow={id:"worldview",type:"worldview",attempt:1,status:"confirmed"};
+ const read=vi.fn().mockResolvedValue({version:4,steps:[stateRow,{...stateRow,id:"outline",type:"outline"}]});
+ const payload={bookId:"book",loopId:"progress-loop",snapshot:{version:4,steps:[stateRow]}};
+ state.enabled=false;await reportLoopEventToCloud(payload,read);expect(read).not.toHaveBeenCalled();
+ state.enabled=true;await reportLoopEventToCloud(payload,read);await reportLoopEventToCloud(payload,read);
+ expect(read).toHaveBeenCalledTimes(1);expect(JSON.parse(fetch.mock.calls[0][1].body).stepSummary).toContain("已完成 2 步");
+});

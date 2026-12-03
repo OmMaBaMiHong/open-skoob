@@ -18,6 +18,13 @@ SKOOB_STUDIO_PORT=80
 SKOOB_RUNTIME=local`;
 
 describe("developer data source profiles", () => {
+  it("uses the configured local API listener while keeping the Vite browser origin for OAuth", () => {
+    const env = dataSourceEnv("local", profile, { SKOOB_STUDIO_PORT: "4579" }, "/project");
+    expect(env.SKOOB_STUDIO_PORT).toBe("4579");
+    expect(env.SKOOB_ALLOWED_ORIGINS).toContain("http://localhost:9002");
+    expect(env.SKOOB_SERVE_WEB).toBe("0");
+    expect(env.SKOOB_PUBLIC_BASE_URL).toBe("http://localhost:9002");
+  });
   it("replaces online identity, model gateway and remote execution when loading local data", () => {
     const local = profile.replace("https://accounts.example", "http://127.0.0.1:8382");
     const env = dataSourceEnv("local", local, {

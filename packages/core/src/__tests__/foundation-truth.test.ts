@@ -65,3 +65,22 @@ it("an edit to the truth file (e.g. rename tool) takes effect immediately despit
   expect(await readFoundationTruth("b", "outline")).toEqual({ storyOverview: "错误" });
   vi.restoreAllMocks();
 });
+
+it("shares a cycle read and discards both cached views on edit without exposing the historical catalog", async () => {
+  const bookId = "edited-cycle", id = "chapter_plan-10";
+  const source = { chapters: [{ title: "旧章纲" }], volumePlan: { cycles: [] }, catalog: [{ id: "first-volume" }] };
+  await writeFoundationTruth(bookId, id, source);
+  const read = vi.spyOn(getBookPersistence(), "readFile");
+  const step = { id, type: "chapter_plan", status: "confirmed", output: source };
+  try {
+    const [a, b] = await Promise.all([readFoundationTruth(bookId, id, "cycle"), readFoundationTruth(bookId, id, "cycle")]);
+    expect(a).toBe(b);
+    expect(a).toEqual({ chapters: source.chapters });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect((await overlayFoundationTruth(bookId, [step], "workbench"))[0]?.output).toEqual({ chapters: source.chapters, volumePlan: source.volumePlan });
+    const edited = { ...source, chapters: [{ title: "作者新章纲" }] };
+    await writeFoundationTruth(bookId, id, edited);
+    expect(await readFoundationTruth(bookId, id, "cycle")).toEqual({ chapters: edited.chapters });
+    expect(await readFoundationTruth(bookId, id)).toEqual(edited);
+  } finally { read.mockRestore(); }
+});

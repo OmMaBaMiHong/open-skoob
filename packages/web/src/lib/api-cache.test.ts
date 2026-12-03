@@ -271,3 +271,32 @@ it("drops pre-origin two-part catalog keys on upgrade without touching drafts", 
   expect(localStorage.getItem("skoob.draft:origin-upgrade")).toBe("user draft");
   localStorage.removeItem("skoob.draft:origin-upgrade");
 });
+
+it("shares active workbench reads for the same account and projection and discards superseded reads", async () => {
+  const path = "/books/book?view=workbench-assets";
+  let finish!: (value: { styleAssetIds: string[] }) => void;
+  const load = vi.fn(() => new Promise<{ styleAssetIds: string[] }>(resolve => { finish = resolve; }));
+  const first = cachedApiRequest("alice", path, undefined, load);
+  const second = cachedApiRequest("alice", path, undefined, load);
+  await Promise.resolve();
+  expect(load).toHaveBeenCalledTimes(1);
+  await expect(cachedApiRequest("bob", path, undefined, async () => "bob")).resolves.toBe("bob");
+  await expect(cachedApiRequest("alice", "/books/book", undefined, async () => "full")).resolves.toBe("full");
+  invalidateApiCacheForMutation("/books/book/style-assets");
+  await expect(cachedApiRequest("alice", path, undefined, async () => "updated")).resolves.toBe("updated");
+  finish({ styleAssetIds: ["old"] });
+  expect((await Promise.allSettled([first, second])).every(result => result.status === "rejected")).toBe(true);
+  await expect(cachedApiRequest("alice", path, undefined, async () => "latest")).resolves.toBe("latest");
+});
+
+it("rechecks legacy and degraded image catalogs, then caches a confirmed empty directory", async () => {
+  resetApiCacheIdentity();
+  const old = { groups: [] }, degraded = { groups: [], errors: { relay: "503" } }, empty = { groups: [], errors: {} };
+  const load = vi.fn().mockResolvedValueOnce(old).mockResolvedValueOnce(degraded).mockResolvedValue(empty);
+  const read = () => cachedApiRequest("image-owner", "/services/image-models", undefined, load);
+  expect(await read()).toEqual(old);
+  expect(await read()).toEqual(degraded);
+  expect(await read()).toEqual(empty);
+  expect(await read()).toEqual(empty);
+  expect(load).toHaveBeenCalledTimes(3);
+});

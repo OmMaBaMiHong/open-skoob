@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { MemoryStorage } from "@earendil-works/pi-durable";
+import { MemoryRuntimeStateStore } from "../agent/runtime/state-store.js";
 import { createAssistantMessageEventStream, getCurrentSystemPrompt, type Api, type AssistantMessage, type Model } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { runChapterWritingSession, type ChapterWritingSessionOptions } from "../agents/chapter-writing-session.js";
@@ -9,9 +9,8 @@ import {splitChapterAgentCards} from "../utils/length-metrics.js";
 const model:Model<Api>={id:"fixture",provider:"fixture",name:"Fixture",api:"openai-completions",baseUrl:"http://unused.invalid",input:["text"],reasoning:false,contextWindow:100000,maxTokens:4000,cost:{input:0,output:0,cacheRead:0,cacheWrite:0}};
 const usage={input:1,output:1,cacheRead:0,cacheWrite:0,totalTokens:2,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}};
 const message=(text:string,stopReason:AssistantMessage["stopReason"]="stop"):AssistantMessage=>({role:"assistant",api:model.api,model:model.id,provider:model.provider,timestamp:Date.now(),content:[{type:"text",text}],stopReason,usage});
-function options(storage=new MemoryStorage()):ChapterWritingSessionOptions {
- vi.spyOn(storage,"close").mockResolvedValue(undefined);
- return {context:{client:{_piModel:model} as never,model:model.id,projectRoot:"/tmp"},bookId:"streamed-chapter",chapterNumber:1,language:"zh",targetLength:2000,identity:"received-output",attempt:1,instructions:"保留正文。",materials:"写本章。",temperature:1,signal:new AbortController().signal,openStorage:async()=>storage};
+function options(stateStore=new MemoryRuntimeStateStore()):ChapterWritingSessionOptions {
+ return {context:{client:{_piModel:model} as never,model:model.id,projectRoot:"/tmp"},bookId:"streamed-chapter",chapterNumber:1,language:"zh",targetLength:2000,identity:"received-output",attempt:1,instructions:"保留正文。",materials:"写本章。",temperature:1,signal:new AbortController().signal,openStateStore:()=>stateStore};
 }
 function answer(text:string,stopReason:AssistantMessage["stopReason"]="stop"):StreamFn {
  return ()=>{const events=createAssistantMessageEventStream(),value=message(text,stopReason);queueMicrotask(()=>{if(stopReason==="error"||stopReason==="aborted")events.push({type:"error",reason:stopReason,error:value});else events.push({type:"done",reason:stopReason,message:value});events.end(value);});return events;};
@@ -28,7 +27,7 @@ it("streams received prose before the provider ends and awaits its persistence w
   return events;
  };
  const outcome=runChapterWritingSession({...base,signal:controller.signal,context:{...base.context,onStageText},stream}).then(result=>({result}),error=>({error})).finally(()=>{settled=true;});
- await vi.waitFor(()=>expect(onStageText).toHaveBeenCalledWith(expect.objectContaining({phase:"delta",text:"# 第一章\n已收到的半章正文。"})));
+ await vi.waitFor(()=>expect(onStageText).toHaveBeenCalledWith(expect.objectContaining({phase:"delta",structured:false,text:"# 第一章\n已收到的半章正文。"})));
  controller.abort(new Error("user paused"));await Promise.resolve();expect(settled).toBe(false);release();
  expect(await outcome).toMatchObject({error:expect.any(Error)});expect(stored).toBe("# 第一章\n已收到的半章正文。");
  const resumed=vi.fn<StreamFn>(answer("接着走出了门。"));
@@ -133,7 +132,7 @@ it("does not pay for JSON repair when saving the received chapter fails",async()
 });
 
 it("continues the paid metadata prefix after a repair pause while keeping prose previews and the original response",async()=>{
- const storage=new MemoryStorage(),base=options(storage),controller=new AbortController(),onStageText=vi.fn();
+ const stateStore=new MemoryRuntimeStateStore(),base=options(stateStore),controller=new AbortController(),onStageText=vi.fn();
  const prose="# 第一章\n修复前已经保存的唯一正文。",broken=prose+'<CHAPTER_CHANGES_JSON>{"profiles":</CHAPTER_CHANGES_JSON>';
  let started=false,calls=0;
  const stream:StreamFn=(model,transcript,request)=>{
@@ -151,11 +150,8 @@ it("continues the paid metadata prefix after a repair pause while keeping prose 
  const restored=await runChapterWritingSession({...base,attempt:2,stream:resumeStream,context:{...base.context,onStageText}});
  expect(resumeStream).toHaveBeenCalledOnce();
  expect(restored.content).toBe(prose+'<CHAPTER_CHANGES_JSON>{"profiles":[],"relations":[]}</CHAPTER_CHANGES_JSON>');
- const recovery=resumeStream.mock.calls[0]![1].messages.filter(message=>message.role==="system").map(message=>typeof message.content==="string"?message.content:"").find(text=>text.includes('只继续已收到的metadata前缀'));
+ const recovery=resumeStream.mock.calls[0]![1].messages.filter(message=>message.role==="system"||message.role==="user").map(message=>typeof message.content==="string"?message.content:Array.isArray(message.content)?message.content.map(part=>part.type==="text"?part.text:"").join("") : "").find(text=>text.includes('只继续已收到的metadata前缀'));
  expect(recovery).toContain('<CHAPTER_CHANGES_JSON>{"profiles":[');
  expect(splitChapterAgentCards(restored.content).prose).toBe(prose);
  expect(onStageText.mock.calls.filter(([event])=>event.phase==="complete").every(([event])=>event.text===prose)).toBe(true);
- const page=await storage.scanEntries({conversationId:1,order:"ascending"},100,undefined,(await import("@earendil-works/chord/context")).BACKGROUND_CONTEXT);
- expect(JSON.stringify(page.items)).toContain('修复前已经保存的唯一正文');
- expect(JSON.stringify(page.items)).toContain('profiles\\":</CHAPTER_CHANGES_JSON>');
 });

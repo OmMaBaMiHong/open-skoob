@@ -20,6 +20,7 @@ const authorBudget = { maxRequests: 64, maxTokens: 4_000_000, maxConcurrent: 4, 
 export interface DelegatedTaskHost {
   ownerId: string; service: string; model: SkoobNativeModel; apiKey: string;
   tools: SkoobNativeTool[]; context?: string; outputSchema?: Record<string, unknown>;
+  replaySafeReads?: string[];
   memory?: MemoryReadSnapshot;
   memoryLifecycle?: 1;
   continuationParent?: DelegationParent;
@@ -61,6 +62,7 @@ export class DelegationService {
   bind(host: DelegatedTaskHost): DelegationPort {
     // Freeze data at the trusted handoff; live authority checks remain callbacks into the original parent.
     host = { ...host, model: structuredClone(host.model), tools: structuredClone(host.tools),
+      replaySafeReads: host.replaySafeReads?.slice(),
       ...(host.outputSchema ? { outputSchema: structuredClone(host.outputSchema) } : {}),
       ...(host.memory ? { memory: structuredClone(host.memory) } : {}) };
     const scope = withRequestThinkingOverride(requestThinkingOverride(), () => AsyncLocalStorage.snapshot());
@@ -292,6 +294,24 @@ export class DelegationService {
       const reserveTokens = (host.model.contextWindow > 0 ? host.model.contextWindow : 32000)
         + Math.max(1, host.model.maxTokens, host.model.requestOptions?.maxTokens ?? host.maxTokens ?? 0);
       const native = await this.execute({ service: host.service, apiKey: host.apiKey, signal: controller.signal, assertActive: check, session: sessionHost,
+        readAccounting: async () => {
+          await check();
+          const prefix = lease.epoch === 1 ? "^native:[0-9]+$" : `^native:${lease.epoch}:[0-9]+$`;
+          const events = await this.store.pool.query(`SELECT payload FROM agent_subtask_events
+            WHERE task_id=$1 AND attempt=$2 AND event_key ~ $3 AND kind IN ('progress','model_result') ORDER BY sequence`,
+          [lease.id, lease.attempt, prefix]);
+          const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 };
+          let sequence = 0, requests = 0, lastTaskResponse = 0;
+          for (const { payload } of events.rows) {
+            sequence = Math.max(sequence, payload.sequence);
+            if (payload.type !== "model_result") continue;
+            const ordinal = Number(payload.requestId.slice("model-".length));
+            requests = Math.max(requests, ordinal);
+            if (payload.taskTurn && ["stop", "toolUse", "length"].includes(payload.stopReason)) lastTaskResponse = Math.max(lastTaskResponse, ordinal);
+            for (const key of Object.keys(usage) as (keyof typeof usage)[]) usage[key] += payload.usage[key];
+          }
+          return { sequence, requests, usage, lastTaskResponse };
+        },
         subtask: { binding: subtaskBinding, invoke: (request, signal) => this.dispatchChild(lease, host, request, signal) },
         ...(memoryHost ? { memory: { binding: memoryHost.binding,
           invoke: async (callId, operation, signal) => {
@@ -321,10 +341,19 @@ export class DelegationService {
         invoke: async (callId, name, args, signal) => {
           signal.throwIfAborted(); await check();
           if (!host.tools.some(tool => tool.name === name) || !lease.spec.context.allowedToolNames.includes(name)) throw new Error("SUBTASK_TOOL_FORBIDDEN");
+          const replaySafeRead = host.replaySafeReads?.includes(name) === true;
           return runToolReceiptLifecycle({
-            prepare: () => this.store.prepareTool(lease, callId, name, args),
+            prepare: () => this.store.prepareTool(lease, callId, name, args, replaySafeRead),
             restore: prior => prior.status === "completed" ? { value: prior.result } : undefined,
-            invoke: () => host.invoke(callId, name, args, signal),
+            invoke: async () => {
+              try { return await host.invoke(callId, name, args, signal); }
+              catch (error) {
+                if (!replaySafeRead || signal.aborted) throw error;
+                const reason = error instanceof Error ? error.message : String(error);
+                const text = host.apiKey ? reason.replaceAll(host.apiKey, "[redacted]") : reason;
+                return { content: [{ type: "text", text }], isError: true, details: { status: "failed", message: text } };
+              }
+            },
             settle: async (_prior, value) => { await check(); await this.store.finishTool(lease, callId, value); },
           });
         },
@@ -339,7 +368,7 @@ export class DelegationService {
       });
       result = { status: native.status, finishReason: native.finishReason, value: native.result ?? native.output,
         usage: [tokenUsage(native.usage)], nativeSessionRef: native.nativeSessionRef, ...(native.error ? { error: native.error } : {}) };
-      if (native.nativeSessionRef?.startsWith("omp-pg:")) await this.store.reconcileNativeConsumption();
+      if (native.nativeSessionRef?.startsWith("session-pg:") || native.nativeSessionRef?.startsWith("omp-pg:")) await this.store.reconcileNativeConsumption();
       if (result.status === "completed") {
         try { await this.assertMemoryCurrent(lease); host.validateResult?.(result.value, lease.spec); }
         catch { result = { ...result, status: "partial", finishReason: "host_validation_failed", error: "子任务证据未通过宿主校验，已保留交稿" }; }
@@ -411,7 +440,7 @@ export class DelegationService {
       const saved = JSON.parse(await readFile(file, "utf8"));
       if (saved.ownerId === ownerId && saved.taskId === taskId && saved.attempt === task.attempt && saved.inputDigest === task.spec.inputDigest) {
         const result = DelegatedTaskResultSchema.parse(saved.result);
-        if (result.nativeSessionRef?.startsWith("omp-pg:")) await this.validateSessionReference(task, result.nativeSessionRef);
+        if (result.nativeSessionRef?.startsWith("session-pg:") || result.nativeSessionRef?.startsWith("omp-pg:")) await this.validateSessionReference(task, result.nativeSessionRef);
         await this.store.recover(ownerId, taskId, task.attempt, task.spec.inputDigest, { ...result, value: result.value }, task.epoch);
         return this.store.read(ownerId, taskId);
       }

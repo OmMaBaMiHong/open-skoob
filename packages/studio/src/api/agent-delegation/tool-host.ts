@@ -49,6 +49,7 @@ export function createReadToolHost(capabilities: readonly GeneralCapability[], s
 
   return {
     tools,
+    replaySafeReads: [...selected].filter(([, capability]) => capability.replaySafe).map(([name]) => name),
     async invoke(callId: string, name: string, raw: unknown, signal: AbortSignal): Promise<unknown> {
       signal.throwIfAborted();
       await scope.assertActive();

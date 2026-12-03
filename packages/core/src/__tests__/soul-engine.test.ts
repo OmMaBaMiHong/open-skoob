@@ -3,7 +3,12 @@ import { DEFAULT_SOUL_SEQUENCE, personaAssessmentBasis, personaStageLabel, PERSO
 import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { readAgentExperience, retainAgentExperience } from "../agent-memory/experience.js";
+import { recordSimulationMemory } from "../agent-memory/sink.js";
+import { __setPoolForTest } from "../db/pool.js";
+import * as agents from "../db/agent-store.js";
+import * as avatars from "../db/user-store.js";
 import { SoulEngine, type SoulIdentity } from "../agent-memory/soul.js";
 import { assertBotBookAccess, runWithBotBooks } from "../db/bot-book-access.js";
 
@@ -17,6 +22,7 @@ beforeAll(async () => {
   for (const name of ["106_agent_memory", "111_agent_memory_index_worker", "194_soul_subject", "195_soul_preferences"]) {
     await database.exec(await readFile(new URL(`../db/migrations/${name}.sql`, import.meta.url), "utf8"));
   }
+  await database.exec("ALTER TABLE soul_subject ADD COLUMN living_state JSONB NOT NULL DEFAULT '{}'");
   const query = async (sql: string, parameters?: unknown[]) => {
     const result = await database.query(sql, parameters);
     return { rows: result.rows, rowCount: result.rows.length || result.affectedRows || 0 };
@@ -145,6 +151,82 @@ describe("Pi Soul sequence and original evidence store", () => {
     expect(context.persona.systemPrompt).toContain("已比对第一版分镜");
     expect(context.persona.systemPrompt).not.toContain("另一个主体的私人经历");
     expect(context.experienceRevisions).toHaveLength(1);
+  });
+
+  it("sinks a participant avatar's theater DM into its own account and grants only public character reports to the book", async () => {
+    const { owner, soul } = fixture();
+    const bookId = `theater-${owner}`, participant = "participant", avatarUid = "avatar-uid", role = "role-uid";
+    await database.query("INSERT INTO book(slug,owner_user_id) VALUES($1,$2)", [bookId, owner]);
+    const bookScope = { ownerId: owner, domain: "book" as const, domainId: bookId, branchKey: "theater" };
+    const roleContext = { ownerId: owner, bookId, branchKey: "theater", agentUid: role, taskId: "theater:legacy" };
+    await retainAgentExperience(pool, roleContext, { ticketId: "legacy", title: "old", report: "legacy-mixed-dm" });
+    __setPoolForTest(pool);
+    vi.spyOn(avatars, "listBookParticipantAvatars").mockResolvedValue([{ uid: avatarUid, userId: participant, name: "avatar", plotWeight: 40 }] as never);
+    vi.spyOn(agents, "listBookCast").mockResolvedValue([{ uid: role, name: "actor", plotWeight: 50, ownerUserId: "role-owner" }] as never);
+    try {
+      const result = await recordSimulationMemory({ bookId, runId: "room1", stage: "theater", llm: { chatJson: async () => ({}) },
+        trajectory: { agent_configs: [{ agent_uid: role, name: "actor" }, { agent_uid: avatarUid, name: "avatar" }],
+          actions: [{ agent_uid: role, action_type: "create_post", action_args: { content: "public-line" } }],
+          dm_log: { messages: [
+            { sender_uid: avatarUid, receiver_uid: role, content: "avatar-private-dm" },
+            { sender_uid: role, receiver_uid: avatarUid, content: "role-private-dm" },
+          ] } } });
+      expect(result.memoryItems).toBe(3);
+      expect((await readAgentExperience(pool, { ...roleContext, ownerId: "role-owner", memoryScope: {
+        ownerId: "role-owner", domain:"user", domainId:"role-owner", branchKey:`theater:${bookId}`,
+      } })).recall).toContain("role-private-dm");
+      const avatarContext = { ownerId: participant, taskId: "recall", bookId, branchKey: "theater", namespace: "user_assistant" as const, agentUid: avatarUid };
+      const privateRead = await readAgentExperience(pool, avatarContext);
+      expect(privateRead.scope).toMatchObject({ ownerId: participant, domain: "user", domainId: participant });
+      expect(privateRead.recall).toContain("avatar-private-dm");
+      expect((await readAgentExperience(pool, { ...avatarContext, ownerId: owner })).recall).toBe("");
+      const bookRead = await readAgentExperience(pool, roleContext);
+      expect(bookRead.recall).toContain("public-line");
+      expect(bookRead.recall).not.toContain("private-dm");
+      expect(bookRead.recall).not.toContain("legacy-mixed-dm");
+      expect(await soul.memory.listSources(bookScope, undefined, "avatar-task:")).toEqual([]);
+      const series = await soul.memory.readRevisionSeries(bookScope, [`agent:${role}:experience`]);
+      expect(series.some(item => item.content.includes("public-line"))).toBe(true);
+      expect(JSON.stringify(series)).not.toContain("legacy-mixed-dm");
+      const oldKey = (await database.query<{logical_key: string}>(`SELECT logical_key FROM agent_memory_items
+        WHERE accepted_revision=(SELECT slug FROM agent_memory_revisions WHERE content LIKE '%legacy-mixed-dm%')`)).rows[0]!.logical_key;
+      expect((await soul.memory.snapshot(bookScope, [oldKey])).memories).toEqual([]);
+      expect(await soul.memory.history(bookScope, oldKey)).toEqual([]);
+    } finally {
+      __setPoolForTest(null);
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("projects only the current scope's dreams and ignores unscoped legacy summaries and checkpoints", async () => {
+    const { owner, ref, sequences, host } = fixture();
+    const book = { kind: "book" as const, bookId: `story-${owner}` };
+    const personal = { ownerId: owner, domain: "user" as const, domainId: owner, branchKey: "main" };
+    const bookScope = { ownerId: owner, domain: "book" as const, domainId: book.bookId, branchKey: "main" };
+    let bound = true;
+    const soul = new SoulEngine(pool, sequences, { ...host, bookBindings: async () => bound ? [book.bookId] : [],
+      memoryScope: async (_owner, _ref, ctx) => ctx?.kind === "book" ? bookScope : personal });
+    await database.query("INSERT INTO book(slug,owner_user_id) VALUES($1,$2)", [book.bookId, owner]);
+    await soul.assemble(owner, ref);
+    await database.query("UPDATE soul_subject SET living_state=$2 WHERE owner_id=$1", [owner, { dreaming: { summary: "legacy-secret" } }]);
+    const before = await soul.assembleContext(owner, ref);
+    expect(before.text).not.toContain("legacy-secret");
+    const legacyFrozen = { ...before, variableText: "earlier\n活体记忆巩固摘要（增量沉淀，不覆盖原著正史）：\nlegacy-secret", text: "legacy-secret" };
+    expect((await soul.assembleContext(owner, ref, { frozen: legacyFrozen })).text).not.toContain("legacy-secret");
+    await soul.retainSubject(owner, ref, "story-work", "book-only-report", "ticket", false, book);
+    const inBook = await soul.assembleContext(owner, ref, { contextRef: book });
+    expect(inBook.dreamScope).toEqual(bookScope);
+    expect((await soul.subjects.readLivingOverlay(owner, ref, bookScope))?.dreaming).toMatchObject({ consolidatedCount: 1 });
+    expect((await soul.assembleContext(owner, ref)).text).not.toContain("book-only-report");
+    await soul.retainSubject(owner, ref, "personal-work", "personal-only-report");
+    const personalView = await soul.assembleContext(owner, ref);
+    expect(personalView.dreamScope).toEqual(personal);
+    expect(personalView.text).not.toContain("book-only-report");
+    const bookView = await soul.assembleContext(owner, ref, { contextRef: book });
+    expect(bookView.text).not.toContain("personal-only-report");
+    bound = false;
+    expect((await soul.assembleContext(owner, ref)).text).not.toContain("book-only-report");
+    expect((await soul.assembleContext(owner, ref, { contextRef: book })).dreamScope).toBeUndefined();
   });
 
   it("narrows nested Bot work to bound books and leaves ordinary Pi access unchanged", () => {

@@ -56,7 +56,8 @@ it("recovers a dispatched call from its actual receipt without repeating the sid
   expect(await store.reconcileExternalTask(f.owner, f.runId, run.revision, f.task.stepKey, { state: "succeeded", receipt, summary: "报告就绪" })).toBe(true);
   const resumed = (await store.claimRun(f.runId, "recovered", 60_000))!;
   const saved = await store.prepareTool(resumed, { stepKey: f.task.stepKey, tool: "tianwang_deconstruct_source", input: {}, sideEffect: true });
-  expect(saved.status).toBe("succeeded"); expect(saved.receipt).toEqual(receipt);
+  expect(saved.status).toBe("succeeded");
+  expect(saved.receipt).toEqual({ ...receipt, details: { ...receipt.details, externalReconciled: true } });
   await expect(store.finishTool(f.lease, f.call.id, { status: "succeeded", receipt })).rejects.toMatchObject({ code: "LEASE_LOST" });
 });
 

@@ -8,7 +8,8 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
 import { createPgCatalogSchema, hasCatalogDatabase, type PgCatalogSchema } from "./helpers/pg-catalog-schema.js";
 import {
-  saveBook, readBook, listBookRows, listChapters, upsertChapter,
+  saveBook, readBook, readBookWorkbenchAssets, listChapterCatalog, readBookChapterCatalogMode, writeBookChapterCatalogMode, listBookRows, listChapters, upsertChapter,
+  readBookCreationThinking, writeBookCreationThinking,
   replaceChapters, nextChapterNumber, assertBookId, bookPrefix, type BookRow,
 } from "../db/book-store.js";
 
@@ -85,6 +86,28 @@ describeDb("书的元数据（PG）", () => {
     expect(rows[0]).toMatchObject({ status: "writing", title: "改了名" });
   });
 
+  it("preserves the separately saved catalog mode through stale workflow config writes", async () => {
+    await saveBook(CFG, "u1");
+    expect(await readBookChapterCatalogMode(CFG.id)).toBe("cycle");
+    await writeBookChapterCatalogMode(CFG.id, "full");
+    await saveBook({ ...CFG, chapterCatalogMode: "cycle", creationLoop: { status: "running" } }, "u1");
+    expect(await readBookChapterCatalogMode(CFG.id)).toBe("full");
+    expect((await readBook(CFG.id))?.config.creationLoop).toEqual({ status: "running" });
+    await writeBookChapterCatalogMode(CFG.id, "cycle");
+    expect(await readBookChapterCatalogMode(CFG.id)).toBe("cycle");
+  });
+
+  it("preserves a separately saved thinking switch through stale workflow config writes", async () => {
+    await saveBook({ ...CFG, creationLoop: { loopId: "loop", thinking: true, status: "paused" } }, "u1");
+    expect(await writeBookCreationThinking(CFG.id, false)).toBe(true);
+    expect((await readBook(CFG.id))?.config.creationLoop).toEqual({ loopId: "loop", thinking: false, status: "paused" });
+    await saveBook({ ...CFG, creationLoop: { loopId: "loop", thinking: true, status: "running" } }, "u1");
+    expect(await readBookCreationThinking(CFG.id)).toBe(false);
+    expect((await readBook(CFG.id))?.config.creationLoop).toEqual({ loopId: "loop", thinking: false, status: "running" });
+    expect(await writeBookCreationThinking(CFG.id, true)).toBe(true);
+    expect(await readBookCreationThinking(CFG.id)).toBe(true);
+  });
+
   it("创作模式脏值落回引导，不抛 —— 老书没有这个字段", async () => {
     await saveBook({ ...CFG, creationMode: "什么鬼" });
     expect((await readBook("wu-hai"))?.creationMode).toBe("guided");
@@ -120,6 +143,28 @@ describeDb("章节索引（PG）", () => {
     expect(await nextChapterNumber("wu-hai")).toBe(1);
     for (const n of [1, 2, 3]) await upsertChapter("wu-hai", chapter(n));
     expect(await nextChapterNumber("wu-hai")).toBe(4);
+  });
+
+  it("keeps large catalog commits replayable with a book-only invalidation", async () => {
+    const { readWorkbenchEvents, workbenchCursor } = await import("../db/workbench-events.js");
+    const bookId = "wu-hai";
+    const before = await workbenchCursor(pg.pool, bookId);
+    const meta = { number: 1, title: "第一章", summary: "章纲".repeat(5000) };
+    await replaceChapters(bookId, [chapter(1, { meta })]);
+    expect(await listChapterCatalog(bookId)).toEqual([meta]);
+    expect(await readWorkbenchEvents(pg.pool, bookId, before)).toEqual([{
+      sequence: before + 1, event: "creation-loop:catalog", data: { bookId, reloadCatalog: true },
+    }]);
+    await expect(replaceChapters(bookId, [chapter(1), chapter(1)])).rejects.toThrow();
+    expect(await workbenchCursor(pg.pool, bookId)).toBe(before + 1);
+    expect(await listChapterCatalog(bookId)).toEqual([meta]);
+  });
+
+  it("reads only style mounts and inheritance receipts for the novel workbench", async () => {
+    const assets = { styleAssetIds: ["selected"], sourceInheritance: { finale: { status: "absent" } } };
+    await saveBook({ ...CFG, ...assets, creationLoop: { snapshot: { draft: "large" } } });
+    expect(await readBookWorkbenchAssets(CFG.id)).toEqual(assets);
+    expect(await readBookWorkbenchAssets("missing")).toBeNull();
   });
 
   it("整份替换：重排章节时旧的要清掉", async () => {

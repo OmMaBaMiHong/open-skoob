@@ -1,4 +1,4 @@
-import { withRequestThinkingOverride, type PersistedWorkflowEvent } from "@skoob/core";
+import { withRequestThinkingOverride } from "@skoob/core";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { MiddlewareHandler } from "hono";
 import { identityOf } from "./auth-context.js";
@@ -12,22 +12,6 @@ export function executionModel(owner: string | null | undefined): ExecutionModel
 }
 export function withExecutionModel<T>(owner: string | null, selection: ExecutionModel, run: () => T): T {
   return selections.run({ owner, selection }, run);
-}
-
-/** Recover the explicit selection of the interrupted attempt. New author actions choose their own model. */
-export function interruptedExecutionModel(events: readonly Pick<PersistedWorkflowEvent, "type" | "data">[]): (ExecutionModel & { ownerId: string }) | undefined {
-  for (let index = events.length - 1; index >= 0; index--) {
-    const event = events[index]!;
-    if (event.type === "step.confirmed" || event.type === "step.rejected" || event.type === "step.revised"
-      || (event.type === "workflow.resumed" && event.data.source === "user")) return;
-    if (event.type !== "step.started") continue;
-    const selection = event.data.executionModel as Partial<ExecutionModel & { ownerId: string }> | undefined;
-    if (typeof selection?.ownerId === "string" && selection.ownerId && typeof selection.service === "string" && selection.service
-      && typeof selection.model === "string" && selection.model) {
-      return { ownerId: selection.ownerId, service: selection.service, model: selection.model };
-    }
-    return;
-  }
 }
 
 /** Bind a new execution to the request's choice, never to a saved task's model. */

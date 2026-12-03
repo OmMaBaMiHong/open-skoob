@@ -22,6 +22,15 @@ it("intersects related books with the execution scope before asking the original
   expect(bookRole).toHaveBeenCalledExactlyOnceWith("allowed-book", "8");
 });
 
+it("preserves unbinding when the personal binding projection is unavailable", async () => {
+  const query = vi.fn()
+    .mockResolvedValueOnce({ rows: [{ id: 1, owner_user_id: "8" }] })
+    .mockResolvedValueOnce({ rows: [{ book_id: "old-book" }] })
+    .mockRejectedValueOnce(new Error("binding store unavailable"));
+  const bindings = new SoulBookBindings({ query } as unknown as DatabasePool);
+  await expect(bindings.list(subject, "8")).rejects.toThrow("binding store unavailable");
+});
+
 it("never sends a frozen book prompt to Pi after the original binding was removed", async () => {
   vi.spyOn(SoulBookBindings.prototype, "list").mockResolvedValue([]);
   const lease = { ownerId: "8", checkpoint: { soulAssembly: { subject, contextRef: { kind: "book", bookId: "old-book" } } } } as GeneralRunLease;
@@ -45,4 +54,10 @@ it("pins available Bot methods and leaves unresolved automatic methods out of th
     model:{service:"local",model:"text"},capabilityRefs:[{kind:"soul-bot",id:"bot"}],
     creationStrategy:"fast",selectedSkillAssetIds:[],selectedAgentAssetIds:[]});
   expect(send).toHaveBeenCalledWith("8",expect.objectContaining({selectedSkillAssetIds:["42"],selectedSkillVersions:{"42":2}}),expect.anything());
+});
+
+it("omits the old unscoped dream when replaying a pre-upgrade personal checkpoint", () => {
+  const lease = { ownerId: "8", checkpoint: { soulAssembly: { subject, name: "actor",
+    systemPrompt: "original identity\n活体记忆巩固摘要（增量沉淀，不覆盖原著正史）：\nprivate old book" } } } as GeneralRunLease;
+  expect(runtime().persona(lease)?.systemPrompt).toBe("original identity");
 });

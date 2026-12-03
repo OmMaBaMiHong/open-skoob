@@ -1,10 +1,9 @@
+import { WorkflowStepPrerequisite } from "../workflow/contracts.js";
 import { createHash } from "node:crypto";
 import { Type } from "@earendil-works/pi-ai";
 import type { AgentOptions, AgentTool } from "@earendil-works/pi-agent-core";
-import { createSession, defineDoc, ROOT_CONVERSATION_ID, type Conversation, type Storage } from "@earendil-works/pi-durable";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { runRuntimeSession } from "../agent/runtime/loop.js";
-import { PostgresDurableStorage } from "../agent/runtime/durable-storage.js";
+import { PostgresRuntimeStateStore, type RuntimeStateStore } from "../agent/runtime/state-store.js";
 import { guardedStreamSimple } from "../agent/runtime/model-stream.js";
 import { createExecutorContextTransform } from "../agent/runtime/executor-assembly.js";
 import { canonicalJson } from "../utils/canonical-json.js";
@@ -20,10 +19,8 @@ import type { GeneralContextCompaction } from "../agent/interaction/general-cont
 import { hasPendingStepEffects } from "../workflow/harness.js";
 
 // Execution receipts only. Workflow events remain the authority for the Plan and approvals.
-const StepDoc = defineDoc<{ result: string | null; compaction: string | null }>({
-  kind: "skoob.creation-step", version: 1, scope: "conversation", history: "latest", fork: "current",
-  initial: () => ({ result: null, compaction: null }),
-});
+type StepState = { result: string | null; compaction: string | null };
+
 export interface CreationStepSessionOptions {
   context: AgentContext;
   execution: CreationLoopStepExecution;
@@ -32,7 +29,7 @@ export interface CreationStepSessionOptions {
   readPlan: () => Promise<WorkflowSnapshot>;
   /** Only an explicitly requested tool conversation needs a model to select tools. */
   interactive?: boolean;
-  openStorage?: () => Promise<Storage>;
+  openStateStore?: () => Promise<RuntimeStateStore> | RuntimeStateStore;
   stream?: AgentOptions["streamFn"];
   /** Active builtin novel expert Bot context (identity + recalled Soul working-notes & experiences). */
   expertBot?: {
@@ -41,27 +38,32 @@ export interface CreationStepSessionOptions {
     readonly role: string;
     readonly prompt?: string;
   };
+  /** Optional SoulEngine working-notes tools so novel experts share first-class memory capabilities. */
+  extraTools?: readonly AgentTool[];
 }
 
-/** Execute the known business step directly; retain native receipts and explicit tool conversations. */
+/** Execute the known business step directly; retain single-row receipts and native Pi tool conversations. */
 export async function runCreationStepSession(options: CreationStepSessionOptions): Promise<WorkflowStepResult> {
   const { execution, context, handler } = options;
   const { signal, workflowId, stepId } = execution.context;
   const active = async () => { signal.throwIfAborted(); await execution.context.assertActive?.(); signal.throwIfAborted(); };
   await active();
   const identity = createHash("sha256").update(canonicalJson([workflowId, stepId, options.generation, execution.input])).digest("hex");
-  let conversation: Conversation;
+  const scope = `creation-step:${identity}`;
+  const stateStore = await (options.openStateStore?.() ?? new PostgresRuntimeStateStore(requirePool()));
+  let stepState: StepState = (await stateStore.read<StepState>(scope)) ?? { result: null, compaction: null };
   let result: WorkflowStepResult | undefined;
-  let pendingResult:WorkflowStepResult|undefined;
-  const pendingProfiles=(value:WorkflowStepResult)=>{
-    const sync=value.output.agentSync;
-    return sync&&typeof sync==='object'&&(sync as {ok?:unknown}).ok===false ? sync : undefined;
+  let pendingResult: WorkflowStepResult | undefined;
+  const pendingProfiles = (value: WorkflowStepResult) => {
+    const sync = value.output.agentSync;
+    return sync && typeof sync === "object" && (sync as { ok?: unknown }).ok === false ? sync : undefined;
   };
   let fatal: unknown;
   let compaction: GeneralContextCompaction | undefined;
   const bookId = String(execution.input.bookId ?? "");
   const jsonResult = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }], details: value });
   const model = resolvePiModel(context.client, context.model);
+  let materialPage: { id: string; content: string } | undefined;
   const tools: AgentTool[] = [
     { name: "read_creation_plan", label: "读取创作计划", description: "读取数据库中既定 Plan 的顺序和实际进度，不能重排或确认步骤。",
       parameters: Type.Object({}), replay: "safe", execute: async () => {
@@ -75,10 +77,28 @@ export async function runCreationStepSession(options: CreationStepSessionOptions
       replay: "safe", execute: async (_id, args) => {
         await active();
         const a = args as { stepId?: string; path?: string; offset?: number; length?: number };
-        if (!a.stepId && !a.path) return jsonResult({ confirmedSteps: Object.keys(execution.confirmedOutputs), files: await getBookPersistence().listFiles(bookId) });
-        const content = a.stepId ? JSON.stringify(execution.confirmedOutputs[a.stepId]) : await getBookPersistence().readFile(bookId, a.path!);
-        if (!content) throw new Error("资料不存在，请先列出实际资料，再选择路径或已确认步骤。");
+        if (!a.stepId && !a.path) return jsonResult({ confirmedSteps: await execution.listConfirmedMaterials?.() ?? Object.keys(execution.confirmedOutputs), files: await getBookPersistence().listFiles(bookId) });
+        let content: string | null | undefined;
         const offset = a.offset ?? 0, length = a.length ?? 12000;
+        if (a.stepId && offset > 0 && materialPage?.id === a.stepId) {
+          content = materialPage.content;
+        } else if (a.stepId) {
+          const id = a.stepId;
+          const chapterMatch = /^chapter_write-(\d+)$/u.exec(id);
+          if (chapterMatch && bookId) {
+            const targetNo = Number(chapterMatch[1]);
+            const persistence = getBookPersistence();
+            const found = (await persistence.listChapters(bookId, targetNo)).find(ch => ch.meta.number === targetNo && ch.objectPath);
+            if (found?.objectPath) content = await persistence.readFile(bookId, found.objectPath);
+          } else {
+            const output = execution.readConfirmedMaterial ? await execution.readConfirmedMaterial(id) : execution.confirmedOutputs[id];
+            if (output) content = JSON.stringify(output);
+          }
+        } else {
+          content = await getBookPersistence().readFile(bookId, a.path!);
+        }
+        if (!content) throw new Error("资料不存在，请先列出实际资料，再选择路径或已确认步骤。");
+        materialPage = a.stepId && offset + length < content.length ? { id: a.stepId, content } : undefined;
         return jsonResult({ content: content.slice(offset, offset + length), nextOffset: offset + length < content.length ? offset + length : null });
       } },
     { name: "execute_creation_step", label: "执行当前创作步骤", description: "执行 Plan 当前步骤的既有业务工具，保留检查点和成功产物。普通错误可结合资料调整 guidance 再调用；成功后自动交回工作流，不需要另行确认。",
@@ -86,7 +106,7 @@ export async function runCreationStepSession(options: CreationStepSessionOptions
       replay: "safe", execute: async (callId, args) => {
         await active();
         if (result) return jsonResult({ saved: true, stepId });
-        const guidance = [options.expertBot?.prompt,(args as { guidance?: string }).guidance?.trim()].filter(Boolean).join("\n\n");
+        const guidance = [options.expertBot?.prompt, (args as { guidance?: string }).guidance?.trim()].filter(Boolean).join("\n\n");
         try {
           const produced = await handler({ ...execution,
             context: { ...execution.context, requestId: `${execution.context.requestId ?? workflowId}:${callId}` },
@@ -94,27 +114,27 @@ export async function runCreationStepSession(options: CreationStepSessionOptions
           await active();
           // Save the complete receipt before returning to Pi. A restart must not regenerate paid work.
           try {
-            await conversation.commit(async tx => { (await tx.doc(StepDoc, conversation.id)).result = JSON.stringify(produced); }, BACKGROUND_CONTEXT);
+            stepState = { ...stepState, result: JSON.stringify(produced) };
+            await stateStore.write(scope, stepState);
           } catch (error) {
-            // A saved business output with an uncertain receipt write must not trigger another generation.
             fatal = error;
             return { ...jsonResult({ error: "产物已返回，执行回执未确认写入；保留原工作流恢复。" }), isError: true, terminate: true };
           }
-          if(pendingProfiles(produced)) {
-            pendingResult=produced;
-            return {...jsonResult({saved:true,stepId,pendingProfiles:pendingProfiles(produced),
-              next:'正文及成功档案已保存。可调整 guidance 再调用当前工具，仅补未完成档案；也可明确说明缺项后交付已保存正文。不要重写正文。'}),isError:true};
+          if (pendingProfiles(produced)) {
+            pendingResult = produced;
+            return { ...jsonResult({ saved: true, stepId, pendingProfiles: pendingProfiles(produced),
+              next: "正文及成功档案已保存。可调整 guidance 再调用当前工具，仅补未完成档案；也可明确说明缺项后交付已保存正文。不要重写正文。" }), isError: true };
           }
           result = produced;
           return jsonResult({ saved: true, stepId, artifacts: produced.artifacts.map(ref => ({ id: ref.id, kind: ref.kind })) });
         } catch (error) {
           signal.throwIfAborted();
           await active();
-          // Existing upstream account/billing facts require user action, not creative repair.
-          if (describeModelError(error)) { fatal = error; return { ...jsonResult({ error: error instanceof Error ? error.message : String(error) }), isError: true, terminate: true }; }
+          if (error instanceof WorkflowStepPrerequisite || describeModelError(error)) { fatal = error; return { ...jsonResult({ error: error instanceof Error ? error.message : String(error) }), isError: true, terminate: true }; }
           throw error;
         }
       } },
+    ...(options.extraTools ?? []),
   ];
   if (context.webResearch) tools.push({ name: "search_web", label: "检索资料", description: "需要外部事实时检索资料；结果只作参考。",
     parameters: Type.Object({ query: Type.String() }), replay: "safe", execute: async (_id, args) => {
@@ -132,56 +152,34 @@ export async function runCreationStepSession(options: CreationStepSessionOptions
     execution.reviewFeedback ? `作者修订要求：${execution.reviewFeedback}` : "",
   ].filter(Boolean).join("\n\n");
   const stream: NonNullable<AgentOptions["streamFn"]> = (m, c, o) => (options.stream ?? guardedStreamSimple)(m, c, { ...o, apiKey: context.client._apiKey });
-  const storage = await (options.openStorage?.() ?? PostgresDurableStorage.open(requirePool(), `creation-step:${identity}`));
   try {
-    const session = createSession(storage);
-    let existing = await storage.conversation(ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT);
-    let saved = existing ? await session.snapshot(StepDoc, existing.id, BACKGROUND_CONTEXT) : undefined;
-    // Direct business commits use a native independent conversation. Locate its
-    // receipt within this generation's storage scope; do not assume it is root.
-    if (!saved?.result) {
-      let foundReceipt = false;
-      let cursor: Parameters<Storage['scanConversations']>[2];
-      do {
-        const page = await storage.scanConversations({ order: 'descending' }, 256, cursor, BACKGROUND_CONTEXT);
-        for (const candidate of page.items) {
-          const snapshot = await session.snapshot(StepDoc, candidate.id, BACKGROUND_CONTEXT);
-          if (snapshot?.result) { existing = candidate; saved = snapshot; foundReceipt = true; break; }
-        }
-        cursor = page.next;
-      } while (!foundReceipt && cursor);
-    }
     let missingArtifacts = false;
-    if (saved?.result) {
-      const cached = JSON.parse(saved.result) as WorkflowStepResult;
+    if (stepState.result) {
+      const cached = JSON.parse(stepState.result) as WorkflowStepResult;
       const verified = await Promise.all(cached.artifacts.map(ref => execution.context.artifacts.verify(ref)));
       if (verified.every(Boolean) && !hasPendingStepEffects(cached.output)) return cached;
-      if (verified.every(Boolean)) pendingResult=cached;
+      if (verified.every(Boolean)) pendingResult = cached;
       else missingArtifacts = true;
     }
     if (!options.interactive) {
       const produced = await handler({ ...execution, input: { ...execution.input,
         creationGenerationRevision: options.generation === `${workflowId}:initial` ? undefined : options.generation,
-        ...(options.expertBot?.prompt ? {executionGuidance:options.expertBot.prompt} : {}) } });
+        ...(options.expertBot?.prompt ? { executionGuidance: options.expertBot.prompt } : {}) } });
       await active();
-      // Same native document and identity as the former controller: old paid receipts
-      // remain readable, and no dispatch/completion model call is needed for new work.
-      await session.commit(async tx => {
-        const record = existing ?? await tx.createConversation({ ownership: { kind: "ownerless" } });
-        (await tx.doc(StepDoc, record.id)).result = JSON.stringify(produced);
-      }, BACKGROUND_CONTEXT);
+      stepState = { ...stepState, result: JSON.stringify(produced) };
+      await stateStore.write(scope, stepState);
       return produced;
     }
-    compaction = saved?.compaction ? JSON.parse(saved.compaction) as GeneralContextCompaction : undefined;
+    compaction = stepState.compaction ? JSON.parse(stepState.compaction) as GeneralContextCompaction : undefined;
     const compress = createExecutorContextTransform({ model, systemPrompt, tools, reservedOutputTokens: 0,
       initialCompaction: compaction, summarySystemPrompt: "保留当前 Plan 步骤、作者要求、成功产物、工具错误、已尝试方法与下一步；资料可按需回读。",
       streamModel: model, stream: stream as never, commit: async record => {
-        await active(); await conversation.commit(async tx => { (await tx.doc(StepDoc, conversation.id)).compaction = JSON.stringify(record); }, BACKGROUND_CONTEXT);
+        await active();
+        stepState = { ...stepState, compaction: JSON.stringify(record) };
+        await stateStore.write(scope, stepState);
       } });
     return await runRuntimeSession(() => ({ signal,
-      durable: { openStorage: async () => storage, runId: identity, resumeAttempt: execution.context.attempt, signal, replayHistoryEvents: false,
-        references: { bookId, workflowId, stepId }, onConversation: value => { conversation = value; } },
-      input: pendingResult ? `本章正文已保存，仍有档案缺项：${JSON.stringify(pendingProfiles(pendingResult))}。复用原正文和付费观察，只补未完成档案。` : missingArtifacts ? "之前的执行回执对应产物未能回读。请复用业务检查点补齐保存，不能把历史回执当作本次成功。" : existing ? undefined : "执行当前计划步骤，保存实际产物后交回工作流。",
+      input: pendingResult ? `本章正文已保存，仍有档案缺项：${JSON.stringify(pendingProfiles(pendingResult))}。复用原正文和付费观察，只补未完成档案。` : missingArtifacts ? "之前的执行回执对应产物未能回读。请复用业务检查点补齐保存，不能把历史回执当作本次成功。" : "执行当前计划步骤，保存实际产物后交回工作流。",
       onEvent: async event => {
         if (event.type === "message_end" && event.message.role === "assistant") {
           await execution.context.recordUsage(workflowUsageFromLLMUsage(llmUsageFromPiUsage({ service: context.client.service, model: context.model, baseUrl: model.baseUrl }, event.message.usage)));
@@ -193,9 +191,9 @@ export async function runCreationStepSession(options: CreationStepSessionOptions
       complete: agent => {
         signal.throwIfAborted(); if (fatal) throw fatal;
         if (result) return result;
-        if(pendingResult) return pendingResult;
+        if (pendingResult) return pendingResult;
         throw new Error([...agent.state.messages].reverse().find(m => m.role === "assistant")?.errorMessage ?? "当前步骤尚未完成，执行记录已保存，可从原计划恢复。");
       },
     }));
-  } finally { await storage.close(BACKGROUND_CONTEXT); }
+  } finally { await stateStore.close(); }
 }

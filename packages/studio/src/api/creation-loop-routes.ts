@@ -1,7 +1,7 @@
 import type { CreationLoopStepRunner, CreationGraphProjectionInput } from "@skoob/core";
 import { readLegacyContinuation } from "./legacy-book-continuation.js";
 import { humanizeLoopError } from "./loop-error-text.js";
-import { getBookPersistence, bookFs, WorkflowBusyError, renderAgentMemoryDigest, digestFromCard, readBookRealmLadders } from "@skoob/core";
+import { buildCreationLoopPlan, getBookPersistence, bookFs, WorkflowBusyError, renderAgentMemoryDigest, digestFromCard, readBookRealmLadders } from "@skoob/core";
 import { pgBookLockBackend } from "@skoob/core/db";
 import { backgroundQueue } from "./background-queue.js";
 import { ApiError } from "./errors.js";
@@ -31,7 +31,7 @@ import {
   type BookTemplateGraphPort,
 } from "@skoob/core";
 import { Hono } from "hono";
-import { requirePool, listBookCast, readPreference, mergePreference, readBook, saveBook, canSpectateBook, canWriteBook, saveNovelLocator, type WorkbenchPreference } from "@skoob/core/db";
+import { requirePool, listBookCast, readPreference, mergePreference, readBook, readBookCreationThinking, saveBook, canSpectateBook, canWriteBook, saveNovelLocator, type WorkbenchPreference } from "@skoob/core/db";
 import { currentIdentity } from "./auth-context.js";
 import { assertPromptWorkflowOwner } from "./general-agent/prompt-references.js";
 import { readCreationPreview } from "./creation-preview.js";
@@ -43,11 +43,11 @@ import { executionModel } from "./execution-model.js";
  * 按人存：同一本书两个人协作时，是否要停下确认是各自的习惯。
  */
 export async function readAutoRun(userId: string | null, bookId: string): Promise<boolean> {
-  if (!userId) return false;
+  if (!userId) return true;
   const pref = await readPreference<WorkbenchPreference>(userId, "workbench")
     .catch((): WorkbenchPreference => ({}));
-  // 全自动不设会员门（用户裁决 2026-10-20）：按人按书的习惯开关，人人可用。
-  return pref.autoRun?.[bookId] === true;
+  // 默认生成即自动确认通过（支持随时暂停或重新生成）；只有用户显式切到「逐步确认」(false) 才停。
+  return pref.autoRun?.[bookId] !== false;
 }
 
 export async function writeAutoRun(userId: string, bookId: string, on: boolean): Promise<boolean> {
@@ -118,7 +118,7 @@ export interface CreationLoopRouteOptions {
    * 书就此搁浅,而且没有任何出口:确认路径能重建,可用户根本走不到确认路径。
    * 实测三本书全卡在这里。
    */
-  readonly recoverWorkflow?: (bookId: string, loopId: string) => Promise<WorkflowSnapshot>;
+  readonly recoverWorkflow?: (bookId: string, loopId: string, view?: "interaction" | "workbench") => Promise<WorkflowSnapshot>;
   /**
    * 某一步被确认后回调（人点确认与全自动的**唯一**交汇点，见 CreationLoopService）。
    * server.ts 用它在世界观确认后跑延后的天衍流水线。
@@ -159,7 +159,7 @@ export function createCreationLoopControls(service: CreationLoopService, options
     // The previous attempt can still be releasing its provider and flushing its preview.
     await inFlightAdvances.get(loopId);
     await persistRequestThinking(bookId);
-    await options.recoverWorkflow?.(bookId, loopId);
+    await options.recoverWorkflow?.(bookId, loopId, "interaction");
     try { await options.onResume?.(bookId, loopId); }
     catch (error) { console.warn(`[creation-loop] resume hooks skipped: ${error instanceof Error ? error.message : String(error)}`); }
   };
@@ -167,7 +167,7 @@ export function createCreationLoopControls(service: CreationLoopService, options
     persistRequestThinking,
     async pause(bookId, loopId) {
       // Persist pause first so cooperative cancellation cannot become workflow.cancelled.
-      const snapshot = await service.pause(loopId);
+      const snapshot = await service.pause(loopId, { view: "workbench" });
       advanceAborts.get(loopId)?.abort();
       advanceAborts.delete(loopId);
       options.broadcast("creation-loop:advanced", { bookId, loopId, status: "paused", currentStepId: snapshot.currentStepId, snapshot });
@@ -175,18 +175,18 @@ export function createCreationLoopControls(service: CreationLoopService, options
     },
     async resume(bookId, loopId, autoReview, pendingEffectsStepId) {
       await prepareResume(bookId, loopId);
-      const snapshot = await service.resume(loopId, { source: "user", ...(pendingEffectsStepId ? { pendingEffectsStepId } : {}) });
+      const snapshot = await service.resume(loopId, { source: "user", resultView: { view: "workbench" }, ...(pendingEffectsStepId ? { pendingEffectsStepId } : {}) });
       advanceInBackground(bookId, loopId, service, options.broadcast, options.projectRoot, snapshot, autoReview, options.storyDeps);
       return snapshot;
     },
     async restartFailedChapter(bookId, loopId, stepId, version) {
       await prepareResume(bookId, loopId);
-      const snapshot = await service.rejectStep(loopId, stepId, "", { restartFailedAtVersion: version });
+      const snapshot = await service.rejectStep(loopId, stepId, "", { restartFailedAtVersion: version, resultView: { view: "workbench" } });
       if (snapshot.status === "running" && snapshot.currentStepId === stepId) {
         options.broadcast("creation-loop:advanced", {
           bookId, loopId, status: snapshot.status, currentStepId: snapshot.currentStepId, snapshot,
         });
-        advanceInBackground(bookId, loopId, service, options.broadcast, options.projectRoot, snapshot, false, options.storyDeps);
+        advanceInBackground(bookId, loopId, service, options.broadcast, options.projectRoot, snapshot, undefined, options.storyDeps);
       }
       return snapshot;
     },
@@ -222,6 +222,38 @@ export interface StoryWriteDeps {
   readonly seedChapterPlan?: (bookId: string, chapters: ReadonlyArray<{ readonly number: number; readonly title: string; readonly summary: string; readonly hook: string }>) => Promise<void>;
 }
 
+const projectionKey = (step: WorkflowSnapshot["steps"][number]) => `${step.version}:${step.attempt}`;
+const projectionReceipt = "story/.projected-steps.json";
+
+/** On restart compare receipts and truth paths without loading historical outputs.
+ * Read each missing foundation individually, in Plan order. */
+export async function recoverStoryProjections(projectRoot: string, bookId: string, loopId: string, service: CreationLoopService, deps: StoryWriteDeps): Promise<void> {
+  const book = getBookPersistence();
+  const raw = await book.readFile(bookId, projectionReceipt);
+  const receipts: Record<string, string> = raw ? JSON.parse(raw) : {};
+  const missing = await service.unprojectedMaterialIds(loopId, receipts);
+  if (!missing.length) return;
+  const legacy = raw === null && (
+    (await book.readFile(bookId, "story/outline/story_frame.md")) !== null ||
+    (await book.readFile(bookId, "story/synopsis.md")) !== null
+  );
+  if (legacy) {
+    // Persist the old book's baseline before individual repairs so a restart between them preserves author edits.
+    const directory = await service.status(loopId, { view: "state" });
+    const legacyIds = new Set(missing);
+    for (const step of directory.steps) {
+      if (legacyIds.has(step.id) && step.status === "confirmed") receipts[step.id] = `legacy:${projectionKey(step)}`;
+    }
+    await book.putFile(bookId, projectionReceipt, JSON.stringify(receipts));
+  }
+  for (const id of missing) {
+    const step = await service.stepSnapshot(loopId, id);
+    if (step?.status === "confirmed" && step.output) {
+      await writeConfirmedOutputsToStory(projectRoot, bookId, { steps: [step] }, deps, false);
+    }
+  }
+}
+
 /**
  * 渐进落盘:步骤确认后把该步产出写入 books/<id>/story/,
  * 让「作品概览」立即可见已确认的世界观/书名简介/大纲/角色。
@@ -232,25 +264,18 @@ export interface StoryWriteDeps {
 export async function writeConfirmedOutputsToStory(
   projectRoot: string,
   bookId: string,
-  snapshot: WorkflowSnapshot,
+  snapshot: Pick<WorkflowSnapshot, "steps">,
   deps?: StoryWriteDeps,
+  legacyBaseline?: boolean,
 ): Promise<void> {
-  const { mkdir, writeFile, readFile, readdir } = bookFs;
+  // Chapter text is already persisted by the writer before confirmation; anchor has no story files.
+  const confirmed = snapshot.steps.filter(step => step.status === "confirmed" && step.output
+    && step.type !== "chapter_write" && step.type !== "anchor");
+  if (!confirmed.length) return;
+  const { mkdir, writeFile, readFile } = bookFs;
   const storyDir = join(projectRoot, "books", bookId, "story");
   const outlineDir = join(storyDir, "outline");
-  // 先建目录再写文件:writeFile 若在 mkdir 前启动会 ENOENT(目录不存在)。
-  try {
-    await mkdir(outlineDir, { recursive: true });
-    await mkdir(join(storyDir, "roles", "主要角色"), { recursive: true });
-    await mkdir(join(storyDir, "roles", "次要角色"), { recursive: true });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    console.warn(`[creation-loop] story dir create skipped: ${message}`);
-  }
-  const writes: Array<Promise<void>> = [];
-  // 图谱副作用(章节正文落 Chapter 节点/角色档案写 Entity):改为 await,确保落图完成再返回
-  // (之前 fire-and-forget,正文落图异步晚于确认,索引查询瞬间查不到全文)。
-  const graphTasks: Array<Promise<void>> = [];
+  const writes: Array<() => Promise<void>> = [];
   // 收集 worldview/character 产出,循环后补写兼容 shim(作品概览的
   // SummarySection 读 story_bible.md,CharacterSection 读 character_matrix.md)。
   let storyFrameForShim = "";
@@ -264,30 +289,43 @@ export async function writeConfirmedOutputsToStory(
    * 下一次推进就被旧快照覆盖回去。投影记录存在真相源 story/.projected-steps.json。
    */
   const projectedPath = join(storyDir, ".projected-steps.json");
-  const projectionKey = (step: WorkflowSnapshot["steps"][number]) => `${step.version}:${step.attempt}`;
-  const markerRaw = await readFile(projectedPath, "utf-8").catch(() => null);
+  const markerRaw = await getBookPersistence().readFile(bookId, projectionReceipt);
   const projected: Record<string, string> = markerRaw ? (JSON.parse(markerRaw) as Record<string, string>) : {};
+  if (legacyBaseline === false && confirmed.every(step => projected[step.id] === projectionKey(step))) return;
+  // A crash after writing one file of the first live step must not classify this as a pre-receipt book.
+  if (legacyBaseline === false && markerRaw === null) await writeFile(projectedPath, "{}", "utf-8");
   // 改造前投影过的书才有这些文件；新书的 story 目录是空的，照常投影。
-  const legacyProjected = markerRaw === null && (
+  const legacyProjected = legacyBaseline ?? (markerRaw === null && (
     await readFile(join(outlineDir, "story_frame.md"), "utf-8").then(() => true, () => false)
     || await readFile(join(storyDir, "synopsis.md"), "utf-8").then(() => true, () => false)
-  );
+  ));
   if (legacyProjected) {
     // 改造前的书：旧逻辑每次推进都投影过全部已确认步骤，story 文件早已就位，之后作者可能又改过。
     // 首次只建投影记录、不重写文件——否则会用旧快照把作者的编辑（如改名）覆盖回去。
-    for (const step of snapshot.steps) {
+    for (const step of confirmed) {
       if (step.status === "confirmed" && step.output && !step.output.restoredFromFiles && step.type !== "chapter_write") projected[step.id ?? step.type] = projectionKey(step);
     }
   }
   const newlyProjected: string[] = legacyProjected ? Object.keys(projected) : [];
-  for (const step of snapshot.steps) {
+  for (const step of confirmed) {
     if (step.status !== "confirmed" || !step.output) continue;
-    if (step.output.restoredFromFiles) continue;
+    if (step.output.restoredFromFiles) {
+      if (projected[step.id] !== projectionKey(step)) {
+        projected[step.id] = projectionKey(step);
+        newlyProjected.push(step.id);
+      }
+      continue;
+    }
     // 基础设定的结构化结果存进真相源（生成与工作台都以它为准）：新确认的覆盖，改造前的书补齐。
     const stepKey = step.id ?? step.type;
+    if (projected[stepKey] === `legacy:${projectionKey(step)}`) {
+      projected[stepKey] = projectionKey(step);
+      newlyProjected.push(stepKey);
+    }
     const isNewProjection = projected[stepKey] !== projectionKey(step);
-    if (isFoundationStepType(step.type) && (isNewProjection || !(await readFoundationTruth(bookId, stepKey)))) {
-      writes.push(writeFoundationTruth(bookId, stepKey, step.output));
+    if (isFoundationStepType(step.type) && (isNewProjection || !(await readFoundationTruth(bookId, stepKey, step.type === "chapter_plan" ? "cycle" : "full")))) {
+      const output = step.output;
+      writes.push(() => writeFoundationTruth(bookId, stepKey, output));
     }
     if (!isNewProjection) continue;
     projected[stepKey] = projectionKey(step);
@@ -299,8 +337,8 @@ export async function writeConfirmedOutputsToStory(
       const storyFrame = readString(output.storyFrame);
       const bookRules = readString(output.bookRules);
       storyFrameForShim = storyFrame;
-      if (storyFrame) writes.push(writeFile(join(outlineDir, "story_frame.md"), storyFrame, "utf-8"));
-      if (bookRules) writes.push(writeFile(join(storyDir, "book_rules.md"), bookRules.trimEnd() + "\n", "utf-8"));
+      if (storyFrame) writes.push(() => writeFile(join(outlineDir, "story_frame.md"), storyFrame, "utf-8"));
+      if (bookRules) writes.push(() => writeFile(join(storyDir, "book_rules.md"), bookRules.trimEnd() + "\n", "utf-8"));
       // 世界观本体初始要素 → 统一智能体(不再正则硬编码)。
       const protagonist = readString(output.protagonist);
       const antagonist = readString(output.antagonist);
@@ -336,7 +374,7 @@ export async function writeConfirmedOutputsToStory(
       const title = readString(output.title);
       const synopsis = readString(output.synopsis);
       if (title || synopsis) {
-        writes.push(writeFile(
+        writes.push(() => writeFile(
           join(storyDir, "synopsis.md"),
           title ? `# ${title}${synopsis ? "\n\n" + synopsis : "\n"}` : synopsis,
           "utf-8",
@@ -357,13 +395,13 @@ export async function writeConfirmedOutputsToStory(
     } else if (step.type === "outline") {
       const volumeMap = readString(output.volumeMap);
       const pendingHooks = readString(output.pendingHooks);
-      if (volumeMap) writes.push(writeFile(join(outlineDir, "volume_map.md"), volumeMap, "utf-8"));
+      if (volumeMap) writes.push(() => writeFile(join(outlineDir, "volume_map.md"), volumeMap, "utf-8"));
       const {volumeMap: _prose, roles: _roles, ...outlineIndex} = output;
-      writes.push(writeFile(join(outlineDir, "outline_index.json"), JSON.stringify(outlineIndex, null, 2), "utf-8"));
+      writes.push(() => writeFile(join(outlineDir, "outline_index.json"), JSON.stringify(outlineIndex, null, 2), "utf-8"));
       // 伏笔池落盘为表格格式:前端 parsePendingHooks 只认 markdown 表
       // (hook_id/类型/备注…),纯文本列表会被解析成 0 条 → 显示空白。
       if (pendingHooks) {
-        writes.push(writeFile(join(storyDir, "pending_hooks.md"), toPendingHooksTable(pendingHooks), "utf-8"));
+        writes.push(() => writeFile(join(storyDir, "pending_hooks.md"), toPendingHooksTable(pendingHooks), "utf-8"));
       }
       // 大纲涉及的实体(人物/势力/组织)→ 统一智能体(同一次骨架调用带出)。
       for (const e of (Array.isArray(output.entities) ? output.entities : [])) {
@@ -403,12 +441,12 @@ export async function writeConfirmedOutputsToStory(
         });
         const tierDir = record.tier === "major" ? "主要角色" : "次要角色";
         const safeName = name.replace(/[/\\:*?"<>|]/g, "_");
-        writes.push(writeFile(join(storyDir, "roles", tierDir, `${safeName}.md`), content, "utf-8"));
+        writes.push(() => writeFile(join(storyDir, "roles", tierDir, `${safeName}.md`), content, "utf-8"));
       }
     } else if (step.type === "chapter_plan") {
       // 卷与循环:卷目标/核心冲突 + 逐章章纲 → story/outline/cycle_plan.md。
       const rendered = renderCyclePlanOutput(output);
-      if (rendered) writes.push(writeFile(join(outlineDir, "cycle_plan.md"), rendered, "utf-8"));
+      if (rendered) writes.push(() => writeFile(join(outlineDir, "cycle_plan.md"), rendered, "utf-8"));
       // 已生成目录入索引：仿真模式提前展开全书，引导模式逐小循环补入；正文沿用目录。
       type PlannedVolume = { cycles?: Array<{ chapters?: unknown[] }> };
       const catalog = Array.isArray(output.catalog) ? output.catalog as PlannedVolume[] : [];
@@ -430,21 +468,17 @@ export async function writeConfirmedOutputsToStory(
         })
         .filter((c): c is { number: number; title: string; summary: string; hook: string } => c !== null);
       if (planned.length > 0 && deps?.seedChapterPlan) {
-        await deps.seedChapterPlan(bookId, planned).catch((error) => {
-          console.warn(`[creation-loop] chapter plan seed skipped: ${error instanceof Error ? error.message : String(error)}`);
-        });
+        await deps.seedChapterPlan(bookId, planned);
       }
     }
   }
   // 统一智能体落卡:确认步骤产出的结构化实体(世界观/角色)合并进 agent_cards。
   if (agentSeeds.length > 0 && deps?.upsertAgents) {
-    await deps.upsertAgents(bookId, agentSeeds, "creation-steps").catch((error) => {
-      console.warn(`[creation-loop] agents upsert skipped: ${error instanceof Error ? error.message : String(error)}`);
-    });
+    await deps.upsertAgents(bookId, agentSeeds, "creation-steps");
   }
   // 兼容 shim:权威文件在 outline/ + roles/,这里写指针文件供旧读取方使用。
   if (storyFrameForShim) {
-    writes.push(writeFile(
+    writes.push(() => writeFile(
       join(storyDir, "story_bible.md"),
       `# 故事圣经（兼容指针——已废弃）\n\n> 本文件仅为外部读取保留。权威来源已迁移至：\n> - outline/story_frame.md（主题 / 基调 / 核心冲突 / 世界铁律 / 终局）\n> - outline/volume_map.md（章级别的分卷地图）\n> - roles/ 文件夹（一人一卡角色档案）\n\n## story_frame 摘录\n\n${storyFrameForShim.slice(0, 2000)}\n`,
       "utf-8",
@@ -455,7 +489,7 @@ export async function writeConfirmedOutputsToStory(
       .map((role) => `- roles/主要角色/${role.name}.md`);
     const minorLines = rolesForShim.filter((role) => role.tier === "minor")
       .map((role) => `- roles/次要角色/${role.name}.md`);
-    writes.push(writeFile(
+    writes.push(() => writeFile(
       join(storyDir, "character_matrix.md"),
       `# 角色矩阵（兼容指针——已废弃）\n\n> 本文件仅为外部读取保留。权威来源已迁移至 roles/ 文件夹（一人一卡）。\n\n## 主要角色\n\n${majorLines.join("\n") || "（无）"}\n\n## 次要角色\n\n${minorLines.join("\n") || "（无）"}\n`,
       "utf-8",
@@ -469,22 +503,23 @@ export async function writeConfirmedOutputsToStory(
       await writeFile(path, content, "utf-8");
     }
   };
-  writes.push(seedIfMissing(join(storyDir, "current_state.md"), "# 当前状态\n\n> 等待首章结算。\n"));
-  writes.push(seedIfMissing(join(storyDir, "emotional_arcs.md"), "# 情感弧线\n\n| 角色 | 章节 | 情绪状态 | 触发事件 | 强度(1-10) | 弧线方向 |\n|------|------|----------|----------|------------|----------|\n"));
+  writes.push(() => seedIfMissing(join(storyDir, "current_state.md"), "# 当前状态\n\n> 等待首章结算。\n"));
+  writes.push(() => seedIfMissing(join(storyDir, "emotional_arcs.md"), "# 情感弧线\n\n| 角色 | 章节 | 情绪状态 | 触发事件 | 强度(1-10) | 弧线方向 |\n|------|------|----------|----------|------------|----------|\n"));
   // 章节正文、角色档案进图谱与 RAG：不再在这里从步骤快照灌。真相源（chapters/*.md、roles/*.md）
   // 一写入，book-content-sync 就从真相源同步——修订、编辑、改名之后同样生效。
-  if (newlyProjected.length > 0) writes.push(writeFile(projectedPath, JSON.stringify(projected, null, 2), "utf-8"));
+
   if (writes.length === 0) return;
   try {
     await mkdir(outlineDir, { recursive: true });
     await mkdir(join(storyDir, "roles", "主要角色"), { recursive: true });
     await mkdir(join(storyDir, "roles", "次要角色"), { recursive: true });
-    await Promise.all(writes);
-    await Promise.all(graphTasks);
+    const results = await Promise.allSettled(writes.map(write => write()));
+    for (const result of results) if (result.status === "rejected") throw result.reason;
+    if (newlyProjected.length > 0) await writeFile(projectedPath, JSON.stringify(projected, null, 2), "utf-8");
     console.log(`[creation-loop] story outputs written for ${bookId} (${writes.length} files)`);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    console.warn(`[creation-loop] story output write skipped: ${message}`);
+    throw new Error(`书稿产出保存失败：${message}`, { cause: error });
   }
 }
 
@@ -575,6 +610,7 @@ export function createCreationLoopRuntime(options: CreationLoopRouteOptions): Cr
     eventStore,
     handlers,
     options.runStep,
+    readBookCreationThinking,
   );
   const harness = new WorkflowHarness({
     eventStore,
@@ -593,7 +629,7 @@ export function createCreationLoopRuntime(options: CreationLoopRouteOptions): Cr
     options.storyDeps, options.onResume, options.recoverWorkflow, options.onPinModel, options.onAdopt, options.resolveExecutionModel, controls,
   );
   return { app, service, controls, pauseForTransfer: async (loopId: string) => {
-    const current = await service.status(loopId);
+    const current = await service.status(loopId, { view: "interaction" });
     if (current.status === "running" || current.status === "queued") await service.pause(loopId);
     advanceAborts.get(loopId)?.abort();
   } };
@@ -642,14 +678,16 @@ export async function adoptBook(
     await service.bindExecutionHost(loopId);
     if (snapshot.status === "failed") snapshot = await service.resume(loopId);
     // Only imported steps are runnable here. Never enter a missing step's LLM handler.
-    for (let n = 0; n < (input.restoredSteps?.length ?? 0); n++) {
+    const importedIds = new Set(buildCreationLoopPlan(input).steps.filter(step => step.input.restoredStep).map(step => step.id));
+    let pendingImported = snapshot.steps.filter(s => s.status === "pending" && importedIds.has(s.id)).length;
+    for (let n = 0; n < importedIds.size && pendingImported > 0; n++) {
       if (snapshot.status === "awaiting_review" || snapshot.status === "paused") break;
-      const next = snapshot.steps.find(s => s.status === "pending");
-      if (!next || !input.restoredSteps?.some(s => s.id === next.id)) break;
-      snapshot = await service.runNext(loopId);
+      snapshot = await service.runNext(loopId, { progressOnly: true });
       if (snapshot.status === "failed") throw new Error("已有档案导入失败，请重试。");
+      pendingImported -= 1;
     }
-    if (snapshot.status !== "awaiting_review") snapshot = await service.pause(loopId);
+    if (snapshot.status !== "awaiting_review") snapshot = await service.pause(loopId, { view: "workbench" });
+    else snapshot = await service.status(loopId, { view: "workbench" });
     await onAdopt(bookId, { loopId, strategy: input.strategy === "simulate" ? "simulate" : "fast", status: snapshot.status === "awaiting_review" ? "awaiting_review" : "paused", instruction: input.inspiration,
       ...(options.service && options.model ? { service: options.service, model: options.model } : {}) });
     broadcast("creation-loop:advanced", { bookId, loopId, status: snapshot.status, snapshot });
@@ -670,7 +708,7 @@ function buildCreationLoopApp(
   projectRoot: string,
   storyDeps?: StoryWriteDeps,
   onResume?: (bookId: string, loopId: string) => void | Promise<void>,
-  recoverWorkflow?: (bookId: string, loopId: string) => Promise<WorkflowSnapshot>,
+  recoverWorkflow?: (bookId: string, loopId: string, view?: "interaction" | "workbench") => Promise<WorkflowSnapshot>,
   onPinModel?: (bookId: string, service: string, model: string) => Promise<void>,
   onAdopt?: CreationLoopRouteOptions["onAdopt"],
   resolveExecutionModel?: CreationLoopRouteOptions["resolveExecutionModel"],
@@ -692,8 +730,10 @@ function buildCreationLoopApp(
     if (!await ownsBook(bookId)) return c.json({error:"无权查看作品"},403);
     const stepId = c.req.query("stepId");
     if (stepId && !/^[a-zA-Z][a-zA-Z0-9_-]*$/.test(stepId)) return c.json({error:"无效创作步骤"},400);
+    const preview = readCreationPreview(bookId,stepId,c.req.query("callId"),c.req.query("requestId"));
+    if (stepId && c.req.query("textOnly") === "1") return c.json({preview: await preview});
     const [text, outline, activity] = await Promise.all([
-      readCreationPreview(bookId,stepId,c.req.query("callId"),c.req.query("requestId")),
+      preview,
       getBookPersistence().readFile(bookId,".runtime/outline-build.json"),
       stepId ? getBookPersistence().readFile(bookId,`.runtime/creation-activity/${stepId}.json`) : Promise.resolve(null),
     ]);
@@ -756,7 +796,7 @@ function buildCreationLoopApp(
     const bookId = c.req.param("id");
     const body = (await c.req.json<{ loopId?: unknown; autoReview?: unknown; service?: unknown; model?: unknown }>().catch(() => ({}))) as { loopId?: unknown; autoReview?: unknown; service?: unknown; model?: unknown };
     const loopId = readLoopId(body.loopId);
-    const autoReview = body.autoReview === true;
+    const autoReview = typeof body.autoReview === "boolean" ? body.autoReview : undefined;
     const pinService = typeof body.service === "string" ? body.service.trim() : "";
     const pinModel = typeof body.model === "string" ? body.model.trim() : "";
     if (pinService && pinModel) {
@@ -784,15 +824,24 @@ function buildCreationLoopApp(
    */
   app.post("/api/v1/books/:id/creation-loop/regenerate", async (c) => {
     const bookId = c.req.param("id");
-    const body = (await c.req.json<{ loopId?: unknown; stepId?: unknown; feedback?: unknown }>()
-      .catch(() => ({}))) as { loopId?: unknown; stepId?: unknown; feedback?: unknown };
+    const body = (await c.req.json<{ loopId?: unknown; stepId?: unknown; feedback?: unknown; service?: unknown; model?: unknown }>()
+      .catch(() => ({}))) as { loopId?: unknown; stepId?: unknown; feedback?: unknown; service?: unknown; model?: unknown };
     const loopId = readLoopId(body.loopId);
     const stepId = typeof body.stepId === "string" ? body.stepId.trim() : "";
     if (!stepId) return c.json({ error: "stepId is required" }, 400);
     const feedback = typeof body.feedback === "string" ? body.feedback.trim() : "";
     await assertPromptWorkflowOwner({ ownerId: currentIdentity().userId, bookId, loopId });
+    const pinService = typeof body.service === "string" ? body.service.trim() : "";
+    const pinModel = typeof body.model === "string" ? body.model.trim() : "";
+    if (pinService && pinModel) {
+      try {
+        await onPinModel?.(bookId, pinService, pinModel);
+      } catch (error) {
+        return c.json({ error: `换模型失败:${error instanceof Error ? error.message : String(error)}` }, 400);
+      }
+    }
     await controls.persistRequestThinking(bookId);
-    await recoverWorkflow?.(bookId, loopId);
+    await recoverWorkflow?.(bookId, loopId, "interaction");
     // 与 resume 同理:仿真 hooks 是内存注册表,服务重启后丢失,不补注册则
     // 步骤仿真必达检查会抛「no hooks registered」,重跑必然失败。
     try {
@@ -800,16 +849,33 @@ function buildCreationLoopApp(
     } catch (error) {
       console.warn(`[creation-loop] regenerate hooks skipped: ${error instanceof Error ? error.message : String(error)}`);
     }
+    const ownerId = currentIdentity().userId;
+    const priorStatus = await service.status(loopId, { view: "interaction" }).then((s) => s.status).catch(() => null);
     let snapshot: WorkflowSnapshot;
     try {
-      snapshot = await service.rejectStep(loopId, stepId, feedback);
+      snapshot = await service.rejectStep(loopId, stepId, feedback, { resultView: { view: "workbench" } });
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : String(error) }, 400);
     }
     broadcast("creation-loop:advanced", {
       bookId, loopId, status: snapshot.status, currentStepId: snapshot.currentStepId, snapshot,
     });
-    advanceInBackground(bookId, loopId, service, broadcast, projectRoot, snapshot, false, storyDeps);
+    // 重新生成的步骤默认自动确认生效（不再停在待审阅要求点「通过」）；若原任务处于暂停态则确认本步后保持暂停。
+    advanceInBackground(
+      bookId,
+      loopId,
+      service,
+      broadcast,
+      projectRoot,
+      snapshot,
+      async () => {
+        const latest = await service.status(loopId, { view: "interaction" }).catch(() => null);
+        if (latest?.currentStepId === stepId) return true;
+        return readAutoRun(ownerId, bookId);
+      },
+      storyDeps,
+      priorStatus === "paused" ? stepId : undefined,
+    );
     return c.json({ snapshot });
   });
 
@@ -827,7 +893,7 @@ function buildCreationLoopApp(
       // 旁观者可读取已存在的快照，但不能让 GET 启动缺失 workflow 的重建副作用。
       const owner = await ownsBook(bookId);
       if (!owner) {
-        try { snapshot = await service.status(loop.loopId); }
+        try { snapshot = await service.status(loop.loopId, { view: "workbench" }); }
         catch { /* 缺失或不可读的 workflow 对旁观者保持为空。 */ }
         return c.json({
           title: record.title,
@@ -837,7 +903,7 @@ function buildCreationLoopApp(
           executionModel: null,
         });
       }
-      try { snapshot = await service.status(loop.loopId); }
+      try { snapshot = await service.status(loop.loopId, { view: "workbench" }); }
       catch (error) {
         if (!(error instanceof Error) || !/Workflow.*not found/.test(error.message)) throw error;
         if (recoverWorkflow && LOOP_STATUS_IMPLIES_WORKFLOW.has(loop.status ?? "")) {
@@ -850,7 +916,7 @@ function buildCreationLoopApp(
     }
     return c.json({
       title: record.title,
-      loopId: loop?.loopId ?? null, snapshot: await withFoundationTruth(bookId, snapshot),
+      loopId: loop?.loopId ?? null, snapshot: await withFoundationTruth(bookId, snapshot, record.title),
       strategy: loop?.strategy ?? null, pipelineState: loop?.pipelineState ?? null,
       hasSimulation: Boolean(config.tianyanSimDir || config.tianyanGraphId),
       executionModel: await resolveExecutionModel?.() ?? null,
@@ -869,14 +935,14 @@ function buildCreationLoopApp(
     if (!canRead) return c.json({ snapshot: null });
     // 合法围观者只能读既有状态；workflow 缺失时不能触发恢复写。
     if (!isOwner) {
-      try { return c.json({ snapshot: await service.status(loopId) }); }
+      try { return c.json({ snapshot: await service.status(loopId, { view: "workbench" }) }); }
       catch { return c.json({ snapshot: null }); }
     }
     try {
       // 必须 await：状态读取是异步的（事件日志在 Postgres）。少了它，
       // c.json 会把 Promise 序列化成 `{}`，前端拿到一个空 snapshot，
       // 而 try/catch 也拦不住随后的 rejection。
-      return c.json({ snapshot: await withFoundationTruth(c.req.param("id"), await service.status(loopId)) });
+      return c.json({ snapshot: await withFoundationTruth(bookId, await service.status(loopId, { view: "workbench" }), record.title) });
     } catch (readError) {
       if (!(readError instanceof Error) || !/Workflow.*not found/.test(readError.message)) throw readError;
       // 已确认的初始化由 recoverWorkflow 内的跨进程锁保护；活跃执行不能被抢跑。
@@ -1119,10 +1185,6 @@ function readLoopId(value: unknown): string {
   return value.trim();
 }
 
-/** 后台推进时的快照轮询间隔(把 running 态尽快推给前端)。 */
-const ADVANCE_POLL_INTERVAL_MS = 1_500;
-/** 首次快照探测:step.started 通常在几十毫秒内落库,尽早锁住输入框。 */
-const ADVANCE_FIRST_POLL_MS = 120;
 /** 同一 loop 的后台推进去重(避免并发 advance 造成版本冲突/回退)。 */
 const inFlightAdvances = new Map<string, Promise<void>>();
 // 推进句柄:loopId → AbortController(暂停/停止时 abort 正在跑的后台推进)。
@@ -1150,13 +1212,9 @@ export function releaseReview(loopId: string): void {
   inFlightReviews.delete(loopId);
 }
 
-/**
- * 快照指纹:状态 / 当前步骤 / 事件版本 / 各步状态。
- * 任一变化都值得推一次 SSE(尤其 pending → running)。
- */
+/** Every persisted transition increments the workflow version. */
 function snapshotKey(snapshot: WorkflowSnapshot): string {
-  const steps = snapshot.steps.map((step) => `${step.id}:${step.status}`).join(",");
-  return `${snapshot.status}|${snapshot.currentStepId ?? ""}|${snapshot.version}|${steps}`;
+  return `${snapshot.workflowId}:${snapshot.version}`;
 }
 
 /**
@@ -1183,8 +1241,7 @@ export function registerLoopSimulationHooksInstaller(install: (bookId: string) =
  * 做法:
  * 1. 先处理 rejected 步骤(projection 里 step.rejected → workflow paused),
  *    advance 语义 = 重新生成该步骤,所以先 resume 再推进。
- * 2. fire-and-forget 跑 service.advance;期间每 1.5s 读一次 service.status,
- *    快照指纹变化才广播 creation-loop:advanced(避免重复刷屏)。
+ * 2. 步骤启动和落定时按版本广播进度，按本次确认的产出落盘。
  * 3. advance 落地后强制广播一次终态,succeeded 再补 creation-loop:completed。
  * 4. 异常统一广播 creation-loop:error,避免前端静默失败。
  *
@@ -1215,6 +1272,7 @@ export function advanceInBackground(
     return () => readAutoRun(userId, bookId);
   })(),
   storyDeps?: StoryWriteDeps,
+  stopAfterConfirmedStepId?: string,
 ): void {
   if (inFlightAdvances.has(loopId)) {
     // 已有后台推进在跑:忽略重复触发,让它自己把快照推完。
@@ -1224,50 +1282,24 @@ export function advanceInBackground(
 
   const ownerId = currentIdentity().userId;
   const requestedThinking = requestThinkingOverride();
+  const startingVersion = startingSnapshot?.version;
   let lastKey = startingSnapshot ? snapshotKey(startingSnapshot) : "";
-  let settled = false;
   // 后台推进的取消句柄:推进结束后 abort,断开 harness 上挂的 abort 监听,
   // 同时为后续「主动取消推进」留出接线点(service.advance 已尊重该 signal)。
   const bgAbort = new AbortController();
   advanceAborts.set(loopId, bgAbort);
 
-  // 批量推进:已确认步骤立即落盘 story 文件(幂等——按 step id 去重)。
-  // 不能等 advance 返回:批量推进会一路跑到长步骤(如 outline 的补跑流水线),
-  // advance 长时间不返回,确认过的步骤(如 title_synopsis)落盘会一直推迟。
-  // 覆盖所有推进路径(手动确认走 SSE loop_review 分支已落盘,这里幂等补落)。
-  const persistedSteps = new Set<string>();
-  const persistStory = (snapshot: WorkflowSnapshot): void => {
-    if (!storyDeps || !bookId) return;
-    const confirmed = (snapshot.steps ?? [])
-      .filter((s) => s.status === "confirmed" && s.output && Object.keys(s.output).length > 0);
-    if (confirmed.length === 0) return;
-    const key = (s: { id: string; attempt: number }): string => `${bookId}:${s.id}:${s.attempt}`;
-    if (confirmed.every((s) => persistedSteps.has(key(s)))) return;
-    void writeConfirmedOutputsToStory(projectRoot, bookId, snapshot, storyDeps)
-      .then(() => {
-        for (const s of confirmed) persistedSteps.add(key(s));
-      })
-      .catch((error) => {
-        console.warn(`[creation-loop] auto-review story persist skipped: ${error instanceof Error ? error.message : String(error)}`);
-      });
-  };
-
-  const emit = (snapshot: WorkflowSnapshot, force = false): void => {
+  const emit = async (snapshot: WorkflowSnapshot, force = false, transition?: "started"): Promise<void> => {
     const key = snapshotKey(snapshot);
     if (!force && key === lastKey) return;
+    const changed = key !== lastKey;
     lastKey = key;
     broadcast("creation-loop:advanced", {
-      bookId,
-      loopId,
-      status: snapshot.status,
-      currentStepId: snapshot.currentStepId,
-      snapshot,
+      bookId, loopId, status: snapshot.status, currentStepId: snapshot.currentStepId,
+      progress: snapshot, transition,
     });
-    // 状态变化即检查落盘(确认后的下一次轮询/广播内生效,不等 advance 返回)。
-    persistStory(snapshot);
+    if (changed && storyDeps) await writeConfirmedOutputsToStory(projectRoot, bookId, snapshot, storyDeps, false);
   };
-
-  const stopPolling = (): void => { settled = true; };
 
   const advancing = backgroundQueue.run(async () => {
     try {
@@ -1276,24 +1308,34 @@ export function advanceInBackground(
       catch (error) { console.warn(`[creation-loop] simulation hooks re-register skipped: ${error instanceof Error ? error.message : String(error)}`); }
       // 失败/驳回后 workflow 处于 paused 或 failed(projection 语义);
       // advance 语义 = 重新生成该步骤:先 resume 再推进。
-      const current = await service.status(loopId);
-      if ((current.status === "paused" || current.status === "failed") && current.currentStepId) {
-        if (startingSnapshot && current.version !== startingSnapshot.version) { await emit(current, true); return; }
-        emit(await service.resume(loopId));
+      if (storyDeps) await recoverStoryProjections(projectRoot, bookId, loopId, service, storyDeps);
+      const current = await service.status(loopId, { view: "interaction" });
+      if (current.status === "paused" || current.status === "failed") {
+        if (startingVersion !== undefined && current.version !== startingVersion) { await emit(current, true); return; }
+        await emit(await service.resume(loopId, { resultView: { view: "progress" } }));
       }
-      const savedLoop = (await readBook(bookId))?.config.creationLoop as { thinking?: unknown } | undefined;
-      const thinking = requestedThinking ?? (typeof savedLoop?.thinking === "boolean" ? savedLoop.thinking : undefined);
-      const advanced = await withRequestThinkingOverride(thinking, () => service.advance(loopId, {
+      let advanced = await withRequestThinkingOverride(requestedThinking, () => service.advance(loopId, {
+        progressOnly: true, targetStepId: stopAfterConfirmedStepId,
         signal: bgAbort.signal,
-        guard: defaultAdvanceGuard,
-        onSnapshot: (snapshot) => emit(snapshot),
+        guard: stopAfterConfirmedStepId
+          ? (snapshot) => {
+              if (snapshot.steps.find((s) => s.id === stopAfterConfirmedStepId)?.status === "confirmed") {
+                return { stop: true, reason: `regenerated step ${stopAfterConfirmedStepId} confirmed` };
+              }
+              return defaultAdvanceGuard(snapshot);
+            }
+          : defaultAdvanceGuard,
+        onSnapshot: (snapshot, transition) => emit(snapshot, false, transition),
         ...(autoReview ? { autoReview: async () => {
           const requested = typeof autoReview === "function" ? await autoReview() : autoReview;
           return requested;
         } } : {}),
       }));
-      stopPolling();
-      emit(advanced, true);
+      if (stopAfterConfirmedStepId && advanced.status === "running"
+        && advanced.steps.find((s) => s.id === stopAfterConfirmedStepId)?.status === "confirmed") {
+        advanced = await service.pause(loopId, { view: "progress" });
+      }
+      await emit(advanced, true);
       if (advanced.status === "succeeded") {
         broadcast("creation-loop:completed", { bookId, loopId });
         // 全书写完 = 终态「已完结」：书状态自动翻 completed，作品库展示与二创搂取都按这个状态认。
@@ -1334,7 +1376,6 @@ export function advanceInBackground(
         });
       }
     } catch (error) {
-      stopPolling();
       // Pause/cancel explicitly aborts this controller. A model deadline does
       // not: it must remain a real failure, with its original timeout reason.
       if (bgAbort.signal.aborted) return;
@@ -1354,7 +1395,6 @@ export function advanceInBackground(
       // 给人看的那句（结构化校验错误不再把一串 JSON 透传到聊天里）；原文留在日志。
       broadcast("creation-loop:error", { bookId, loopId, error: humanizeLoopError(message) });
     } finally {
-      stopPolling();
       // 无论成功/失败/触顶都必须放行去重锁,否则二次点击被永久吃掉。
       inFlightAdvances.delete(loopId);
       advanceAborts.delete(loopId);
@@ -1369,9 +1409,9 @@ export function advanceInBackground(
 }
 
 /** 工作台看到的基础设定 = 生成读到的基础设定：已确认步骤的输出换成书稿真相源版本。 */
-async function withFoundationTruth(bookId: string, snapshot: WorkflowSnapshot | null): Promise<WorkflowSnapshot | null> {
+async function withFoundationTruth(bookId: string, snapshot: WorkflowSnapshot | null, title: string): Promise<WorkflowSnapshot | null> {
   if (!snapshot) return snapshot;
-  return { ...snapshot, steps: await overlayFoundationTruth(bookId, snapshot.steps) };
+  return { ...snapshot, steps: await overlayFoundationTruth(bookId, snapshot.steps, "workbench", title) };
 }
 
 /**

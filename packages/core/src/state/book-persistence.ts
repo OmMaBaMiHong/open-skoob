@@ -40,7 +40,7 @@ export interface BookPersistence {
   listBooks(): Promise<ReadonlyArray<string>>;
   deleteBook(bookId: string): Promise<void>;
 
-  listChapters(bookId: string): Promise<ReadonlyArray<BookChapterRecord>>;
+  listChapters(bookId: string, number?: number): Promise<ReadonlyArray<BookChapterRecord>>;
   saveChapters(bookId: string, rows: ReadonlyArray<BookChapterRecord>): Promise<void>;
 
   /** 书内文件（正文、世界观、大纲、角色卡…）。相对 `books/<id>/`。 */
@@ -83,7 +83,10 @@ function memoryPersistence(): BookPersistence {
     async loadBook(bookId) { return books.get(bookId) ?? null; },
     async listBooks() { return [...books.keys()]; },
     async deleteBook(bookId) { books.delete(bookId); chapters.delete(bookId); files.delete(bookId); byteFiles.delete(bookId); },
-    async listChapters(bookId) { return chapters.get(bookId) ?? []; },
+    async listChapters(bookId, number) {
+      const rows = chapters.get(bookId) ?? [];
+      return number === undefined ? rows : rows.filter(row => row.meta.number === number);
+    },
     async saveChapters(bookId, rows) { chapters.set(bookId, rows); },
     async putFile(bookId, relPath, content) { bucket(bookId).set(relPath, content); },
     async readFile(bookId, relPath) { return bucket(bookId).get(relPath) ?? null; },

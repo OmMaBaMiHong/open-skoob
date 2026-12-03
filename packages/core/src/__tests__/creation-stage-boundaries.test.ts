@@ -58,7 +58,7 @@ it("accepts a brief 500-chapter outline with unnumbered small-cycle concepts and
 it.each([undefined, "保留签收规则的代价，不提前解开源头。"])("generates the whole-book catalog and reuses it with feedback %s", async (reviewFeedback) => {
   const context = { model: "test", client: {}, projectRoot: "/tmp" } as AgentContext;
   const request = { input: { ...input, strategy: "simulate", targetChapters: 40 }, signal: new AbortController().signal, requestId: "plan-test", worldview: {}, titleSynopsis: {}, character: {}, tianyanContext: "", activeChapterNum: 1,
-    reviewFeedback,
+    reviewFeedback, catalogMode: "full" as const,
     outline: { planningLevel: "summary", storyOverview: "邮差寻找名字", bigCycles: [
       { id: "B1", title: "雨城", chapterRange: "1-20", goal: "调查来信", smallCycles: [{ goal: "签收来信", setting: "签收要付出记忆" }] },
       { id: "B2", title: "源头", chapterRange: "21-40", goal: "归还姓名" },

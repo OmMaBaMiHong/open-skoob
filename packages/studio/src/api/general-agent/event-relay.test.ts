@@ -13,12 +13,21 @@ it("wakes only the owning session after commit and supports two API subscribers"
   const first = await a.subscribe(owner,sessionId), second = await b.subscribe(owner,sessionId);
   const stranger = await a.subscribe(randomUUID(),sessionId);
   const controller = new AbortController();
-  for (const sub of [first,second,stranger]) { await sub.wait(controller.signal); sub.takeAttachments(); }
+  for (const sub of [first,second,stranger]) { await sub.wait(controller.signal); sub.takeAttachments(); expect(sub.takeReplay()).toBe(true); }
+  const live = { kind: "status" as const, runId: "live-run", summary: "streaming" };
+  a.publishLive(owner, sessionId, live);
+  await Promise.all([first.wait(controller.signal), second.wait(controller.signal)]);
+  for (const sub of [first,second]) {
+    expect(sub.takeLiveEvents()).toEqual([live]);
+    expect(sub.takeReplay()).toBe(false);
+  }
   let leaked = false;
   const foreign = stranger.wait(controller.signal).then(() => { if (!controller.signal.aborted) leaked = true; });
   const wakes = [first.wait(controller.signal), second.wait(controller.signal)];
   await store.submitMessage(owner, { sessionId,messageId:randomUUID(),parts:[{type:"text",text:"wake"}],model:{service:"fixture",model:"fixture"},selectedAgentAssetIds:[],selectedSkillAssetIds:[],capabilityRefs:[],creationStrategy:"fast" });
   await Promise.all(wakes); expect(leaked).toBe(false);
+  expect(first.takeReplay()).toBe(true);
+  expect(second.takeReplay()).toBe(true);
   expect((await store.readEvents(owner,sessionId)).length).toBe(2);
   controller.abort(); await foreign;
   first.close();second.close();stranger.close();

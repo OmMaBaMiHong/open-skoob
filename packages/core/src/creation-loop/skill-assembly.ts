@@ -10,7 +10,7 @@ import { parseChapterSkillReference } from "@skoob/engine-contracts";
  * skill 文件来源:6 个 step skill + 总纲以天衍已校验版本直搬;
  * 黄金三章/章节摘要/modes 从 Niubix 源直搬(见 Phase 4 计划 Task 1)。
  */
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import yaml from "js-yaml";
@@ -180,12 +180,29 @@ export async function getChapterRecapSpec(context?: PromptContext, selectedOutli
   return fromPack || chapterOutlineSection("复盘要素", context);
 }
 
-/** 章纲要素标准（含复盘要素清单）：卷与循环目录批次拼进 instruction。
- *  规划步是单发结构化调用、没有工具循环，无法按需读取，只能随该步 Skill 内联
- *  （等同于渐进式的第二层：本步 Skill 正文）。 */
-export function getChapterOutlineDirectorySpec(): Promise<string> {
-  return chapterOutlineSection("章纲要素标准").then(async directory =>
-    `${directory}\n\n## 复盘要素\n${await getChapterRecapSpec()}`);
+/** 章纲要素标准（含复盘要素清单）：单次解析 chapter_outline Skill，避免重复查库与重复读盘。 */
+export async function getChapterOutlineDirectorySpec(): Promise<string> {
+  const resolved = await getStepSkillProtocol("chapter_outline");
+  const slice = (markdown: string, sectionName: string) => sections(markdown.replaceAll("\r\n", "\n")).get(sectionName) ?? "";
+  let builtinMarkdown: string | undefined;
+  const readSection = (sectionName: string): string => {
+    const fromResolved = slice(resolved.markdown, sectionName);
+    if (fromResolved) return fromResolved;
+    if (resolved.sourcePath !== skillFilePath("chapter_outline")) {
+      overrideDiagnostics.push({
+        step: "chapter_outline", path: resolved.sourcePath,
+        message: `覆盖件缺少「${sectionName}」小节，该段回落内置标准。`,
+      });
+    }
+    builtinMarkdown ??= readFileOrThrow(skillFilePath("chapter_outline"),
+      () => `缺少章节章纲 Skill: ${skillFilePath("chapter_outline")}`);
+    const builtin = slice(builtinMarkdown, sectionName);
+    if (!builtin) throw new Error(`章节章纲 Skill 缺少「${sectionName}」小节: ${skillFilePath("chapter_outline")}`);
+    return builtin;
+  };
+  const directory = readSection("章纲要素标准");
+  const recap = readSection("复盘要素");
+  return `${directory}\n\n## 复盘要素\n${recap}`;
 }
 
 /** 场景节拍标准：正文前把当前章细化成场景时的节拍方法论。 */
@@ -345,18 +362,29 @@ function claimsStep(
   return false;
 }
 
-/** 解析并校验单个步骤 Skill 文件（内置与覆盖件走**完全相同**的校验）。 */
+const parsedDiskSkillCache = new Map<string, { readonly mtimeMs: number; readonly protocol: StepSkillProtocol }>();
+
+/** 解析并校验单个步骤 Skill 文件（基于 mtimeMs 缓存，人工修改盘上文件即刻失效，避免反复同步读盘和 YAML 解析）。 */
 function parseStepSkill(step: CreationStep, path: string): StepSkillProtocol {
   // 映射先查：没有映射的步骤要报「没有映射」，而不是「文件读不到」——
   // 后者会把「传错了 step」误导成「包装坏了」。
   if (!SKILL_NAMES[step] || !SKILL_FILE_NAMES[step]) {
     throw new Error(`No Skill file mapping for creation step: ${step}`);
   }
-  return parseStepSkillSource(
-    step,
-    readFileOrThrow(path, () => `No Skill file for creation step ${step}: ${path}`),
-    path,
-  );
+  const cacheKey = `${step}\0${path}`;
+  try {
+    const mtimeMs = statSync(path).mtimeMs;
+    const hit = parsedDiskSkillCache.get(cacheKey);
+    if (hit && hit.mtimeMs === mtimeMs) return hit.protocol;
+    const protocol = parseStepSkillSource(step, readFileSync(path, "utf8"), path);
+    parsedDiskSkillCache.set(cacheKey, { mtimeMs, protocol });
+    return protocol;
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && (error as NodeJS.ErrnoException).code === "ENOENT") {
+      throw new Error(`No Skill file for creation step ${step}: ${path}`);
+    }
+    throw error;
+  }
 }
 
 /**

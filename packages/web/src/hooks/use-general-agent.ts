@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AUTH_CHANGED_EVENT, readAuth } from "../lib/auth-storage";
 import { ApiError } from "../lib/api";
 import { cancelGeneralRun, fetchGeneralSnapshot, readGeneralEvents } from "../lib/general-agent-api";
-import { confirmGeneralCancellation, emptyGeneralAgentState, hydrateGeneralSnapshot, prependGeneralHistory, receiveGeneralEvent, type GeneralAgentState } from "../lib/general-agent-state";
+import { confirmGeneralCancellation, emptyGeneralAgentState, hydrateGeneralSnapshot, prependGeneralHistory, receiveGeneralEvent, receiveLiveGeneralEvent, type GeneralAgentState } from "../lib/general-agent-state";
 
 type Connection = "idle" | "loading" | "connected" | "reconnecting" | "error";
 interface View { state: GeneralAgentState; connection: Connection; error: string | null }
@@ -104,6 +104,9 @@ export function useGeneralAgent(sessionId: string | null, { observeWhenHidden = 
           }, stream.signal, attachments => {
             if (lifetime.signal.aborted || stream.signal.aborted) return;
             attachmentRequest++; state = { ...state, attachments }; publish();
+          }, live => {
+            if (lifetime.signal.aborted || stream.signal.aborted) return;
+            state = receiveLiveGeneralEvent(state, live); publish();
           });
           if (hidden) continue;
           if (!lifetime.signal.aborted) error = gap ? "正在补齐任务进度" : "连接已断开，正在恢复";

@@ -153,6 +153,7 @@ export interface WorkflowUsage {
 }
 
 export interface WorkflowStepSnapshot {
+  readonly startedAt?: string;
   readonly id: string;
   readonly type: string;
   readonly version: number;

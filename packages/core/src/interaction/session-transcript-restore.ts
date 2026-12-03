@@ -655,6 +655,45 @@ export function restoreAgentMessagesFromTranscriptEvents(events: TranscriptEvent
   ];
 }
 
+/** Structured native messages are already the host transcript, including the user
+ * input of a cancelled or failed turn. Other historical formats keep their
+ * existing import rules and restoration boundary. */
+export function restoreBookRuntimeHistory(events: TranscriptEvent[], sessionKind: SessionKind,
+  model: TargetModelIdentity, language: string, coveredThroughSeq?: number): AgentMessage[] {
+  const kinds = requestKindMap(events);
+  const metadata = events.filter(event => event.type !== "message");
+  const restored: AgentMessage[] = [];
+  let legacy: MessageEvent[] = [];
+  const flush = () => {
+    if (!legacy.length) return;
+    const imported = restoreAgentMessagesFromTranscriptEvents([...metadata, ...legacy], sessionKind);
+    restored.push(...appendRestoredHistoryBoundary(adaptRestoredAgentMessagesForModel(imported, model), language));
+    legacy = [];
+  };
+  for (const event of events) {
+    if (event.type !== "message" || event.seq <= (coveredThroughSeq ?? -1)) continue;
+    const kind = kinds.get(event.requestId);
+    if ((!event.piNative && event.piTurnIndex === undefined) || kind === undefined) {
+      legacy.push(event);
+    } else if (kind === sessionKind) {
+      flush();
+      const message = event.message as AgentMessage;
+      if (message.role === "user") {
+        // JSONB orders object keys; reconstruct the original Pi input block
+        // order and remove UI sender metadata before restoring the prompt.
+        const { senderId: _id, senderName: _name, ...input } = message as typeof message & { senderId?: string; senderName?: string };
+        const content = Array.isArray(input.content) ? input.content.map(part => {
+          const { type, ...body } = part;
+          return { type, ...body } as typeof part;
+        }) : input.content;
+        restored.push({ ...input, content });
+      } else restored.push(message);
+    }
+  }
+  flush();
+  return restored;
+}
+
 function latestCommittedCompaction(
   events: ReadonlyArray<TranscriptEvent>,
   kinds: ReadonlyMap<string, SessionKind | undefined>,

@@ -11,6 +11,8 @@ export interface GeneralAgentState {
   bindings?: AgentInteractionBinding[];
   inputs: GeneralSessionSnapshot["messages"]; applied: Record<string, "current_turn" | "next_task">;
   activities: Record<string, string>;
+  workTeamRevision?: number;
+  liveWorkTeamTasks?: Record<string, { teamId: string; taskId: string; status: string; summary: string; role?: string; childSessionId?: string }>;
   seen: Set<string>; buffered: Record<number, PublicEvent>; cancelling: Set<string>;
 }
 export function emptyGeneralAgentState(sessionId: string): GeneralAgentState {
@@ -128,6 +130,68 @@ export function generalInteractionActivity(state: GeneralAgentState | null, canc
     onStop: () => cancel(run.id),
     ...(run.status === "waiting_resources" && failedRunAttachments(state!, run.id).length
       ? { attention: { kind: "attachment_failed" as const, items: failedRunAttachments(state!, run.id) } } : {}) } : external;
+}
+
+/** Apply ephemeral live streaming updates (text/status/tool progress) without advancing durable cursor. */
+export function receiveLiveGeneralEvent(state: GeneralAgentState, live:
+  | { kind: "message"; runId: string; messageId: string; text: string; sender?: { id: string; name: string; avatar?: string } }
+  | { kind: "status"; runId: string; summary: string }
+  | { kind: "tool"; runId: string; callId: string; name: string; label: string; summary: string }
+  | { kind: "thinking"; runId: string; text: string; delta?: string }
+  | { kind: "work_team"; teamId: string; taskId: string; status: string; summary: string; role?: string; childSessionId?: string }): GeneralAgentState {
+  if (live.kind === "work_team") {
+    return {
+      ...state,
+      workTeamRevision: (state.workTeamRevision ?? 0) + 1,
+      liveWorkTeamTasks: {
+        ...(state.liveWorkTeamTasks ?? {}),
+        [live.taskId]: {
+          teamId: live.teamId,
+          taskId: live.taskId,
+          status: live.status,
+          summary: live.summary,
+          ...(live.role ? { role: live.role } : {}),
+          ...(live.childSessionId ? { childSessionId: live.childSessionId } : {}),
+        },
+      },
+    };
+  }
+  if (live.kind === "status") {
+    const activity = state.cancelling.has(live.runId) ? "正在停止" : live.summary;
+    return { ...state, activities: { ...state.activities, [live.runId]: activity } };
+  }
+  if (live.kind === "tool") {
+    const key = `${live.runId}:${live.callId}`;
+    const existing = state.tools[key];
+    if (!existing || existing.status !== "executing") return state;
+    return {
+      ...state,
+      activities: { ...state.activities, [live.runId]: state.cancelling.has(live.runId) ? "正在停止" : `${live.label} · ${live.summary}` },
+      tools: { ...state.tools, [key]: { ...existing, summary: live.summary } },
+    };
+  }
+  if (live.kind === "message") {
+    const existing = state.messages.find(item => item.messageId === live.messageId);
+    if (existing?.final) return state;
+    const order = existing?.order ?? state.cursor + 0.5;
+    const updated: Message = {
+      messageId: live.messageId,
+      role: "assistant",
+      parts: [{ type: "text", text: live.text }],
+      final: false,
+      ...(live.sender ? { sender: live.sender } : existing?.sender ? { sender: existing.sender } : {}),
+      runId: live.runId,
+      order,
+      ...(existing?.createdAt ? { createdAt: existing.createdAt } : {}),
+    };
+    const activity = state.cancelling.has(live.runId) ? "正在停止" : `正在输出回复 · 已输出 ${live.text.length} 字`;
+    return {
+      ...state,
+      messages: upsert(state.messages, updated, item => item.messageId),
+      activities: { ...state.activities, [live.runId]: activity },
+    };
+  }
+  return state;
 }
 
 /** Advance only over contiguous, session-owned events. A transport reconnect

@@ -19,6 +19,17 @@ function canonical(value: unknown): string {
 }
 const digest = (value: unknown) => createHash("sha256").update(canonical(value)).digest("hex");
 const textHash = (value: string) => createHash("sha256").update(value).digest("hex");
+// These old automatically retained sources mixed participant-only theater messages with public dialogue.
+// They have no shared read grant. Keep their immutable revisions, evidence, receipts and index lineage intact.
+function readableSource(scope: MemoryScope, ref: string): boolean {
+  return scope.domain !== "book" || scope.branchKey !== "theater"
+    || !/^(?:avatar|agent)-task:[^:]+:theater%3A[^:]+:[^:]+:[0-9a-f]{64}$/u.test(ref);
+}
+
+function readableEvidence(scope: MemoryScope, evidence: MemoryEvidence[]): boolean {
+  return evidence.every(item => item.type !== "source" || readableSource(scope, item.sourceRef));
+}
+
 const scopeKey = (scope: MemoryScope) => digest(MemoryScopeSchema.parse(scope));
 const newCollectionKey = () => `skoob-memory-${randomUUID()}`;
 const fail = (code: string): never => { throw new Error(code); };
@@ -131,6 +142,13 @@ function evidencePageOffset(offset: number | undefined): number {
 /** Trusted-host PG repository. Author scope only; role/time/branch inheritance is not enabled here. */
 export class AgentMemoryStore {
   constructor(readonly pool: Pool) {}
+
+  static async hasRevisionStorage(pool: Pool): Promise<boolean> {
+    const { rows } = await pool.query<{ available: boolean }>(
+      "SELECT to_regclass('agent_memory_revisions') IS NOT NULL AS available",
+    );
+    return rows[0]?.available === true;
+  }
 
   private async transaction<T>(action: (db: PoolClient) => Promise<T>, readOnly = false,
     options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<T> {
@@ -284,7 +302,7 @@ export class AgentMemoryStore {
     const r = found.rows[0];
     return r ? {sourceRef:r.source_ref,revisionId:r.slug,contentHash:r.content_hash,contentRef:r.content_ref,deleted:r.content_hash===null} : null;
   }
-  async readSource(scope: MemoryScope, ref: string, db: Pool | PoolClient = this.pool): Promise<MemorySource | null> { return this.source(db,scope,ref); }
+  async readSource(scope: MemoryScope, ref: string, db: Pool | PoolClient = this.pool): Promise<MemorySource | null> { return readableSource(scope,ref) ? this.source(db,scope,ref) : null; }
 
   async listSources(scope: MemoryScope, db: Pool | PoolClient = this.pool, sourcePrefix?: string): Promise<MemorySource[]> {
     const found = await db.query(`SELECT r.* FROM agent_memory_sources h JOIN agent_memory_source_revisions r ON r.slug=h.head_revision
@@ -292,7 +310,7 @@ export class AgentMemoryStore {
       AND ($3<>'book' OR EXISTS(SELECT 1 FROM book WHERE slug=$4 AND owner_user_id=$1))
       AND ($5::text IS NULL OR starts_with(h.source_ref,$5)) ORDER BY h.source_ref`,
     [scope.ownerId,scopeKey(scope),scope.domain,scope.domainId,sourcePrefix??null]);
-    return found.rows.map(r=>({sourceRef:r.source_ref,revisionId:r.slug,contentHash:r.content_hash,contentRef:r.content_ref,deleted:r.content_hash===null}));
+    return found.rows.filter(r => readableSource(scope, r.source_ref)).map(r=>({sourceRef:r.source_ref,revisionId:r.slug,contentHash:r.content_hash,contentRef:r.content_ref,deleted:r.content_hash===null}));
   }
 
   async listScopes(ownerId: string, filter: {domain?:MemoryScope["domain"];domainId?:string} = {}, db: Pool | PoolClient = this.pool): Promise<MemoryScope[]> {
@@ -429,7 +447,9 @@ export class AgentMemoryStore {
         status = "accepted";
         await db.query("UPDATE agent_memory_items SET accepted_revision=$4,lock_version=lock_version+1 WHERE owner_id=$1 AND scope_key=$2 AND logical_key=$3",[scope.ownerId,sk,r.logical_key,r.slug]);
         await db.query("INSERT INTO agent_memory_access(owner_id,scope_key,revision_id,audience) VALUES($1,$2,$3,'author')",[scope.ownerId,sk,r.slug]);
-        await this.job(db,scope,"memory_accepted",r.logical_key,r.slug);
+        // Skip vector embedding outbox for machine-only Soul configuration JSON blobs (never searched via semantic retrieval).
+        const isConfigBlob = r.logical_key.startsWith("soul:") && r.logical_key.endsWith(":configuration");
+        if (!isConfigBlob) await this.job(db,scope,"memory_accepted",r.logical_key,r.slug);
       }
       return {receipt:{revisionId:r.slug,logicalKey:r.logical_key,status},action:status,pre:current,post:status==='accepted'?r.slug:current,audit:input.audit};
     }), false, options);
@@ -446,7 +466,7 @@ export class AgentMemoryStore {
       const memories: AcceptedMemory[] = []; const staleKeys: string[] = [];
       for (const r of found.rows) {
         const evidence = await this.evidence(db,scope,r.slug);
-        if (!await this.fresh(db,scope,evidence)) { staleKeys.push(r.logical_key); continue; }
+        if (!readableEvidence(scope, evidence) || !await this.fresh(db,scope,evidence)) { staleKeys.push(r.logical_key); continue; }
         memories.push({revisionId:r.slug,logicalKey:r.logical_key,kind:r.kind,content:r.content,contentHash:r.content_hash,evidence});
       }
       const missingKeys = keys.filter(k=>!found.rows.some(r=>r.logical_key===k));
@@ -484,7 +504,35 @@ export class AgentMemoryStore {
         WHERE owner_id=$1 AND scope_key=$2 AND audience='author' AND revision_id=ANY($3::text[])`,
       [...args, revisions.rows.map(row => row.revisionId)]);
       const accepted = new Set(access.rows.map(row => row.revision_id));
+      if (scope.domain === "book" && scope.branchKey === "theater") {
+        const evidence = await this.readEvidenceBatch(db, scope, [...accepted]);
+        for (const [id, chain] of evidence) if (!readableEvidence(scope, chain)) accepted.delete(id);
+      }
       return revisions.rows.filter(row => accepted.has(row.revisionId));
+    }, true);
+  }
+
+  /** Accepted, source-backed history for exact keys and their colon-delimited children, in revision order. */
+  async readRevisionSeries(scope: MemoryScope, keys: readonly string[]) {
+    return this.transaction(async db => {
+      await this.assertReadScope(db, scope, false);
+      const args = [scope.ownerId, scopeKey(scope)];
+      const items = await db.query<{slug: string; series: string}>(`SELECT i.slug, series
+        FROM unnest($3::text[]) series JOIN agent_memory_items i
+          ON (i.logical_key=series OR starts_with(i.logical_key,series || ':'))
+        WHERE i.owner_id=$1 AND i.scope_key=$2`, [...args, [...new Set(keys)]]);
+      const series = new Map(items.rows.map(item => [item.slug, item.series]));
+      if (!series.size) return [];
+      const revisions = await db.query<{slug: string; item_id: string; content: string}>(`SELECT slug,item_id,content
+        FROM agent_memory_revisions WHERE owner_id=$1 AND scope_key=$2 AND item_id=ANY($3::text[]) ORDER BY id`,
+        [...args, [...series.keys()]]);
+      const ids = revisions.rows.map(row => row.slug);
+      const access = await db.query<{revision_id: string}>(`SELECT revision_id FROM agent_memory_access
+        WHERE owner_id=$1 AND scope_key=$2 AND audience='author' AND revision_id=ANY($3::text[])`, [...args, ids]);
+      const accepted = new Set(access.rows.map(row => row.revision_id));
+      const state = await this.readEvidenceState(db, scope, [...accepted], []);
+      return revisions.rows.filter(row => accepted.has(row.slug) && this.readEvidenceCurrent(state.byRevision.get(row.slug) ?? [], state))
+        .map(row => ({ key: series.get(row.item_id)!, content: row.content }));
     }, true);
   }
 
@@ -541,7 +589,7 @@ export class AgentMemoryStore {
     const found = await db.query(`SELECT h.source_ref,r.slug AS revision_id,r.content_hash FROM agent_memory_sources h
       JOIN agent_memory_source_revisions r ON r.slug=h.head_revision
       WHERE h.owner_id=$1 AND h.scope_key=$2 AND h.source_ref=ANY($3)`,[scope.ownerId,scopeKey(scope),sourceRefs]);
-    return new Map(found.rows.map(row=>[row.source_ref,{revisionId:row.revision_id,contentHash:row.content_hash}]));
+    return new Map(found.rows.filter(row => readableSource(scope, row.source_ref)).map(row=>[row.source_ref,{revisionId:row.revision_id,contentHash:row.content_hash}]));
   }
 
   private async readMemoryHeads(db: PoolClient, scope: MemoryScope, logicalKeys: string[]): Promise<Map<string,ReadMemoryHead>> {
@@ -745,7 +793,8 @@ export class AgentMemoryStore {
       const found = await db.query<RevisionRow>(`SELECT r.*,i.logical_key FROM agent_memory_items i
         JOIN agent_memory_revisions r ON r.slug=i.accepted_revision
         WHERE i.owner_id=$1 AND i.scope_key=$2 AND i.logical_key=ANY($3) AND r.slug=ANY($4)
-        AND ($5='' OR strpos(r.content,$5)>0) ORDER BY i.logical_key LIMIT $6 OFFSET $7`,
+        AND ($5='' OR strpos(r.content,$5)>0)
+        ORDER BY CASE WHEN $5='' THEN r.created_at END DESC,i.logical_key ASC LIMIT $6 OFFSET $7`,
       [snapshot.scope.ownerId,scopeKey(snapshot.scope),snapshot.entries.map(entry=>entry.logicalKey),snapshot.entries.map(entry=>entry.revisionId),query,limit+1,offset]);
       const hasMore = found.rows.length > limit; const rows = found.rows.slice(0,limit);
       const items: MemoryReadSearchResult["items"] = [];
@@ -784,6 +833,50 @@ export class AgentMemoryStore {
         revisionId:row.slug,kind:row.kind,contentHash:row.content_hash,evidence:evidenceResult.items,evidenceCount:evidenceResult.count,
         evidenceOffset,evidenceNextOffset:evidenceResult.nextOffset,content:row.content.slice(offset,offset+limit),offset,nextOffset,totalChars};
     },true,transactionOptions);
+  }
+
+  /** Batched variant of readDetail: validates the frozen snapshot once in a single transaction instead of N transactions. */
+  async readDetails(rawSnapshot: MemoryReadSnapshot, revisionIds: readonly string[], options?: { limit?: number }, transactionOptions?: { signal?: AbortSignal; timeoutMs?: number }): Promise<MemoryReadDetail[]> {
+    const snapshot = parseReadSnapshot(rawSnapshot);
+    const unique = [...new Set(revisionIds)].filter(Boolean);
+    if (!unique.length) return [];
+    const limit = Math.min(Math.max(options?.limit ?? 12000, 1), 12000);
+    return this.transaction(async db => {
+      const state = await this.validateReadSnapshotInTransaction(db, snapshot);
+      const entries = unique.map(id => snapshot.entries.find(candidate => candidate.revisionId === id)).filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
+      if (!entries.length) return [];
+      const found = await db.query<RevisionRow>(`SELECT r.*,i.logical_key FROM agent_memory_items i
+        JOIN agent_memory_revisions r ON r.slug=i.accepted_revision
+        WHERE i.owner_id=$1 AND i.scope_key=$2 AND i.logical_key=ANY($3) AND r.slug=ANY($4)`,
+      [snapshot.scope.ownerId, scopeKey(snapshot.scope), entries.map(entry => entry.logicalKey), entries.map(entry => entry.revisionId)]);
+      const byRevision = new Map(found.rows.map(row => [row.slug, row]));
+      const results: MemoryReadDetail[] = [];
+      for (const entry of entries) {
+        const row = byRevision.get(entry.revisionId);
+        if (!row || row.content_hash !== entry.contentHash) continue;
+        const evidence = state.byRevision.get(row.slug) ?? [];
+        const evidenceResult = evidencePage(evidence, 0, 5);
+        const keyPreview = previewText(row.logical_key, 160);
+        const totalChars = row.content.length;
+        results.push({
+          snapshotDigest: snapshot.digest,
+          logicalKey: keyPreview.value,
+          ...(keyPreview.truncated ? { logicalKeyTruncated: true as const } : {}),
+          revisionId: row.slug,
+          kind: row.kind,
+          contentHash: row.content_hash,
+          evidence: evidenceResult.items,
+          evidenceCount: evidenceResult.count,
+          evidenceOffset: 0,
+          evidenceNextOffset: evidenceResult.nextOffset,
+          content: row.content.slice(0, limit),
+          offset: 0,
+          nextOffset: limit < totalChars ? limit : null,
+          totalChars,
+        });
+      }
+      return results;
+    }, true, transactionOptions);
   }
 
   async claimJob(scope: MemoryScope, worker: string): Promise<MemoryJobLease | null> {

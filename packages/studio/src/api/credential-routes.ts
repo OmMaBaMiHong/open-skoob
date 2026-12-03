@@ -23,6 +23,7 @@ import { saveModelConfigChecked, ModelRouteRejected, type ModelProbe } from "./m
 import { issuePlatformKey, revokePlatformKey, listGatewayKeys } from "./sub2api-keys.js";
 import { ApiError } from "./errors.js";
 import { readGateSummary } from "./gateway-sync.js";
+import { clearUserModelListCache } from "./llm/model-resolver.js";
 
 /** 服务商 key 的形状：`deepseek` / `gaotk` / `custom:我的中转站`。 */
 const SERVICE_KEY_RE = /^[A-Za-z0-9_.:-][A-Za-z0-9_.: -]{0,63}$/u;
@@ -100,6 +101,7 @@ export function registerCredentialRoutes(app: Hono, deps: CredentialRouteDeps): 
         baseUrl: body?.baseUrl?.trim() ?? "",
         source: "byok",
       });
+      clearUserModelListCache(me.userId, serviceKey);
       return c.json({ ok: true, credential });
     } catch (error) {
       return c.json({
@@ -158,6 +160,7 @@ export function registerCredentialRoutes(app: Hono, deps: CredentialRouteDeps): 
         source: "platform", upstreamId: issued.id, expiresAt: issued.expiresAt,
         issuedByUs: true,
       });
+      clearUserModelListCache(me.userId, serviceKey);
       /*
        * 明文只回这一次，而且是因为**中转站刚刚才生成它**——用户需要能复制
        * 去外部用。之后再也读不到（列表只有后四位）。前端必须当场展示并提示
@@ -274,6 +277,7 @@ export function registerCredentialRoutes(app: Hono, deps: CredentialRouteDeps): 
         source: "platform", upstreamId: hit.id, expiresAt: hit.expiresAt,
         issuedByUs: false,
       });
+      clearUserModelListCache(me.userId, serviceKey);
       return c.json({ ok: true, credential });
     } catch (error) {
       return c.json({
@@ -290,6 +294,7 @@ export function registerCredentialRoutes(app: Hono, deps: CredentialRouteDeps): 
 
     const revoked = await revokeUserCredential(me.userId, serviceKey);
     if (!revoked) return c.json({ error: "NOT_FOUND", message: "没有这把 Key。" }, 404);
+    clearUserModelListCache(me.userId, serviceKey);
 
     /*
      * 只吊销**我们替他建的**那种。他自己在中转站建的（导入进来的）只在本地

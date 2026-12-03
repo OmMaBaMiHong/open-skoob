@@ -8,7 +8,7 @@ import type { Summoned } from "../types/composer";
 import { isPromptRef, type PromptSelection } from "./prompt-library";
 import type { GeneralAgentState } from "./general-agent-state";
 
-export type GeneralMessageSelection = Pick<AgentMessageInput, "model" | "selectedSkillAssetIds" | "selectedSkillVersions" | "selectedAgentAssetIds" | "capabilityRefs" | "creationStrategy" | "creationMode" | "officialPersonaId" | "binding" | "thinking" | "requestedSkills" | "disabledSkills" | "theater" | "bookContext">;
+export type GeneralMessageSelection = Pick<AgentMessageInput, "model" | "imageModel" | "artifactScope" | "selectedSkillAssetIds" | "selectedSkillVersions" | "selectedAgentAssetIds" | "capabilityRefs" | "creationStrategy" | "creationMode" | "officialPersonaId" | "binding" | "thinking" | "requestedSkills" | "disabledSkills" | "theater" | "bookContext">;
 /** Domain transports translate to the same durable queue. Draft identity,
  * uploads, pending receipts and retry behavior never belong to the adapter. */
 export interface GeneralDraftReceipt {runId: string; messageId?: string; domainError?: string}

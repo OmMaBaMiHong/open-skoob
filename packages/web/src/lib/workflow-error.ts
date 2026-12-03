@@ -2,3 +2,7 @@
 export function summarizeWorkflowError(error: string): string {
   return error;
 }
+
+export function isModelAvailabilityError(error: string | null | undefined): boolean {
+  return /\b(?:429|503)\s*:|all available accounts exhausted|no available accounts|no available channel for model|upstream rate limit exceeded|model_not_found/i.test(error ?? "");
+}

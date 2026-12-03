@@ -8,7 +8,7 @@ const fixture = vi.hoisted(() => ({ source: null as ((event: AgentEvent) => void
 const group = { uid: "group", id: 1, kind: "direct", title: "角色", stage: "", chapter: null, members: [{ ref: "角色", name: "角色", speeches: 0 }], lastSeq: 0, unread: 0, createdAt: "2026-10-03T00:00:00Z", updatedAt: "2026-10-03T00:00:00Z" } as unknown as ChatSessionDto;
 vi.mock("../lib/api", async original => ({ ...await original<object>(),
   AgentEventSource: class { constructor(callback: (event: AgentEvent) => void) { fixture.source = callback; } connect() {} disconnect() {} },
-  fetchBook: async () => ({ chapters: [] }), fetchGraphAgents: async () => [], fetchLoopState: async () => ({ snapshot: null, loopId: null, hasSimulation: false, strategy: "fast" }),
+  fetchChapterCatalog: async () => ({ chapters: [] }), fetchGraphAgents: async () => [], fetchLoopState: async () => ({ snapshot: null, loopId: null, hasSimulation: false, strategy: "fast" }),
   fetchChatSessions: async () => [{ ...group, lastSeq: fixture.rows.length }], fetchChatMessages: async (_book: string, _uid: string, options: { afterSeq: number }) => fixture.rows.filter(row => row.seq > options.afterSeq), markChatSessionRead: async () => {},
   requestTheaterReplies: async () => {
     fixture.reply();

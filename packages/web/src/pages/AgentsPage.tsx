@@ -25,6 +25,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SegmentThumb } from "../components/ui/SegmentThumb";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
+  Compass, Feather, Mountain, Package, PenLine, Puzzle, Shield, type LucideIcon,
   Loader2, Search, Users, UserRound, Wrench, Plug,
   Zap, CheckCircle2, Circle, Plus, Check, Pencil, Trash2, Store,
 } from "lucide-react";
@@ -68,15 +69,15 @@ const PERSONA_STAGE_TABS: ReadonlyArray<readonly [PersonaStageTab, string]> = [
 
 /* ── 技能卡表达力：封面位（资产媒体 → 分组图标兜底）+ 标题 + 何时用 + 作者/版本 ── */
 
-const GROUP_ICONS: Readonly<Record<string, { emoji: string; label: string }>> = {
-  "style": { emoji: "🪶", label: "写作风格" },
-  "creation": { emoji: "🧭", label: "创作流程" },
-  "writing-craft": { emoji: "✍️", label: "写作规范" },
-  "quality": { emoji: "🛡️", label: "质量门禁" },
-  "genre": { emoji: "🏔️", label: "天王流派" },
-  "external": { emoji: "📦", label: "外部技能" },
-  "builtin": { emoji: "🧩", label: "平台技能" },
-  "other": { emoji: "🔧", label: "技能" },
+const GROUP_ICONS: Readonly<Record<string, { Icon: LucideIcon; label: string }>> = {
+  "style": { Icon: Feather, label: "写作风格" },
+  "creation": { Icon: Compass, label: "创作流程" },
+  "writing-craft": { Icon: PenLine, label: "写作规范" },
+  "quality": { Icon: Shield, label: "质量门禁" },
+  "genre": { Icon: Mountain, label: "天王流派" },
+  "external": { Icon: Package, label: "外部技能" },
+  "builtin": { Icon: Puzzle, label: "平台技能" },
+  "other": { Icon: Wrench, label: "技能" },
 };
 
 function SkillCardFace({ skill, author }: { readonly skill: SkillInfo; readonly author?: string }) {
@@ -87,7 +88,7 @@ function SkillCardFace({ skill, author }: { readonly skill: SkillInfo; readonly 
     <>
       {cover
         ? <div className="wb2-card-cover"><img src={cover} alt="" loading="lazy" /></div>
-        : <div className="wb2-card-cover is-fallback"><span aria-hidden>{icon.emoji}</span></div>}
+        : <div className="wb2-card-cover is-fallback"><icon.Icon aria-hidden size="1em" /></div>}
       <div className="wb2-card-h">
         <div className="wb2-card-id">
           <div className="wb2-card-t">{skill.name}</div>

@@ -1,5 +1,4 @@
 import { expect, it, vi } from "vitest";
-import { MemoryStorage } from "@earendil-works/pi-durable";
 import { Type } from "@sinclair/typebox";
 import { createAssistantMessageEventStream, getCurrentSystemPrompt, getCurrentTools, type Model, type Api, type AssistantMessage, type Context } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
@@ -49,18 +48,16 @@ it("answers normal conversation without launching a novel workflow or injecting 
   expect(fixture.requests[0]?.systemPrompt).toContain("普通问答可以直接回答");
 });
 
-it.each([false, true])("continues the same production run on an unfulfilled delivery (durable=%s)", async durable => {
-  const storage = new MemoryStorage();
+it("continues the same writing run on an unfulfilled delivery", async () => {
   const progress = vi.fn<() => Promise<string | undefined>>()
-    .mockResolvedValueOnce("成片 0/2，第 1 集只有 4/13 镜").mockResolvedValue(undefined);
-  const fixture = fixtureModel((_context, index) => [{ type: "text", text: index === 1 ? "下一轮继续" : "两集已导出" }]);
+    .mockResolvedValueOnce("已记录 1/2 章正文").mockResolvedValue(undefined);
+  const fixture = fixtureModel((_context, index) => [{ type: "text", text: index === 1 ? "下一轮继续" : "已记录两章正文" }]);
   const result = await runGeneralAgentSession({ ...config(fixture.stream),
-    ...(durable ? { durable: { runId: "same-run", openStorage: async () => storage } } : {}),
-    prepareTurn: async () => ({ systemPrompt: "制作总导演", capabilities: [], pendingDelivery: progress }),
+    prepareTurn: async () => ({ systemPrompt: "小说写作助手", capabilities: [], pendingDelivery: progress }),
   });
   expect(fixture.requests).toHaveLength(2);
-  expect(fixture.requests[1]?.systemPrompt).toContain("成片 0/2");
-  expect(result.responseText).toBe("两集已导出");
+  expect(fixture.requests[1]?.systemPrompt).toContain("已记录 1/2 章正文");
+  expect(result.responseText).toBe("已记录两章正文");
   expect(result.messages.filter(message => message.role === "user")).toHaveLength(1);
 });
 
@@ -239,13 +236,15 @@ it.each([false, true])("lets the model recover beyond 40 repeated results withou
   expect(result.responseText).toBe("已根据工具结果完成整理");
 });
 
-it("ends failed correction after three retries even when the model changes arguments", async () => {
+it("lets the model recover from repeated ordinary tool errors without a hard 3-retry kill", async () => {
   const read = capability("read_attachment", vi.fn(async () => { throw new Error("requested section missing; try another section"); }));
-  const fixture = fixtureModel((_context, turn) => turn <= 41
+  const fixture = fixtureModel((_context, turn) => turn <= 4
     ? [{ type: "toolCall", id: `read-${turn}`, name: "read_attachment", arguments: { attachmentId: `section-${turn}` } }]
     : [{ type: "text", text: "资料不含所需章节，已整理现有证据" }]);
-  await expect(runGeneralAgentSession(config(fixture.stream, [read]))).rejects.toThrow("requested section missing; try another section");
-  expect(fixture.requests).toHaveLength(4);
+  const result = await runGeneralAgentSession(config(fixture.stream, [read]));
+  expect(result.errorMessage).toBeUndefined();
+  expect(result.responseText).toBe("资料不含所需章节，已整理现有证据");
+  expect(fixture.requests).toHaveLength(5);
   expect(read.tool.execute).toHaveBeenCalledTimes(4);
 });
 

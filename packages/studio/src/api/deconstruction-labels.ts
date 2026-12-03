@@ -41,7 +41,7 @@ const labels: Record<string, Label[]> = {
     name: ["名称", "Name"], persona: ["人设", "Persona"], appearance: ["外貌", "Appearance"],
     bio: ["人物简介", "Biography"], goal: ["目标", "Goal"], conflict: ["冲突", "Conflict"],
     abilities: ["能力", "Abilities"], relationships: ["关系", "Relationships"], growth: ["成长轨迹", "Growth"],
-    plotWeight: ["剧情权重", "Plot weight"], flowTags: ["流派标签", "Flow tags"],
+    plotWeight: ["剧情权重", "Plot weight"], flowTags: ["标签", "Tags"],
     chapterStart: ["起始章节", "Start chapter"], chapterEnd: ["结束章节", "End chapter"],
     pressure: ["压力", "Pressure"], reversal: ["反转", "Reversal"], payoff: ["兑现", "Payoff"],
   }),

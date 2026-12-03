@@ -582,7 +582,7 @@ vi.mock("./creation-loop-routes.js", async (importOriginal) => {
     createCreationLoopRuntime: (options: unknown) => {
       creationLoopMocks.options(options);
       const service = { start: creationLoopMocks.start, advance: creationLoopMocks.advance, review: creationLoopMocks.review,
-        status: creationLoopMocks.status, resume: creationLoopMocks.resume };
+        status: creationLoopMocks.status, resume: creationLoopMocks.resume, unprojectedMaterialIds: async () => [] };
       return { app: new Hono(), service, controls: actual.createCreationLoopControls(service as never, options as never) };
     },
     creationLoopId: (bookId: string) => `creation-${bookId}`,
@@ -1185,15 +1185,37 @@ describe("createStudioServer daemon lifecycle", () => {
     const { createStudioServer } = await import("./server.js");
     const app = createStudioServer(cloneProjectConfig() as never, root);
     const chapters = [{ number: 2, title: "渡河", summary: "寻找通道", hook: "追兵来了", status: "planned", wordCount: 0 }];
-    const list = vi.spyOn(await import("@skoob/core/db"), "listChapters").mockResolvedValue(chapters.map(ch => ({ ...ch, meta: ch, objectPath: "", contentSha256: "" })));
+    const list = vi.spyOn(await import("@skoob/core/db"), "listChapterCatalog").mockResolvedValue(chapters);
     loadBookConfigMock.mockClear();
     const response = await app.request("/api/v1/books/demo-book/chapters", { headers: TEST_AUTH });
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual({ chapters });
+    await expect(response.json()).resolves.toEqual({ chapters, cursor: expect.any(Number) });
     expect(loadBookConfigMock).not.toHaveBeenCalled();
     const denied = await app.request("/api/v1/books/demo-book/chapters", { headers: { ...TEST_AUTH, "X-Skoob-User": "other-user" } });
     expect(denied.status).toBe(403);
+    expect(list).toHaveBeenCalledExactlyOnceWith("demo-book");
     list.mockRestore();
+  });
+
+  it("checks book access once for both the asset projection and the chapter route", async () => {
+    const { createStudioServer } = await import("./server.js");
+    const db = await import("@skoob/core/db");
+    const app = createStudioServer(cloneProjectConfig() as never, root);
+    const role = vi.spyOn(db, "bookRole");
+    const assets = vi.spyOn(db, "readBookWorkbenchAssets").mockResolvedValue({ styleAssetIds: [], sourceInheritance: null });
+    try {
+      for (const suffix of ["?view=workbench-assets", "/chapters"]) {
+        role.mockClear();
+        expect((await app.request(`/api/v1/books/demo-book${suffix}`, { headers: TEST_AUTH })).status).toBe(200);
+        expect(role).toHaveBeenCalledTimes(1);
+        role.mockClear();
+        expect((await app.request(`/api/v1/books/demo-book${suffix}`, {
+          headers: { ...TEST_AUTH, "X-Skoob-User": "other-user" },
+        })).status).toBe(403);
+        expect(role).toHaveBeenCalledTimes(1);
+      }
+      expect(assets).toHaveBeenCalledExactlyOnceWith("demo-book");
+    } finally { role.mockRestore(); assets.mockRestore(); }
   });
 
   it("persists a directory batch even when a later model call fails", async () => {
@@ -2490,15 +2512,10 @@ describe("createStudioServer daemon lifecycle", () => {
   });
 
   it("tests and lists models for custom services using baseUrl and stored config", async () => {
-    await writeFile(join(root, "skoob.json"), JSON.stringify({
-      ...projectConfig,
-      llm: {
-        services: [
-          { service: "custom", name: "内网GPT", baseUrl: "https://llm.internal.corp/v1" },
-        ],
-        defaultModel: "corp-chat",
-      },
-    }, null, 2), "utf-8");
+    await saveUserModelConfig("1", {
+      serviceKey: "custom:内网GPT", defaultModel: "corp-chat",
+      services: [{ service: "custom", name: "内网GPT", baseUrl: "https://llm.internal.corp/v1" }],
+    });
     loadSecretsMock.mockResolvedValue({
       services: {
         "custom:内网GPT": { apiKey: "sk-corp" },
@@ -2531,7 +2548,7 @@ describe("createStudioServer daemon lifecycle", () => {
       models: [{ id: "corp-chat", name: "corp-chat" }],
     });
 
-    const modelsResponse = await app.request("http://localhost/api/v1/services/custom%3A%E5%86%85%E7%BD%91GPT/models");
+    const modelsResponse = await app.request("http://localhost/api/v1/services/custom%3A%E5%86%85%E7%BD%91GPT/models", { headers: TEST_AUTH });
     expect(modelsResponse.status).toBe(200);
     await expect(modelsResponse.json()).resolves.toMatchObject({
       models: [{ id: "corp-chat", name: "corp-chat" }],
@@ -2927,6 +2944,80 @@ describe("createStudioServer daemon lifecycle", () => {
     expect(await menu.text()).toContain(message);
     expect(upstream).toHaveBeenCalledTimes(2);
     expect(new Headers(upstream.mock.calls[0][1].headers).get("authorization")).toBe("Bearer selected-monthly-key");
+  });
+
+  it("publishes the official gateway connection test catalog for the same Key without a second upstream probe", async () => {
+    const apiKey = "catalog-sync-test-key";
+    const upstream = vi.fn()
+      .mockImplementationOnce(async () => Response.json({ data: [{ id: "active-model" }, { id: "retired-model" }] }))
+      .mockImplementationOnce(async () => Response.json({ data: [{ id: "active-model" }] }));
+    vi.stubGlobal("fetch", upstream);
+    const { createStudioServer } = await import("./server.js");
+    const app = createStudioServer(cloneProjectConfig() as never, root);
+    const menuUrl = `http://localhost/api/v1/services/gaotk/models?apiKey=${apiKey}`;
+    const ids = async (response: Response) => (await response.json() as { models: { id: string }[] }).models.map(model => model.id);
+    expect(await ids(await app.request(menuUrl, { headers: TEST_AUTH }))).toEqual(["active-model", "retired-model"]);
+    const tested = await app.request("http://localhost/api/v1/services/gaotk/test", {
+      method: "POST", headers: { "Content-Type": "application/json", ...TEST_AUTH },
+      body: JSON.stringify({ apiKey, baseUrl: "https://lai.gaotk.com/v1" }),
+    });
+    expect(tested.status).toBe(200);
+    expect(await tested.json()).toMatchObject({ ok: true, catalogSynced: true, modelCount: 1 });
+    expect(await ids(await app.request(menuUrl, { headers: TEST_AUTH }))).toEqual(["active-model"]);
+    expect(upstream).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries a custom image catalog after an invalid upstream response and caches a genuine empty list", async () => {
+    const service = "custom:Image channel";
+    await saveUserModelConfig("1", { services: [{ service: "custom", name: "Image channel", baseUrl: "https://images.example.test/v1" }] });
+    loadSecretsMock.mockResolvedValue({ services: { [service]: { apiKey: "fixture-credential" } } });
+    const upstream = vi.fn().mockResolvedValueOnce(Response.json({ message: "maintenance" }))
+      .mockResolvedValueOnce(Response.json({ data: [] }));
+    vi.stubGlobal("fetch", upstream);
+    const { createStudioServer } = await import("./server.js");
+    const app = createStudioServer(cloneProjectConfig() as never, root);
+    const read = async () => (await app.request("/api/v1/services/image-models", { headers: TEST_AUTH })).json();
+    expect(await read()).toMatchObject({ groups: [], errors: { [service]: expect.stringContaining("data") } });
+    expect(await read()).toMatchObject({ groups: [], errors: {} });
+    expect(await read()).toMatchObject({ groups: [], errors: {} });
+    expect(upstream).toHaveBeenCalledTimes(2);
+  });
+
+  it("exposes relay and cover image models via /services/image-models while keeping /services/:service/models text-only", async () => {
+    loadSecretsMock.mockResolvedValue({
+      services: {
+        gaotk: { apiKey: "sk-gaotk-img" },
+        "cover:kkaiapi": { apiKey: "sk-cover-kkai" },
+      },
+    });
+    const upstream = vi.fn()
+      .mockImplementationOnce(async () => Response.json({ data: [{ id: "deepseek-v4.1-flash" }, { id: "gpt-image-1.5" }, { id: "text-embedding-004" }] }))
+      .mockResolvedValueOnce(new Response("catalog unavailable", { status: 503 }))
+      .mockImplementationOnce(async () => Response.json({ data: [{ id: "deepseek-v4.1-flash" }] }));
+    vi.stubGlobal("fetch", upstream);
+    const { createStudioServer } = await import("./server.js");
+    const app = createStudioServer(cloneProjectConfig() as never, root);
+
+    const textRes = await app.request("http://localhost/api/v1/services/gaotk/models", { headers: TEST_AUTH });
+    expect(textRes.status).toBe(200);
+    expect((await textRes.json() as { models: { id: string }[] }).models.map(m => m.id)).toEqual(["deepseek-v4.1-flash"]);
+
+    const imgRes = await app.request("http://localhost/api/v1/services/image-models", { headers: TEST_AUTH });
+    expect(imgRes.status).toBe(200);
+    const imgGroups = (await imgRes.json() as { groups: Array<{ service: string; models: Array<{ id: string }> }> }).groups;
+    expect(imgGroups.find(g => g.service === "gaotk")?.models.map(m => m.id)).toEqual(["gpt-image-1.5"]);
+    expect(imgGroups.find(g => g.service === "kkaiapi")?.models.length).toBeGreaterThan(0);
+    expect(upstream).toHaveBeenCalledTimes(1);
+
+    const failed = await app.request("http://localhost/api/v1/services/image-models?refresh=1", { headers: TEST_AUTH });
+    expect(await failed.json()).toMatchObject({
+      errors: { gaotk: expect.any(String) },
+      groups: expect.arrayContaining([expect.objectContaining({ service: "gaotk", models: [{ id: "gpt-image-1.5", name: "gpt-image-1.5" }] })]),
+    });
+    const refreshedImgRes = await app.request("http://localhost/api/v1/services/image-models", { headers: TEST_AUTH });
+    const refreshedGroups = (await refreshedImgRes.json() as { groups: Array<{ service: string; models: Array<{ id: string }> }> }).groups;
+    expect(refreshedGroups.find(g => g.service === "gaotk")).toBeUndefined();
+    expect(upstream).toHaveBeenCalledTimes(3);
   });
 
   it("uses static aggregator models instead of chat probing when kkaiapi /models is unavailable", async () => {
@@ -3452,6 +3543,34 @@ describe("createStudioServer daemon lifecycle", () => {
 
 
 
+
+  it("downloads a long novel with a Chinese slug from the separate web origin", async () => {
+    const bookId = `下载验收-${randomUUID()}`;
+    await seedBookOwner(bookId);
+    loadBookConfigMock.mockResolvedValue({ title: "下载验收" });
+    loadChapterIndexMock.mockResolvedValue([{ number: 1, fileName: "0001_旧标题.md", status: "approved", wordCount: 6 }, { number: 2, status: "approved", wordCount: 30 }]);
+    const bookFs = await seedBookFs();
+    const chapters = join(root, "books", bookId, "chapters");
+    await bookFs.mkdir(chapters, { recursive: true });
+    await bookFs.writeFile(join(chapters, "0001_雨夜.md"), "# 雨夜\n\n这是章节正文。");
+    await bookFs.writeFile(join(chapters, "0002_占位.md"), "# 占位\n\n<AGENTS_JSON>[]</AGENTS_JSON>");
+    const { createStudioServer } = await import("./server.js");
+    const app = createStudioServer(cloneProjectConfig() as never, root);
+
+    try {
+      const response = await app.request(`/api/v1/books/${encodeURIComponent(bookId)}/export?format=txt`, {
+        headers: { ...TEST_AUTH, Origin: "http://localhost:9002" },
+      });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Content-Disposition")).toContain(`filename*=UTF-8''${encodeURIComponent("下载验收")}.txt`);
+      expect(response.headers.get("Access-Control-Expose-Headers")).toContain("Content-Disposition");
+      const text = await response.text();
+      expect(text).toContain("这是章节正文。");
+      expect(text).toContain("已导出 1 章。缺少正文的章节：2");
+    } finally {
+      await queryStrict("DELETE FROM book WHERE slug=$1", [bookId]);
+    }
+  });
 
   it("routes export-save through the shared structured interaction runtime", async () => {
     const { createStudioServer } = await import("./server.js");
@@ -4089,7 +4208,7 @@ describe("createStudioServer daemon lifecycle", () => {
         actionPayload: { loop: { loopId: "creation-demo-book", stepId, decision: "confirm" } } }),
     });
     expect(response.status).toBe(200);
-    expect(creationLoopMocks.review).toHaveBeenCalledWith("creation-demo-book", "chapter_write-3", { decision: "confirm" });
+    expect(creationLoopMocks.review).toHaveBeenCalledWith("creation-demo-book", "chapter_write-3", { decision: "confirm" }, { resultView: { view: "progress", targetStepId: "chapter_write-3" } });
     expect(advanceInBackgroundMock).toHaveBeenCalled();
     await new Promise(resolve => setTimeout(resolve, 100));
     expect(runInitialPipeline).not.toHaveBeenCalled();
@@ -4112,7 +4231,7 @@ describe("createStudioServer daemon lifecycle", () => {
       body: JSON.stringify({ instruction: "确认世界观", sessionId: "agent-session-1", sessionKind: "book-create", actionSource: "button", requestedIntent: "loop_review", actionPayload: { loop: { loopId: "creation-demo-book", stepId: "worldview-1", decision: "confirm" } } }),
     });
     expect(response.status).toBe(200);
-    expect(creationLoopMocks.review).toHaveBeenCalledWith("creation-demo-book", "worldview-1", { decision: "confirm" });
+    expect(creationLoopMocks.review).toHaveBeenCalledWith("creation-demo-book", "worldview-1", { decision: "confirm" }, { resultView: { view: "progress", targetStepId: "worldview-1" } });
     expect(runInitialPipeline).not.toHaveBeenCalled();
   });
 
@@ -4869,7 +4988,7 @@ describe("createStudioServer daemon lifecycle", () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ status: "idle", running: false, target: null, actions: [] });
-    expect(creationLoopMocks.status).toHaveBeenCalledWith(loopId);
+    expect(creationLoopMocks.status).toHaveBeenCalledWith(loopId, { view: "interaction" });
     expect(creationLoopMocks.start).not.toHaveBeenCalled();
     expect(creationLoopMocks.advance).not.toHaveBeenCalled();
     expect(saveBookConfigAtMock).not.toHaveBeenCalled();
@@ -5110,6 +5229,8 @@ describe("createStudioServer daemon lifecycle", () => {
     try {
       const next = await store.submitMessage("1", { sessionId, messageId: randomUUID(), parts: [{ type: "text", text: "继续讨论原产出" }], model: { service: "fixture", model: "confirmed-history-fixture" },
         selectedSkillAssetIds: [], selectedAgentAssetIds: [], capabilityRefs: [], creationStrategy: "fast" });
+      // This fixture model is scoped to the adopted conversation; queued runs from other fixtures belong to their own workers.
+      vi.spyOn(store, "listRunnableRuns").mockResolvedValueOnce([next.runId]);
       await worker.tick(); await worker.waitForIdle();
       expect((await requirePool().query("SELECT status FROM agent_run WHERE slug=$1", [next.runId])).rows[0].status).toBe("succeeded");
       expect(streamFn).toHaveBeenCalledTimes(1);
@@ -5135,7 +5256,7 @@ describe("createStudioServer daemon lifecycle", () => {
     expect(invalid.status).toBe(400); expect(await invalid.json()).toMatchObject({ error: { code: "MODEL_SELECTION_INVALID", message: expect.stringContaining("原模型 A 已失效") } });
     expect(creationLoopMocks.resume).not.toHaveBeenCalled();
     const valid = await request({ ...command, requestId: randomUUID(), model: { service: "openai", model: "valid-model-b" } });
-    expect(valid.status).toBe(200); expect(creationLoopMocks.resume).toHaveBeenCalledExactlyOnceWith(loopId, { source: "user" });
+    expect(valid.status).toBe(200); expect(creationLoopMocks.resume).toHaveBeenCalledExactlyOnceWith(loopId, { source: "user", resultView: { view: "workbench" } });
     expect(selected).toEqual([{ service: "openai", model: "valid-model-b" }]);
     expect(creationLoopMocks.start).not.toHaveBeenCalled();
     expect(await readUserModelConfig("1")).toMatchObject({ serviceKey: previous.serviceKey, defaultModel: previous.defaultModel });
@@ -5163,6 +5284,7 @@ describe("createStudioServer daemon lifecycle", () => {
     const path = `/api/v1/general-agent/interactions/book/${bookId}`;
     const state = await app.request(path, { headers: TEST_AUTH });
     expect(state.status).toBe(200);
+    expect(creationLoopMocks.status).toHaveBeenCalledWith(loopId, { view: "interaction" });
     const interaction = await state.json() as { target: unknown; actions: unknown[] };
     expect(interaction.actions).toEqual(expect.arrayContaining([
       expect.objectContaining({ kind: "confirm", modelSelection: "current" }),
@@ -5182,20 +5304,16 @@ describe("createStudioServer daemon lifecycle", () => {
     await seedBookOwner(bookId);
     const choice = { ownerId: "1", service: "openai", model: "deepseek-flash" };
     const setCreationLoopRunner = vi.fn<(runner: (workflowId: string, bookId: string) => Promise<unknown>) => void>();
-    const readEvents = vi.fn(async () => [
-      { type: "step.started", data: { stepId: "outline", executionModel: choice } },
-      { type: "step.failed", data: { stepId: "outline", error: "503 Service Unavailable" } },
-      { type: "workflow.resumed", data: { source: "automatic" } },
-    ]);
+    const readExecutionModel = vi.fn(async () => choice);
     const { createStudioServer } = await import("./server.js");
-    createStudioServer(cloneProjectConfig() as never, root, { tianwangRuntime: { setCreationLoopRunner, readEvents } as never });
+    createStudioServer(cloneProjectConfig() as never, root, { tianwangRuntime: { setCreationLoopRunner, readExecutionModel } as never });
     let observed: ReturnType<typeof executionModel>;
     creationLoopMocks.advance.mockImplementationOnce(async () => {
       observed = executionModel("1");
       return { status: "awaiting_review", currentStepId: "outline", steps: [] } as never;
     });
     await setCreationLoopRunner.mock.calls[0]![0](loopId, bookId);
-    expect(readEvents).toHaveBeenCalledExactlyOnceWith(loopId);
+    expect(readExecutionModel).toHaveBeenCalledExactlyOnceWith(loopId);
     expect(observed).toMatchObject({ service: choice.service, model: choice.model });
   });
 

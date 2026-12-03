@@ -331,18 +331,14 @@ it("propagates external execution through the canonical panel to the same locked
   const renderPanel = (running: boolean) => act(async () => root.render(<AgentInteractionPanel conversation={{ ...conversation, activity: { running, message: running ? "正在分析来源 · 123 字" : "已暂停", onStop: stop } }} />));
   await renderPanel(false); const input = host.querySelector('textarea')!;
   await renderPanel(true);
-  expect(host.querySelector('textarea')).toBe(input); expect(input.readOnly || input.disabled).toBe(true);
-  expect(host.querySelector<HTMLButtonElement>('[aria-label="添加"]')!.disabled).toBe(true);
-  const modelTrigger = host.querySelector<HTMLButtonElement>('[aria-label="当前模型"]')!;
-  expect(modelTrigger.disabled).toBe(false);
-  await act(async () => modelTrigger.click());
-  expect(host.querySelector<HTMLButtonElement>('[role="switch"]')!.disabled).toBe(false);
-  expect([...host.querySelectorAll<HTMLButtonElement>('[role="option"]')].every(option => option.disabled)).toBe(true);
-  await act(async () => modelTrigger.click());
-  await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-  expect(sendGeneralMessage).not.toHaveBeenCalled();
+  expect(host.querySelector('textarea')).toBe(input);
+  // Mid-flight steering unlocked: input remains editable while stop control is active.
+  expect(input.readOnly || input.disabled).toBe(false);
+  expect(host.querySelector<HTMLButtonElement>('[aria-label="停止生成"]')).not.toBeNull();
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="停止生成"]')!.click()); expect(stop).toHaveBeenCalledOnce();
-  await renderPanel(false); expect(host.querySelector('textarea')).toBe(input); expect(input.readOnly || input.disabled).toBe(false); expect(input.value).toBe("原草稿不丢失");
+  await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  expect(sendGeneralMessage).toHaveBeenCalledOnce();
+  await renderPanel(false); expect(host.querySelector('textarea')).toBe(input); expect(input.readOnly || input.disabled).toBe(false);
 });
 
 it("auto-submits the original entry once after restoring its full crew, fixed versions, one-time template, files and explicit model",async()=>{

@@ -9,7 +9,7 @@ import { ToolCallLoopGuard } from "../interaction/tool-call-loop-guard.js";
 import type { GeneralContextBudget } from "../interaction/general-context.js";
 import { generalExecutionMessages, generalHasArtifactDelivery, generalToolOutcome, generalUserActionFailure } from "../interaction/execution-outcome.js";
 import { continuedAssistantText, runtimeSystemUpdate } from "../runtime/transcript.js";
-import type { DurableRuntimeOptions } from "../runtime/durable-agent.js";
+import { preserveSystemMessages } from "@skoob/memory/context";
 import { createTurnContextAnchors, estimateInjectedTokens } from "../book-history-compression.js";
 
 export interface GeneralTurnContext {
@@ -27,8 +27,6 @@ export interface GeneralTurnContext {
   pendingDelivery?: () => Promise<string | undefined>;
 }
 export interface GeneralRuntimeConfig {
-  /** Native Pi execution with host-selected persistence and optional business extensions. */
-  durable?: DurableRuntimeOptions;
   actorId: string;
   sessionId: string;
   model: Model<Api>;
@@ -56,7 +54,7 @@ export interface GeneralRuntimeConfig {
   projectContext?: (messages: AgentMessage[], budget: GeneralContextBudget, signal?: AbortSignal, sourceMessages?: AgentMessage[]) => Promise<AgentMessage[]>;
 }
 
-/** Shared lifecycle; durable hosts select Harness, in-memory callers retain their existing backend. */
+/** General conversations run on the same native Agent as book and workflow sessions. */
 export async function runGeneralAgentSession(config: GeneralRuntimeConfig) {
   return runRuntimeSession(() => prepareGeneralAgentSession(config));
 }
@@ -70,6 +68,7 @@ export async function prepareGeneralAgentSession(config: GeneralRuntimeConfig): 
   let completedTurns = config.completedTurns ?? 0;
   let waiting: "waiting_user" | "waiting_external" | undefined;
   let actionFailed = false;
+  let policyViolation: GeneralAgentError | undefined;
   // Agent tasks run until the model finishes, waits for input, or the user cancels.
   // Only bounded internal operations (for example compaction) supply a turn budget.
   const maxTurns = turn.domain?.maxTurns ?? config.maxTurns;
@@ -120,14 +119,16 @@ export async function prepareGeneralAgentSession(config: GeneralRuntimeConfig): 
       const domain = turn.domain?.transformContext ? await turn.domain.transformContext(source, signal) : source;
       const projected = turn.transformContext ? await turn.transformContext(domain, signal) : domain;
       const transformed = config.transformContext ? await config.transformContext(projected, signal) : projected;
+      const nonSystemTransformed = transformed.filter(message => message.role !== "system");
+      const nonSystemSource = source.filter(message => message.role !== "system");
       anchors.setTurnContext(turn.turnContext);
-      const plan = anchors.plan(transformed);
-      const result = config.projectContext ? await config.projectContext(transformed, {
+      const plan = anchors.plan(nonSystemTransformed);
+      const result = config.projectContext ? await config.projectContext(nonSystemTransformed, {
         systemPrompt: systemPrompt(), tools: tools(), contextWindowTokens: config.model.contextWindow,
         reservedOutputTokens: config.maxOutputTokens ?? config.model.maxTokens,
         fixedInputTokens: estimateInjectedTokens(plan.injectedMessages),
-      }, signal, source) : transformed;
-      return plan.apply(result);
+      }, signal, nonSystemSource) : nonSystemTransformed;
+      return preserveSystemMessages(transformed, plan.apply(result));
     },
     beforeToolCall: async (context, signal) => {
       signal?.throwIfAborted();
@@ -136,9 +137,18 @@ export async function prepareGeneralAgentSession(config: GeneralRuntimeConfig): 
       if (!capability) return { block: true, reason: "CAPABILITY_UNAVAILABLE: 当前能力不可用" };
       const policy = decideToolPolicy({ actorId: config.actorId, toolName: capability.tool.name, effect: capability.effect,
         resources: await capability.resources?.(context.args) ?? [], authorizedEffects: await config.authorizedEffects() });
-      if (!policy.allowed) return { block: true, reason: policy.code };
+      if (!policy.allowed) {
+        policyViolation = new GeneralAgentError(policy.code, policy.code, 403);
+        return { block: true, terminate: true, reason: policy.code };
+      }
       try { await capability.preflight?.(context.args); }
-      catch (error) { return { block: true, reason: error instanceof GeneralAgentError ? `${error.code}: ${error.message}` : "当前权限或资源无法验证，请稍后重试" }; }
+      catch (error) {
+        if (error instanceof GeneralAgentError && (error.code === "FORBIDDEN_RESOURCE" || error.code === "NEEDS_AUTHORIZATION" || error.httpStatus === 403)) {
+          policyViolation = error;
+          return { block: true, terminate: true, reason: error.code };
+        }
+        return { block: true, reason: error instanceof GeneralAgentError ? `${error.code}: ${error.message}` : "当前权限或资源无法验证，请稍后重试" };
+      }
       return config.beforeToolCall?.(context, signal);
     },
     afterToolCall: async (context, signal) => {
@@ -172,7 +182,7 @@ export async function prepareGeneralAgentSession(config: GeneralRuntimeConfig): 
     },
   };
   return {
-    options, durable: config.durable,
+    options,
     input: config.input, signal: config.signal, onReady: config.onReady,
     onEvent: async (event, signal) => {
       await turn.domain?.onEvent?.(event, signal);
@@ -183,6 +193,7 @@ export async function prepareGeneralAgentSession(config: GeneralRuntimeConfig): 
       await config.onEvent?.(event, signal);
     },
     complete: agent => {
+    if (policyViolation) throw policyViolation;
     if (turn.domain?.complete) {
       const result = { ...turn.domain.complete(generalExecutionMessages(agent.state.messages), completedTurns), messages: agent.state.messages };
       const failure = generalUserActionFailure(agent.state.messages);

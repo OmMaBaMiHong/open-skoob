@@ -2,6 +2,8 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { normalizeContext, type TranscriptContext } from "@earendil-works/pi-ai";
 import { createGeneralContextTransform } from "../interaction/general-context.js";
 import type { GeneralContextCompaction } from "../interaction/general-context.js";
+import { withLlmCallScope } from "../../llm/call-log.js";
+import { withMechanicalThinkingPolicy } from "../../llm/thinking-policy.js";
 
 /**
  * 执行器上下文装配（治理 P3-1 统一组件）：委托执行器与联合审校共用的
@@ -27,10 +29,11 @@ export function createExecutorContextTransform(options: {
     initial: options.initialCompaction,
     summarySystemPrompt: options.summarySystemPrompt,
     summarize: async (summary, signal) => {
-      const answer = await (await options.stream(options.streamModel as never, normalizeContext({
-        systemPrompt: options.summarySystemPrompt,
-        messages: [{ role: "user", content: JSON.stringify(summary), timestamp: Date.now() }],
-      }), { signal })).result();
+      const answer = await withLlmCallScope({ node: "context.summary", stage: "context.summary" }, () =>
+        withMechanicalThinkingPolicy("context.summary", async () => (await options.stream(options.streamModel as never, normalizeContext({
+          systemPrompt: options.summarySystemPrompt,
+          messages: [{ role: "user", content: JSON.stringify(summary), timestamp: Date.now() }],
+        }), { signal })).result()));
       if (answer.stopReason !== "stop") throw new Error("CONTEXT_SUMMARY_INCOMPLETE");
       return answer.content
         .filter((part): part is { type: "text"; text: string } => part.type === "text")

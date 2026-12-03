@@ -1,3 +1,4 @@
+import type { ExportCategory } from "./deconstruction-export.js";
 import { readCurrentCharacterProfileForGraph } from "./agent-profile-read.js";
 import { withDeconstructionIndexPause } from "./deconstruction-index-pause.js";
 import { readWorkShareGraph, type WorkShareGraph } from "./work-share-graph.js";
@@ -6,7 +7,7 @@ import { requestThinkingOverride, withRequestThinkingOverride, parseRealmLadders
 import { readEntityDossier, type EntityDossier } from "./entity-dossier.js";
 import { novelSkillService } from "./novel-source-service.js";
 import { withCostContext, chapterFileName, type DeconstructionExecution, type DeconstructionExecutionOrigin } from "@skoob/core";
-import { createCostRun, finishCostRun, readDeconstructionExecution, listChapters } from "@skoob/core/db";
+import { createCostRun, finishCostRun, readDeconstructionExecution, listChapters, readBookCreationThinking } from "@skoob/core/db";
 import { createAnalysisCheckpointStore } from "./deconstruction-analysis-store.js";
 import { readDeconstructionState, assertDeconstructionRecordActive } from "@skoob/core/db";
 import { assertDeconstructionPublicationEditable } from "./deconstruction-access.js";
@@ -375,7 +376,8 @@ export interface StudioTianwangRuntime {
   listWorkflowIds(): Promise<ReadonlyArray<string>>;
   listRunnableWorkflowIds(): Promise<ReadonlyArray<string>>;
   classifyWorkflow(workflowId: string): Promise<StudioWorkflowClassification | undefined>;
-  readWorkflow(workflowId: string): Promise<WorkflowSnapshot>;
+  readWorkflow(workflowId: string, view?: "state"): Promise<WorkflowSnapshot>;
+  readExecutionModel: PgWorkflowEventStore["readExecutionModel"];
   readEvents(workflowId: string, after?: number): Promise<ReadonlyArray<PersistedWorkflowEvent>>;
   knowledgeGraphStatus(): TianwangKnowledgeGraphStatus;
   runNext(workflowId: string): Promise<WorkflowSnapshot>;
@@ -402,6 +404,7 @@ export interface StudioTianwangRuntime {
   readAssetPage(slug: string, kind: string, offset?: number): Promise<{
     readonly items: ReadonlyArray<AssetItem>; readonly total: number;
   }>;
+  readAssetExport(slug: string): Promise<readonly ExportCategory[]>;
   readEntityDossier(slug: string, entityId: string): Promise<EntityDossier | null>;
   /**
    * 补提炼境界天梯：天梯师上线前拆完的书，用已拆出的循环与头部角色跑一次天梯师。
@@ -604,16 +607,18 @@ export async function createStudioTianwangRuntime(
       return runnable;
     },
     async classifyWorkflow(workflowId) {
-      await eventStore.snapshot(workflowId);
-      const events = await eventStore.read(workflowId);
-      if (events.length === 0) return undefined;
-      return classify(events);
+      return (await inspectWorkflowFast(workflowId, true))?.classification;
     },
-    async readWorkflow(workflowId) {
+    async readWorkflow(workflowId, view) {
+      if (typeof eventStore.snapshot === "function") {
+        const snapshot = await eventStore.snapshot(workflowId, { backfill: false, view });
+        if (snapshot) return snapshot;
+      }
       const events = await eventStore.read(workflowId);
       if (events.length === 0) throw new Error(`Workflow ${workflowId} not found.`);
       return projectWorkflow(events);
     },
+    readExecutionModel: workflowId => eventStore.readExecutionModel(workflowId),
     readEvents: (workflowId, after = 0) => eventStore.read(workflowId, after),
     knowledgeGraphStatus: () => knowledgeGraph.status,
     async runNext(workflowId) {
@@ -856,6 +861,25 @@ export async function createStudioTianwangRuntime(
     async readAssetPage(slug, kind, offset = 0) {
       if (!options.getGraph) return { items: [], total: 0 };
       return readAssetPage(await options.getGraph(), await contributionGraphId(slug), kind, offset, 50, kind === "chapters" ? await readChapterCatalog(slug) : undefined);
+    },
+    async readAssetExport(slug) {
+      if (!options.getGraph) return [];
+      const [graph, graphId, catalog] = await Promise.all([
+        options.getGraph(), contributionGraphId(slug), readChapterCatalog(slug),
+      ]);
+      const categories = await listAssetCategories(graph, graphId, catalog?.length);
+      return Promise.all(categories.filter(category => category.count > 0).map(async category => {
+        const items: AssetItem[] = [];
+        let remaining = category.count;
+        do {
+          const page = await readAssetPage(graph, graphId, category.kind, items.length, remaining, catalog, "analyzed");
+          if (!page.items.length) break;
+          for (const item of page.items) items.push(item);
+          remaining = page.total - items.length;
+        } while (remaining > 0);
+        return { kind: category.kind, label: category.label, items,
+          ...(category.kind === "chapters" && catalog?.length ? { sourceChapterCount: catalog.length } : {}) };
+      }));
     },
     async readEntityDossier(slug, entityId) {
       if (!options.getGraph) return null;
@@ -1194,23 +1218,55 @@ export async function createStudioTianwangRuntime(
     return batches;
   }
 
+  async function inspectWorkflowFast(
+    workflowId: string,
+    backfill: boolean,
+  ): Promise<{ snapshot: WorkflowSnapshot; classification: StudioWorkflowClassification | undefined; resumes: number } | null> {
+    if (
+      typeof eventStore.snapshot === "function"
+      && typeof eventStore.planMetadata === "function"
+      && typeof eventStore.stepPlan === "function"
+      && typeof eventStore.automaticResumeCount === "function"
+    ) {
+      const snapshot = await eventStore.snapshot(workflowId, { backfill, view: "state" });
+      if (!snapshot) return null;
+      const planMeta = await eventStore.planMetadata(workflowId, { backfill });
+      const firstId = planMeta?.steps[0]?.id;
+      const firstStep = firstId ? await eventStore.stepPlan(workflowId, firstId, { backfill }) : null;
+      if (planMeta && firstStep) {
+        const resumes = await eventStore.automaticResumeCount(workflowId, { backfill });
+        return {
+          snapshot,
+          classification: classifyFromMetadata(planMeta, firstStep.input, snapshot.status, resumes),
+          resumes,
+        };
+      }
+    }
+    const events = await eventStore.read(workflowId);
+    if (!events.length) return null;
+    const resumes = countConsecutiveResumes(events);
+    return {
+      snapshot: projectWorkflow(events),
+      classification: classify(events),
+      resumes,
+    };
+  }
+
   async function classifyRunnableWorkflow(workflowId: string): Promise<StudioWorkflowClassification | undefined> {
     if (activeHarnesses.has(workflowId)) return undefined;
     // Read only: old due/NULL-cache records must not be migrated or rescheduled by polling.
-    const events = await eventStore.read(workflowId);
-    if (!events.length || activeHarnesses.has(workflowId)) return undefined;
-    const classification = classify(events);
+    const inspected = await inspectWorkflowFast(workflowId, false);
+    if (!inspected || activeHarnesses.has(workflowId)) return undefined;
     // Failed work resumes only for a transient error within the automatic retry limit.
-    return classification && isWorkflowAutomaticallyRunnable(projectWorkflow(events), countConsecutiveResumes(events))
-      ? classification : undefined;
+    return inspected.classification && isWorkflowAutomaticallyRunnable(inspected.snapshot, inspected.resumes)
+      ? inspected.classification : undefined;
   }
 
   async function createHarness(workflowId: string): Promise<WorkflowHarness> {
-    const events = await eventStore.read(workflowId);
-    if (events.length === 0) throw new Error(`Workflow ${workflowId} not found.`);
-    const classification = classify(events);
+    const inspected = await inspectWorkflowFast(workflowId, true);
+    if (!inspected) throw new Error(`Workflow ${workflowId} not found.`);
+    const classification = inspected.classification;
     if (!classification) throw new Error(`Workflow ${workflowId} is not owned by the Tianwang runtime.`);
-    const plan = readWorkflowPlan(events);
     const create = async () => {
       const executors = classification.kind === "creation-loop"
         ? await creationLoopExecutors(classification.bookId)
@@ -1671,7 +1727,7 @@ export async function createStudioTianwangRuntime(
       // creationLoopRunner（server 注册）。这里不再装另一套写手。
       chapter_plan: chapterStepsRunInCreationFlow,
       chapter_write: chapterStepsRunInCreationFlow,
-    });
+    }, undefined, readBookCreationThinking);
   }
 
   async function defaultFoundationPort(config: ProjectConfig, client: ReturnType<typeof createLLMClient>) {
@@ -1743,8 +1799,18 @@ export async function createStudioTianwangRuntime(
   }
 
   async function readTianwangIndexGraph(workflowId: string): Promise<TianwangIndexGraph> {
-    const plan = readWorkflowPlan(await eventStore.read(workflowId));
-    const bookDir = requiredString(plan.steps[0]?.input.bookDir, "Tianwang index bookDir");
+    let firstInput: Readonly<Record<string, unknown>> | undefined;
+    if (typeof eventStore.planMetadata === "function" && typeof eventStore.stepPlan === "function") {
+      const meta = await eventStore.planMetadata(workflowId);
+      if (meta?.steps[0]) {
+        firstInput = (await eventStore.stepPlan(workflowId, meta.steps[0].id))?.input;
+      }
+    }
+    if (!firstInput) {
+      const plan = readWorkflowPlan(await eventStore.read(workflowId));
+      firstInput = plan.steps[0]?.input;
+    }
+    const bookDir = requiredString(firstInput?.bookDir, "Tianwang index bookDir");
     const index = TianwangNovelIndexSchema.parse(await new TianwangNovelIndexStore(bookDir).load());
     const branches = flattenTianwangIndexBranches(index);
     const nodes = new Map<TianwangIndexGraph["nodes"][number]["id"], TianwangIndexGraph["nodes"][number]>();
@@ -1842,24 +1908,32 @@ function unavailableKnowledgeGraph(
   };
 }
 
-function classify(events: ReadonlyArray<PersistedWorkflowEvent>): StudioWorkflowClassification | undefined {
-  const plan = readWorkflowPlan(events);
-  const snapshot = projectWorkflow(events);
-  const firstInput = plan.steps[0]?.input;
+function classifyFromMetadata(
+  plan: { readonly mode: string; readonly steps: ReadonlyArray<{ readonly type: string }> },
+  firstInput: Readonly<Record<string, unknown>> | undefined,
+  status: WorkflowSnapshot["status"],
+  consecutiveResumes: number,
+): StudioWorkflowClassification | undefined {
   if (!firstInput) return undefined;
   if (plan.mode === "index" && plan.steps.some((step) => step.type === "tianwang-index-build")) {
-    return { supported: true, kind: "novel-index", bookId: requiredString(firstInput.bookId, "Novel index bookId"), status: snapshot.status, consecutiveResumes: countConsecutiveResumes(events) };
+    return { supported: true, kind: "novel-index", bookId: requiredString(firstInput.bookId, "Novel index bookId"), status, consecutiveResumes };
   }
   if (plan.mode === "deconstruct" && plan.steps.some((step) => (
     step.type === "tianwang-publish-novel-skill" || step.type === "tianwang-long-expand-deconstruction"
   ))) {
     const source = requiredRecord(firstInput.source, "Tianwang source");
-    return { supported: true, kind: "deconstruction", bookId: requiredString(source.sourceBookId, "sourceBookId"), status: snapshot.status, consecutiveResumes: countConsecutiveResumes(events) };
+    return { supported: true, kind: "deconstruction", bookId: requiredString(source.sourceBookId, "sourceBookId"), status, consecutiveResumes };
   }
   if (plan.mode === "write" && (plan.steps[0]?.type === "intent" || plan.steps[0]?.type === "worldview") && plan.steps.some((step) => step.type === "chapter_write")) {
-    return { supported: true, kind: "creation-loop", bookId: requiredString(firstInput.bookId, "bookId"), status: snapshot.status, consecutiveResumes: countConsecutiveResumes(events) };
+    return { supported: true, kind: "creation-loop", bookId: requiredString(firstInput.bookId, "bookId"), status, consecutiveResumes };
   }
   return undefined;
+}
+
+function classify(events: ReadonlyArray<PersistedWorkflowEvent>): StudioWorkflowClassification | undefined {
+  const plan = readWorkflowPlan(events);
+  const snapshot = projectWorkflow(events);
+  return classifyFromMetadata(plan, plan.steps[0]?.input, snapshot.status, countConsecutiveResumes(events));
 }
 
 function creationReviewContext(execution: CreationLoopStepExecution): string | undefined {

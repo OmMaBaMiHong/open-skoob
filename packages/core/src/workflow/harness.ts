@@ -1,6 +1,8 @@
+import { recordsExecutionModel, type WorkflowExecutionModel } from "./execution-model.js";
 import { withLlmCallScope } from "../llm/call-log.js";
 import { createHash, randomUUID } from "node:crypto";
 import { WorkflowVersionConflictError } from "./event-store-shared.js";
+import { WorkflowStepPrerequisite } from "./contracts.js";
 import type {
   ArtifactRef,
   PersistedWorkflowEvent,
@@ -15,8 +17,8 @@ import type {
   WorkflowArtifactWriter,
 } from "./contracts.js";
 import type { ArtifactStore } from "./artifact-store.js";
-import type { PgWorkflowEventStore } from "./pg-event-store.js";
-import { projectWorkflow, readWorkflowPlan } from "./projection.js";
+import type { PgWorkflowEventStore, WorkflowSnapshotOptions } from "./pg-event-store.js";
+import { readWorkflowPlan } from "./projection.js";
 import { normalizeWorkflowUsage } from "./usage.js";
 import { createWorkflowLeaseHeartbeat } from "./lease-heartbeat.js";
 
@@ -28,7 +30,7 @@ export interface WorkflowHarnessOptions {
   readonly leaseMs?: number;
   readonly heartbeatMs?: number;
   readonly now?: () => Date;
-  readonly readExecutionModel?: () => { readonly ownerId: string; readonly service: string; readonly model: string } | undefined;
+  readonly readExecutionModel?: () => WorkflowExecutionModel | undefined;
 }
 
 /**
@@ -39,9 +41,13 @@ export interface WorkflowHarnessOptions {
  * 而不是等 lease/duration 超时。不传时行为与旧签名完全一致。
  */
 export interface WorkflowRunOptions {
+  /** Only the current and just-executed step, for advancement consumers. */
+  readonly progressOnly?: boolean;
   readonly signal?: AbortSignal;
-  readonly onSnapshot?: (snapshot: WorkflowSnapshot) => void | Promise<void>;
+  readonly onSnapshot?: (snapshot: WorkflowSnapshot, transition?: "started") => void | Promise<void>;
 }
+
+type HarnessRunOptions = WorkflowRunOptions & { readonly onConfirmed?: (step: WorkflowSnapshot["steps"][number]) => void };
 
 export class WorkflowHarness {
   private readonly eventStore: PgWorkflowEventStore;
@@ -77,20 +83,28 @@ export class WorkflowHarness {
 
   async start(plan: WorkflowPlan): Promise<WorkflowSnapshot> {
     validatePlan(plan, this.executors);
-    await this.eventStore.append(plan.id, 0, [{
+    await this.appendAtVersion(plan.id, 0, [{
       type: "workflow.created",
       data: { plan: serializablePlan(plan) },
     }]);
     return await this.status(plan.id);
   }
 
-  async status(workflowId: string): Promise<WorkflowSnapshot> {
-    const snapshot = await this.eventStore.snapshot(workflowId);
+  stepSnapshot(workflowId: string, stepId: string) {
+    return this.eventStore.stepSnapshot(workflowId, stepId);
+  }
+
+  unprojectedMaterialIds(workflowId: string, projected: Readonly<Record<string, string>>) {
+    return this.eventStore.confirmedMaterialIds(workflowId, undefined, projected);
+  }
+
+  async status(workflowId: string, options?: WorkflowSnapshotOptions): Promise<WorkflowSnapshot> {
+    const snapshot = await this.eventStore.snapshot(workflowId, options);
     if (!snapshot) throw new Error(`Workflow ${workflowId} not found.`);
     return snapshot;
   }
 
-  async runNext(workflowId: string, options?: WorkflowRunOptions): Promise<WorkflowSnapshot> {
+  async runNext(workflowId: string, options?: HarnessRunOptions): Promise<WorkflowSnapshot> {
     options?.signal?.throwIfAborted();
     // 同一实例重复进入不能重取后又释放原调用的租约。同步占位也覆盖 claim 的等待窗口。
     if (this.advancing.has(workflowId)) throw new WorkflowBusyError(`Workflow ${workflowId} already has an active step.`);
@@ -107,23 +121,40 @@ export class WorkflowHarness {
     }
   }
 
-  private async runClaimed(workflowId: string, claimedAt: number, options?: WorkflowRunOptions): Promise<WorkflowSnapshot> {
-    let events = await this.eventStore.read(workflowId);
-    let snapshot = projectWorkflow(events);
-    if (
-      snapshot.status === "succeeded"
-      || snapshot.status === "cancelled"
-    ) return snapshot;
-    if (snapshot.status === "paused" || snapshot.status === "awaiting_review") {
-      throw new Error(`Workflow ${workflowId} is ${snapshot.status}; it cannot run the next step.`);
+  private async nextExecution(workflowId: string) {
+    if (typeof this.eventStore.nextExecution === "function") return this.eventStore.nextExecution(workflowId);
+    const snapshot = await this.status(workflowId, { view: "state" });
+    const plan = readWorkflowPlan(await this.eventStore.read(workflowId));
+    const next = snapshot.steps.find(step => step.status !== "confirmed" && step.status !== "cancelled");
+    const step = next && plan.steps.find(candidate => candidate.id === next.id);
+    return { status: snapshot.status, version: snapshot.version,
+      step: step && next ? { ...step, status: next.status, attempt: next.attempt, isLast: plan.steps.at(-1)?.id === step.id } : null };
+  }
+
+  private async runClaimed(workflowId: string, claimedAt: number, options?: HarnessRunOptions): Promise<WorkflowSnapshot> {
+    const { status, version, step } = await this.nextExecution(workflowId);
+    const readResult = () => this.status(workflowId, options?.progressOnly ? { view: "progress", targetStepId: step?.id } : undefined);
+    const readConfirmedResult = async () => {
+      const result = await readResult();
+      if (options?.onConfirmed) {
+        const confirmed = result.steps.find(row => row.id === step?.id && row.status === "confirmed");
+        if (confirmed) options.onConfirmed(confirmed);
+      }
+      return result;
+    };
+    if (status === "succeeded" || status === "cancelled") return readResult();
+    if (status === "paused" || status === "awaiting_review") {
+      throw new Error(`Workflow ${workflowId} is ${status}; it cannot run the next step.`);
     }
     if (this.active.has(workflowId)) throw new WorkflowBusyError(`Workflow ${workflowId} already has an active step.`);
 
-    const plan = readWorkflowPlan(events);
-    const step = nextStep(plan.steps, snapshot);
     if (!step) {
-      await this.append(workflowId, [{ type: "workflow.succeeded", data: {} }]);
-      return await this.status(workflowId);
+      await this.appendAtVersion(workflowId, version, [{ type: "workflow.succeeded", data: {} }]);
+      return readResult();
+    }
+    if (step.status === "awaiting_review") {
+      await this.appendAtVersion(workflowId, version, [{ type: "step.awaiting-review", data: { stepId: step.id } }]);
+      return readResult();
     }
     const executor = this.executor(step);
     const fingerprint = executor.fingerprint(step.input);
@@ -131,26 +162,27 @@ export class WorkflowHarness {
       throw new Error(`Executor ${step.type}@${step.version} returned a non-SHA-256 fingerprint.`);
     }
 
-    const attempt = (snapshot.steps.find((candidate) => candidate.id === step.id)?.attempt ?? 0) + 1;
-    const reusable = reusableOutput(events, step.id, fingerprint);
+    const attempt = step.attempt + 1;
+    const stepEvents = typeof this.eventStore.readStepEvents === "function"
+      ? await this.eventStore.readStepEvents(workflowId, step.id)
+      : (await this.eventStore.read(workflowId)).filter(event => event.data.stepId === step.id);
+    const reusable = reusableOutput(stepEvents, step.id, fingerprint);
     if (reusable && await this.verifyArtifacts(workflowId, step.id, reusable.artifacts)) {
-      await this.finishReusedStep(workflowId, plan, step);
-      return await this.status(workflowId);
+      await this.finishReusedStep(workflowId, step, version);
+      return readConfirmedResult();
     }
 
     const starting: WorkflowEventInput[] = [];
-    const executionModel = this.readExecutionModel?.();
-    if (snapshot.status === "queued") starting.push({ type: "workflow.started", data: {} });
+    if (status === "queued") starting.push({ type: "workflow.started", data: {} });
     starting.push({
       type: "step.started",
       data: {
         stepId: step.id,
         attempt,
         fingerprint,
-        ...(executionModel ? { executionModel } : {}),
       },
     });
-    await this.append(workflowId, starting);
+    await this.appendAtVersion(workflowId, version, starting);
 
     const controller = new AbortController();
     this.active.set(workflowId, controller);
@@ -171,12 +203,13 @@ export class WorkflowHarness {
       onLost: cause => controller.abort(new Error(`Workflow ${workflowId} lost its execution lease.`, { cause })),
     });
     try {
-      await options?.onSnapshot?.(await this.status(workflowId));
+      await options?.onSnapshot?.(await readResult(), "started");
       // 调用日志标签：本步内所有模型调用自动归到该工作流/步骤。
       const result = await withLlmCallScope({ workflowId, step: step.type, stepId: step.id, attempt, ...bookScope(step.input) }, () => executor.execute({
         workflowId,
         stepId: step.id,
         attempt,
+        previousStepEvents: stepEvents,
         signal: controller.signal,
         artifacts: retryArtifactWriter(this.artifactStore, attempt),
         requestId: `${workflowId}:${step.id}:${attempt}`,
@@ -184,9 +217,14 @@ export class WorkflowHarness {
         assertActive: async () => {
           controller.signal.throwIfAborted();
           if (!await this.eventStore.holdsLease(workflowId, this.ownerId)) throw new Error(`Workflow ${workflowId} lost its execution lease.`);
-          const current = await this.status(workflowId);
-          const activeStep = current.steps.find((candidate) => candidate.id === step.id);
-          if (current.status !== "running" || activeStep?.status !== "running" || activeStep.attempt !== attempt) {
+          const active = typeof this.eventStore.isStepActive === "function"
+            ? await this.eventStore.isStepActive(workflowId, step.id, attempt)
+            : await (async () => {
+                const current = await this.status(workflowId, { view: "interaction" });
+                const activeStep = current.steps.find((candidate) => candidate.id === step.id);
+                return current.status === "running" && activeStep?.status === "running" && activeStep.attempt === attempt;
+              })();
+          if (!active) {
             throw new Error(`Workflow ${workflowId} step ${step.id} attempt ${attempt} is no longer active.`);
           }
           controller.signal.throwIfAborted();
@@ -199,24 +237,56 @@ export class WorkflowHarness {
       if (!await this.eventStore.holdsLease(workflowId, this.ownerId)) {
         throw new Error(`Workflow ${workflowId} lost its execution lease.`);
       }
-      const afterRun = await this.status(workflowId);
-      if (afterRun.status === "cancelled" || afterRun.status === "paused") return afterRun;
+      const afterRun = await this.status(workflowId, { view: "interaction" });
+      if (afterRun.status === "cancelled" || afterRun.status === "paused") return readResult();
       const continuation = result.continuation
-        ? validateContinuation(plan, snapshot, step, result.continuation, this.executors) ?? undefined
+        ? await this.validateContinuation(workflowId, step, result.continuation) ?? undefined
         : undefined;
       const usage = normalizeWorkflowUsage(result.usage);
-      await this.finishStep(workflowId, plan, step, result.artifacts, result.output, usage, continuation);
-      return await this.status(workflowId);
+      try {
+        await this.finishStep(workflowId, step, result.artifacts, result.output, usage, afterRun.version, continuation);
+      } catch (conflict) {
+        if (conflict instanceof WorkflowVersionConflictError) {
+          const latest = await this.status(workflowId, { view: "interaction" });
+          if (latest.status === "cancelled" || latest.status === "paused") return readResult();
+          await this.finishStep(workflowId, step, result.artifacts, result.output, usage, latest.version, continuation);
+        } else {
+          throw conflict;
+        }
+      }
+      return await readConfirmedResult();
     } catch (error) {
-      const current = await this.status(workflowId);
+      const current = await this.status(workflowId, { view: "interaction" });
       if (current.status === "cancelled" || current.status === "paused") {
-        return current;
+        return readResult();
       }
       if (!await this.eventStore.holdsLease(workflowId, this.ownerId)) throw error;
-      await this.append(workflowId, [{
-        type: "step.failed",
-        data: { stepId: step.id, attempt, fingerprint, error: errorMessage(error) },
-      }]);
+      if (error instanceof WorkflowStepPrerequisite) {
+        controller.signal.throwIfAborted();
+        await this.appendAtVersion(workflowId, current.version, [
+          { type: "workflow.paused", data: { stepId: step.id } },
+          { type: "step.rejected", data: { ...error.details, stepId: error.stepId } },
+          { type: "workflow.resumed", data: { source: "automatic", resetStepIds: [error.stepId, step.id] } },
+        ]);
+        return readResult();
+      }
+      try {
+        await this.appendAtVersion(workflowId, current.version, [{
+          type: "step.failed",
+          data: { stepId: step.id, attempt, fingerprint, error: errorMessage(error) },
+        }]);
+      } catch (conflict) {
+        if (conflict instanceof WorkflowVersionConflictError) {
+          const latest = await this.status(workflowId, { view: "interaction" });
+          if (latest.status === "cancelled" || latest.status === "paused") return readResult();
+          await this.appendAtVersion(workflowId, latest.version, [{
+            type: "step.failed",
+            data: { stepId: step.id, attempt, fingerprint, error: errorMessage(error) },
+          }]);
+        } else {
+          throw conflict;
+        }
+      }
       throw error;
     } finally {
       heartbeat.stop();
@@ -225,36 +295,59 @@ export class WorkflowHarness {
     }
   }
 
-  async pause(workflowId: string): Promise<WorkflowSnapshot> {
-    const snapshot = await this.status(workflowId);
-    if (snapshot.status === "succeeded" || snapshot.status === "cancelled") return snapshot;
-    if (snapshot.status !== "paused") {
-      await this.append(workflowId, [{ type: "workflow.paused", data: {} }]);
+  async pause(workflowId: string, resultView?: WorkflowSnapshotOptions): Promise<WorkflowSnapshot> {
+    const { status, version } = await this.status(workflowId, { view: "interaction" });
+    if (status !== "succeeded" && status !== "cancelled" && status !== "paused") {
+      try {
+        await this.appendAtVersion(workflowId, version, [{ type: "workflow.paused", data: {} }]);
+      } catch (conflict) {
+        if (conflict instanceof WorkflowVersionConflictError) {
+          const latest = await this.status(workflowId, { view: "interaction" });
+          if (latest.status !== "succeeded" && latest.status !== "cancelled" && latest.status !== "paused") {
+            await this.appendAtVersion(workflowId, latest.version, [{ type: "workflow.paused", data: {} }]);
+          }
+        } else {
+          throw conflict;
+        }
+      }
       this.active.get(workflowId)?.abort(new Error(`Workflow ${workflowId} paused.`));
     }
-    return await this.status(workflowId);
+    return await this.status(workflowId, resultView);
   }
 
   async bindExecutionHost(workflowId: string): Promise<void> {
     if (!await this.eventStore.bindExecutionHost(workflowId)) throw new WorkflowBusyError(`Workflow ${workflowId} is leased by another worker.`);
   }
 
-  async resume(workflowId: string, options?: { background?: boolean; source?: "user" | "automatic"; pendingEffectsStepId?: string }): Promise<WorkflowSnapshot> {
-    const snapshot = await this.status(workflowId);
+  async insertAndRun(workflowId: string, expectedVersion: number, continuation: WorkflowStepContinuation): Promise<WorkflowSnapshot> {
+    await this.bindExecutionHost(workflowId);
+    validatePlan({ id: workflowId, mode: (await this.status(workflowId, { view: "interaction" })).mode, steps: continuation.steps }, this.executors);
+    await this.appendAtVersion(workflowId, expectedVersion, [
+      stepsInsertedEvent(continuation),
+      { type: "workflow.resumed", data: { source: "user", insertedStepId: continuation.steps[0]!.id } },
+    ], { currentHostOnly: true });
+    return this.status(workflowId);
+  }
+
+  async resume(workflowId: string, options?: { background?: boolean; source?: "user" | "automatic"; pendingEffectsStepId?: string; resultView?: WorkflowSnapshotOptions; resetStepIds?: ReadonlyArray<string> }): Promise<WorkflowSnapshot> {
+    const snapshot = await this.status(workflowId, { view: "interaction" });
     if (snapshot.status !== "paused" && snapshot.status !== "failed") {
       throw new Error(`Workflow ${workflowId} is ${snapshot.status}; only paused or failed workflows can resume.`);
     }
     if (!options?.background) await this.bindExecutionHost(workflowId);
-    const data = { source: options?.source ?? "automatic", ...(options?.pendingEffectsStepId ? { pendingEffectsStepId: options.pendingEffectsStepId } : {}) };
+    const data = { source: options?.source ?? "automatic",
+      ...(options?.pendingEffectsStepId ? { pendingEffectsStepId: options.pendingEffectsStepId } : {}),
+      ...(options?.resetStepIds ? { resetStepIds: options.resetStepIds } : {}) };
     await this.append(workflowId, [{ type: "workflow.resumed", data }], { currentHostOnly: options?.background });
-    return await this.status(workflowId);
+    return await this.status(workflowId, options?.resultView);
   }
 
   async cancel(workflowId: string): Promise<WorkflowSnapshot> {
-    const snapshot = await this.status(workflowId);
-    if (snapshot.status === "succeeded" || snapshot.status === "cancelled") return snapshot;
-    await this.append(workflowId, [{ type: "workflow.cancelled", data: {} }]);
-    this.active.get(workflowId)?.abort(new Error(`Workflow ${workflowId} cancelled.`));
+    const { status } = await this.status(workflowId, { view: "interaction" });
+    if (status !== "succeeded" && status !== "cancelled") {
+      await this.append(workflowId, [{ type: "workflow.cancelled", data: {} }]);
+      this.active.get(workflowId)?.abort(new Error(`Workflow ${workflowId} cancelled.`));
+    }
     return await this.status(workflowId);
   }
 
@@ -262,39 +355,35 @@ export class WorkflowHarness {
     workflowId: string,
     stepId: string,
     review: WorkflowReview,
+    options?: { pauseAfterConfirm?: boolean; resultView?: WorkflowSnapshotOptions },
   ): Promise<WorkflowSnapshot> {
     // 驳回只有一种实现：rejectStep（待确认、已确认、已打回、失败、作废的都能重做）。
-    if (review.decision === "reject") return this.rejectStep(workflowId, stepId, review.feedback ?? "");
-    const events = await this.eventStore.read(workflowId);
-    const snapshot = projectWorkflow(events);
+    if (review.decision === "reject") return this.rejectStep(workflowId, stepId, review.feedback ?? "", { resultView: options?.resultView });
+    const snapshot = await this.status(workflowId, { view: "interaction" });
     if (snapshot.status !== "awaiting_review" || snapshot.currentStepId !== stepId) {
       throw new Error(`Workflow ${workflowId} step ${stepId} 不在待确认状态，不能确认。`);
     }
-    const plan = readWorkflowPlan(events);
-    const step = plan.steps.find((candidate) => candidate.id === stepId)!;
+    const lastId = typeof this.eventStore.lastStepId === "function"
+      ? await this.eventStore.lastStepId(workflowId) : (await this.status(workflowId, { view: "state" })).steps.at(-1)?.id;
     await this.bindExecutionHost(workflowId);
     const inputs: WorkflowEventInput[] = [{ type: "step.confirmed", data: { stepId } }];
-    if (isLastStep(plan, step)) inputs.push({ type: "workflow.succeeded", data: {} });
-    await this.append(workflowId, inputs);
-    return await this.status(workflowId);
+    if (options?.pauseAfterConfirm) inputs.push({ type: "workflow.paused", data: {} });
+    else if (stepId === lastId) inputs.push({ type: "workflow.succeeded", data: {} });
+    await this.appendAtVersion(workflowId, snapshot.version, inputs);
+    return await this.status(workflowId, options?.resultView);
   }
 
   async revise(workflowId: string, stepId: string, sourceDigest: string): Promise<WorkflowSnapshot> {
     if (!/^[a-f0-9]{64}$/i.test(sourceDigest)) {
       throw new Error("Workflow revision sourceDigest must be a SHA-256 digest.");
     }
-    const events = await this.eventStore.read(workflowId);
-    const snapshot = projectWorkflow(events);
-    const plan = readWorkflowPlan(events);
-    const index = plan.steps.findIndex((step) => step.id === stepId);
+    const snapshot = await this.status(workflowId, { view: "state" });
+    const index = snapshot.steps.findIndex((step) => step.id === stepId);
     if (index < 0) throw new Error(`Workflow ${workflowId} has no step ${stepId}.`);
     if (snapshot.steps[index]?.status !== "confirmed") {
       throw new Error(`Workflow ${workflowId} step ${stepId} must be confirmed before revision.`);
     }
-    const staleSteps = plan.steps.slice(index + 1).filter((step) => {
-      const status = snapshot.steps.find((candidate) => candidate.id === step.id)?.status;
-      return status !== "cancelled";
-    });
+    const staleSteps = snapshot.steps.slice(index + 1).filter(step => step.status !== "cancelled");
     const inputs: WorkflowEventInput[] = [{
       type: "step.revised",
       data: { stepId, sourceDigest },
@@ -316,16 +405,16 @@ export class WorkflowHarness {
     workflowId: string,
     stepId: string,
     feedback: string,
-    options: { readonly staleDownstream?: boolean; readonly resumeAtVersion?: number; readonly restartFailedAtVersion?: number } = {},
+    options: { readonly staleDownstream?: boolean; readonly staleStepIds?: ReadonlyArray<string>; readonly resumeAtVersion?: number; readonly restartFailedAtVersion?: number; readonly resultView?: WorkflowSnapshotOptions } = {},
   ): Promise<WorkflowSnapshot> {
-    const events = await this.eventStore.read(workflowId);
-    const snapshot = projectWorkflow(events);
+    const includeDownstream = Boolean(options.staleDownstream || options.staleStepIds?.length);
+    const snapshot = await this.status(workflowId, includeDownstream
+      ? { view: "state" } : { view: "interaction", targetStepId: stepId });
     const restartFailed = options.restartFailedAtVersion !== undefined;
-    if (restartFailed && (snapshot.version !== options.restartFailedAtVersion || snapshot.status !== "failed" || snapshot.currentStepId !== stepId)) return snapshot;
+    if (restartFailed && (snapshot.version !== options.restartFailedAtVersion || snapshot.status !== "failed" || snapshot.currentStepId !== stepId)) return this.status(workflowId, options.resultView);
     if (options.resumeAtVersion !== undefined &&
-        (snapshot.version !== options.resumeAtVersion || snapshot.status !== "awaiting_review")) return snapshot;
-    const plan = readWorkflowPlan(events);
-    const index = plan.steps.findIndex((step) => step.id === stepId);
+        (snapshot.version !== options.resumeAtVersion || snapshot.status !== "awaiting_review")) return this.status(workflowId, options.resultView);
+    const index = snapshot.steps.findIndex((step) => step.id === stepId);
     if (index < 0) throw new Error(`Workflow ${workflowId} has no step ${stepId}.`);
     const status = snapshot.steps[index]?.status;
     // 待确认的产出也能直接带意见重新生成（作者看完不满意就改，不用先确认再打回）。
@@ -339,10 +428,10 @@ export class WorkflowHarness {
     await this.bindExecutionHost(workflowId);
     // A retry creates a new generation without replacing the author's earlier instructions.
     const inputs: WorkflowEventInput[] = [{ type: "step.rejected", data: restartFailed ? { stepId } : { stepId, feedback } }];
-    if (options.staleDownstream) {
-      for (const step of plan.steps.slice(index + 1)) {
-        const downstream = snapshot.steps.find((candidate) => candidate.id === step.id)?.status;
-        if (downstream && downstream !== "pending" && downstream !== "cancelled" && downstream !== "stale") {
+    if (includeDownstream) {
+      for (const step of snapshot.steps.slice(index + 1)) {
+        if (!options.staleDownstream && !options.staleStepIds?.includes(step.id)) continue;
+        if (step.status !== "pending" && step.status !== "cancelled" && step.status !== "stale") {
           inputs.push({ type: "step.stale", data: { stepId: step.id } });
         }
       }
@@ -350,14 +439,15 @@ export class WorkflowHarness {
     const resumeVersion = options.restartFailedAtVersion ?? options.resumeAtVersion;
     if (resumeVersion === undefined) await this.append(workflowId, inputs);
     else {
-      inputs.push({ type: "workflow.resumed", data: { source: restartFailed ? "user" : "automatic" } });
+      inputs.push({ type: "workflow.resumed", data: { source: restartFailed ? "user" : "automatic",
+        ...(options.staleStepIds ? { resetStepIds: [stepId,...options.staleStepIds] } : {}) } });
       try {
-        await this.eventStore.append(workflowId, resumeVersion, inputs, { currentHostOnly: true });
+        await this.appendAtVersion(workflowId, resumeVersion, inputs, { currentHostOnly: true });
       } catch (error) {
         if (!restartFailed || !(error instanceof WorkflowVersionConflictError)) throw error;
       }
     }
-    return await this.status(workflowId);
+    return await this.status(workflowId, options.resultView);
   }
 
   private executor(step: WorkflowStepPlan): WorkflowStepExecutor {
@@ -371,7 +461,18 @@ export class WorkflowHarness {
     events: ReadonlyArray<WorkflowEventInput>,
     options?: { currentHostOnly?: boolean },
   ): Promise<void> {
-    await this.eventStore.append(workflowId, await this.eventStore.version(workflowId), events, options);
+    await this.appendAtVersion(workflowId, await this.eventStore.version(workflowId), events, options);
+  }
+
+  private async appendAtVersion(
+    workflowId: string, version: number, events: ReadonlyArray<WorkflowEventInput>,
+    options?: { currentHostOnly?: boolean },
+  ): Promise<void> {
+    const executionModel = this.readExecutionModel?.();
+    const captured = executionModel ? events.map(event => recordsExecutionModel(event)
+      ? { ...event, data: { ...event.data, executionModel } }
+      : event) : events;
+    await this.eventStore.append(workflowId, version, captured, options);
   }
 
   /**
@@ -393,13 +494,21 @@ export class WorkflowHarness {
     return override(workflowId).catch(() => false);
   }
 
+  private async validateContinuation(workflowId: string, step: WorkflowStepPlan, continuation: WorkflowStepContinuation) {
+    const ids = [step.id, continuation.beforeStepId, ...continuation.steps.map(candidate => candidate.id)];
+    const rows = typeof this.eventStore.continuationSteps === "function"
+      ? await this.eventStore.continuationSteps(workflowId, ids)
+      : (await this.status(workflowId, { view: "state" })).steps;
+    return validateContinuation(rows, step, continuation, this.executors);
+  }
+
   private async finishStep(
     workflowId: string,
-    plan: WorkflowPlan,
-    step: WorkflowStepPlan,
+    step: WorkflowStepPlan & { isLast: boolean },
     artifacts: ReadonlyArray<ArtifactRef>,
     output: Readonly<Record<string, unknown>>,
     usage: WorkflowUsage,
+    expectedVersion: number,
     continuation?: WorkflowStepContinuation,
   ): Promise<void> {
     const inputs: WorkflowEventInput[] = [
@@ -410,20 +519,20 @@ export class WorkflowHarness {
       inputs.push({ type: "step.awaiting-review", data: { stepId: step.id } });
     } else {
       inputs.push({ type: "step.confirmed", data: { stepId: step.id } });
-      if (isLastStep(plan, step)) inputs.push({ type: "workflow.succeeded", data: {} });
+      if (step.isLast) inputs.push({ type: "workflow.succeeded", data: {} });
     }
-    await this.append(workflowId, inputs);
+    await this.appendAtVersion(workflowId, expectedVersion, inputs);
   }
 
-  private async finishReusedStep(workflowId: string, plan: WorkflowPlan, step: WorkflowStepPlan): Promise<void> {
+  private async finishReusedStep(workflowId: string, step: WorkflowStepPlan & { isLast: boolean }, version: number): Promise<void> {
     const inputs: WorkflowEventInput[] = [];
     if (await this.needsReview(workflowId, step)) {
       inputs.push({ type: "step.awaiting-review", data: { stepId: step.id } });
     } else {
       inputs.push({ type: "step.confirmed", data: { stepId: step.id } });
-      if (isLastStep(plan, step)) inputs.push({ type: "workflow.succeeded", data: {} });
+      if (step.isLast) inputs.push({ type: "workflow.succeeded", data: {} });
     }
-    await this.append(workflowId, inputs);
+    await this.appendAtVersion(workflowId, version, inputs);
   }
 
   private async recordUsage(
@@ -533,28 +642,27 @@ function stepsInsertedEvent(continuation: WorkflowStepContinuation): WorkflowEve
  * 重复 = 幂等重跑,不是错误——跳过已存在的,插剩下的。
  */
 function validateContinuation(
-  plan: WorkflowPlan,
-  snapshot: WorkflowSnapshot,
-  currentStep: WorkflowStepPlan,
+  rows: ReadonlyArray<Pick<WorkflowSnapshot["steps"][number], "id" | "status">>,
+  currentStep: { readonly id: string },
   continuation: WorkflowStepContinuation,
   executors: ReadonlyMap<string, WorkflowStepExecutor>,
 ): WorkflowStepContinuation | null {
   if (continuation.steps.length === 0) {
     throw new Error(`Workflow step ${currentStep.id} continuation requires at least one step.`);
   }
-  const currentIndex = plan.steps.findIndex((step) => step.id === currentStep.id);
-  const anchorIndex = plan.steps.findIndex((step) => step.id === continuation.beforeStepId);
+  const currentIndex = rows.findIndex((step) => step.id === currentStep.id);
+  const anchorIndex = rows.findIndex((step) => step.id === continuation.beforeStepId);
   if (anchorIndex < 0) {
     throw new Error(`Workflow step ${currentStep.id} continuation references unknown anchor ${continuation.beforeStepId}.`);
   }
   if (anchorIndex <= currentIndex) {
     throw new Error(`Workflow step ${currentStep.id} continuation anchor must follow the current step.`);
   }
-  const anchor = snapshot.steps.find((step) => step.id === continuation.beforeStepId);
-  if (anchor?.status !== "pending") {
+  const anchor = rows[anchorIndex];
+  if (anchor?.status !== "pending" && !continuation.preserveAnchorState) {
     throw new Error(`Workflow continuation anchor ${continuation.beforeStepId} must be pending.`);
   }
-  const ids = new Set(plan.steps.map((step) => step.id));
+  const ids = new Set(rows.map((step) => step.id));
   const fresh: WorkflowStepPlan[] = [];
   for (const step of continuation.steps) {
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(step.id)) {
@@ -578,20 +686,6 @@ function validateContinuation(
   };
 }
 
-function nextStep(
-  plan: ReadonlyArray<WorkflowStepPlan>,
-  snapshot: WorkflowSnapshot,
-): WorkflowStepPlan | null {
-  for (const step of plan) {
-    const status = snapshot.steps.find((candidate) => candidate.id === step.id)?.status;
-    if (status !== "confirmed" && status !== "cancelled") return step;
-  }
-  return null;
-}
-
-function isLastStep(plan: WorkflowPlan, step: WorkflowStepPlan): boolean {
-  return plan.steps.at(-1)?.id === step.id;
-}
 
 function executorKey(type: string, version: number): string {
   return `${type}@${version}`;

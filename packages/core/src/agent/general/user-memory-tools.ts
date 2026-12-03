@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { Pool } from "pg";
 import { createNativeMemoryHost } from "@skoob/memory";
 import { UserMemory } from "../../agent-memory/user-memory.js";
+import { getMemoryRuntimePorts } from "../../utils/memory-retrieval.js";
 import { GeneralAgentError } from "../../db/general-agent-events.js";
 import { generalTextResult, type GeneralCapability } from "./tools.js";
 
@@ -11,11 +12,13 @@ export async function createUserMemoryTools(pool: Pool, input: { ownerId: string
   const memory = new UserMemory(pool, input.ownerId);
   const current = await memory.inputSource(input.sessionId, input.messageId);
   const snapshot = await memory.freeze();
+  // PG validateReadSnapshotInTransaction already enforces snapshot freshness on every read;
+  // avoid running two extra full memory.freeze() scans per tool call.
   const assertActive = async () => {
     await input.assertActive();
-    await memory.freeze();
   };
-  const host = await createNativeMemoryHost({ store: memory.store, snapshot, taskId: input.taskId, attempt: 1, assertActive });
+  const { memoryIndex } = getMemoryRuntimePorts();
+  const host = await createNativeMemoryHost({ store: memory.store, snapshot, taskId: input.taskId, attempt: 1, assertActive, index: memoryIndex });
   const read = (name: string, description: string, parameters: GeneralCapability["tool"]["parameters"], op: "search" | "read"): GeneralCapability => ({
     available: true, effect: "read", replaySafe: true, tool: { name, label: op === "search" ? "查询用户记忆" : "读取用户记忆", description, parameters,
       execute: async (callId, args, signal) => generalTextResult(await host.invoke(callId, { ...(args as object), op } as never, signal ?? new AbortController().signal)) },

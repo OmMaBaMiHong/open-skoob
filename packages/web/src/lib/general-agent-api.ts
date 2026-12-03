@@ -129,9 +129,16 @@ export async function retryGeneralAttachment(sessionId: string, attachmentId: st
   return GeneralAttachmentSchema.parse((await json(`/sessions/${segment(sessionId)}/attachments/${segment(attachmentId)}/retry`, { revision }, signal)).attachment);
 }
 
+export type LiveGeneralEvent =
+  | { kind: "message"; runId: string; messageId: string; text: string; sender?: { id: string; name: string; avatar?: string } }
+  | { kind: "status"; runId: string; summary: string }
+  | { kind: "tool"; runId: string; callId: string; name: string; label: string; summary: string }
+  | { kind: "thinking"; runId: string; text: string; delta?: string }
+  | { kind: "work_team"; teamId: string; taskId: string; status: string; summary: string; role?: string; childSessionId?: string };
+
 /** Handles arbitrary UTF-8/chunk boundaries and CRLF, not just one JSON per fetch
  * chunk. Browser EventSource cannot carry the required Authorization header. */
-export async function consumeGeneralEventStream(response: Response, sessionId: string, onEvent: (event: PublicEvent) => void, signal?: AbortSignal, onAttachments?: (attachments: ReturnType<typeof GeneralAttachmentSchema.array>["_output"]) => void) {
+export async function consumeGeneralEventStream(response: Response, sessionId: string, onEvent: (event: PublicEvent) => void, signal?: AbortSignal, onAttachments?: (attachments: ReturnType<typeof GeneralAttachmentSchema.array>["_output"]) => void, onLive?: (live: LiveGeneralEvent) => void) {
   if (!response.body) throw new Error("事件连接没有可读内容");
   const reader = response.body.getReader(); const decoder = new TextDecoder();
   let text = "", data: string[] = [];
@@ -145,6 +152,8 @@ export async function consumeGeneralEventStream(response: Response, sessionId: s
           const event = PublicEventSchema.parse(value);
           if (event.sessionId !== sessionId) throw new ApiError(502, "事件会话不一致", "SESSION_MISMATCH");
           onEvent(event);
+        } else if (value?.sessionId === sessionId && value.live && typeof value.live === "object") {
+          onLive?.(value.live as LiveGeneralEvent);
         } else if (value?.sessionId === sessionId && Array.isArray(value.attachments)) {
           onAttachments?.(GeneralAttachmentSchema.array().parse(value.attachments));
         } else if (!(value && Object.keys(value).length === 1 && Number.isSafeInteger(value.cursor) && value.cursor >= 0)) throw new Error("事件连接返回了无效数据");
@@ -164,14 +173,14 @@ export async function consumeGeneralEventStream(response: Response, sessionId: s
     // A disconnected, incomplete event is replayed from the last committed cursor.
   } finally { signal?.removeEventListener("abort", abort); await reader.cancel().catch(() => undefined); reader.releaseLock(); }
 }
-export async function readGeneralEvents(sessionId: string, after: number, onEvent: (event: PublicEvent) => void, signal: AbortSignal, onAttachments?: (attachments: ReturnType<typeof GeneralAttachmentSchema.array>["_output"]) => void) {
+export async function readGeneralEvents(sessionId: string, after: number, onEvent: (event: PublicEvent) => void, signal: AbortSignal, onAttachments?: (attachments: ReturnType<typeof GeneralAttachmentSchema.array>["_output"]) => void, onLive?: (live: LiveGeneralEvent) => void) {
   if (!Number.isSafeInteger(after) || after < 0) throw new Error("无效事件位置");
   await request(`/sessions/${segment(sessionId)}/events?after=${after}`, { signal, headers: { Accept: "text/event-stream" } },
     (response, requestSignal) => {
       if (response.headers.get("content-type")?.split(";")[0]?.trim() !== "text/event-stream") throw new Error("事件连接返回格式不正确");
       return consumeGeneralEventStream(response, sessionId, event => {
         requestSignal.throwIfAborted(); onEvent(event);
-      }, requestSignal, onAttachments);
+      }, requestSignal, onAttachments, onLive);
     });
 }
 

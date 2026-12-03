@@ -4,20 +4,22 @@ import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { useComposerData, type ComposerData } from "./use-composer-data";
 import * as api from "../lib/api";
-import { writeModelChoice, readModelChoice, notifyModelConfigChanged, MODEL_CONFIG_CHANGED } from "../lib/model-choice";
+import { readImageModelChoice, writeImageModelChoice, writeModelChoice, readModelChoice, notifyModelConfigChanged, MODEL_CONFIG_CHANGED } from "../lib/model-choice";
 import { AUTH_CHANGED_EVENT } from "../lib/auth-storage";
 import type { SkillCreationDomain } from "../../../engine-contracts/src/skill-classification";
 vi.mock("../lib/auth-storage", () => ({ readAuth: () => ({ userId: "fixture" }), AUTH_CHANGED_EVENT: "skoob:auth-changed" }));
 vi.mock("./use-installed-skills", () => ({ useInstalledSkills: () => ({ installed: [] }) }));
-vi.mock("../lib/api", () => ({ fetchSkills: vi.fn(async () => []), fetchGraphAgents: vi.fn(async () => []), fetchGenres: vi.fn(async () => []), fetchAgentTemplates: vi.fn(async () => []), fetchProjectLlm: vi.fn(async () => null), fetchServices: vi.fn(), fetchServiceModels: vi.fn(), fetchDefaultModel: vi.fn() }));
+vi.mock("../lib/api", () => ({ fetchSkills: vi.fn(async () => []), fetchGraphAgents: vi.fn(async () => []), fetchGenres: vi.fn(async () => []), fetchAgentTemplates: vi.fn(async () => []), fetchProjectLlm: vi.fn(async () => null), fetchServices: vi.fn(), fetchServiceModels: vi.fn(), fetchImageModelGroups: vi.fn(async () => []), invalidateServiceModels: vi.fn(), invalidateImageModels: vi.fn(), fetchDefaultModel: vi.fn(), fetchModelOverrides: vi.fn(async () => ({})) }));
 let root: Root, host: HTMLDivElement, latest: ComposerData;
 const chosen = { service: "gaotk", serviceLabel: "中转站", id: "deepseek-flash", name: "deepseek-flash" };
 beforeEach(() => {
-  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true }); localStorage.clear(); writeModelChoice(null); vi.clearAllMocks();
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true }); localStorage.clear(); writeImageModelChoice(null); writeModelChoice(null); vi.clearAllMocks();
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   vi.mocked(api.fetchServices).mockResolvedValue([{ service: "gaotk", connected: true, label: "中转站" }] as never);
   vi.mocked(api.fetchDefaultModel).mockResolvedValue({ service: "gaotk", defaultModel: "deepseek-flash" });
   vi.mocked(api.fetchServiceModels).mockResolvedValue([{ id: "deepseek-flash", name: "deepseek-flash" }]);
+  vi.mocked(api.fetchImageModelGroups).mockResolvedValue([]);
+  vi.mocked(api.fetchModelOverrides).mockResolvedValue({});
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); });
 const mount = async (lazyAgents = false, openModels = true) => {
@@ -28,18 +30,18 @@ const mount = async (lazyAgents = false, openModels = true) => {
 it("keeps skill requests scoped by creative domain and ignores the previous domain's delayed reply", async () => {
   let finishNovel!: (value: never) => void;
   vi.mocked(api.fetchSkills).mockImplementationOnce(() => new Promise(resolve => { finishNovel = resolve as never; }));
-  vi.mocked(api.fetchSkills).mockResolvedValue([{ id: "comic-method", name: "漫剧方法" }] as never);
+  vi.mocked(api.fetchSkills).mockResolvedValue([{ id: "general-method", name: "通用方法" }] as never);
   function Surface({ domain }: { domain: SkillCreationDomain }) {
     latest = useComposerData({ lazyAgents: true, skillDomain: domain }); return <p>{latest.skills.map(skill => skill.name).join(",")}</p>;
   }
   await act(async () => root.render(<Surface domain="novel" />));
   await act(async () => latest.loadDirectory("skills"));
   expect(api.fetchSkills).toHaveBeenLastCalledWith({ summary: true, domain: "novel" });
-  await act(async () => root.render(<Surface domain="motion_comic" />));
-  expect(api.fetchSkills).toHaveBeenLastCalledWith({ summary: true, domain: "motion_comic" });
-  expect(latest.skills.map(skill => skill.id)).toEqual(["comic-method"]);
+  await act(async () => root.render(<Surface domain="general" />));
+  expect(api.fetchSkills).toHaveBeenLastCalledWith({ summary: true, domain: "general" });
+  expect(latest.skills.map(skill => skill.id)).toEqual(["general-method"]);
   await act(async () => finishNovel([{ id: "novel-method", name: "小说方法" }] as never));
-  expect(latest.skills.map(skill => skill.id)).toEqual(["comic-method"]);
+  expect(latest.skills.map(skill => skill.id)).toEqual(["general-method"]);
   expect(latest.selected?.id).toBe("deepseek-flash");
 });
 it("passes the selected service model's thinking capability through without guessing its alias", async () => {
@@ -103,6 +105,15 @@ it("invalidates on configuration changes without probing until the menu is opene
   expect(latest.modelNotice).toBeNull();
   await act(async () => latest.loadModels());
   expect(api.fetchServiceModels).toHaveBeenCalledTimes(2);
+});
+it("replaces an open catalog immediately after model settings sync without probing upstream again", async () => {
+  await mount();
+  expect(latest.models.map(model => model.id)).toEqual(["deepseek-flash"]);
+  vi.mocked(api.fetchServiceModels).mockResolvedValue([{ id: "other-model", name: "Other" }]);
+  await act(async () => notifyModelConfigChanged(false, "gaotk"));
+  expect(api.invalidateServiceModels).toHaveBeenCalledWith("gaotk");
+  expect(api.fetchServiceModels).toHaveBeenLastCalledWith("gaotk", false);
+  expect(latest.models.map(model => model.id)).toEqual(["other-model"]);
 });
 it("ignores a catalog response invalidated while the menu was loading", async () => {
   let finish!: (models: never) => void;
@@ -206,4 +217,88 @@ it("does not warm hidden capability directories, and opening another directory d
   await act(async () => latest.loadDirectory("templates"));
   await act(async () => latest.loadDirectory("skills"));
   expect(api.fetchSkills).toHaveBeenCalledOnce(); expect(api.fetchAgentTemplates).toHaveBeenCalledOnce(); expect(api.fetchGenres).not.toHaveBeenCalled();
+});
+
+it("routes pure image services and models into imageModels instead of text models and reads the image route default", async () => {
+  vi.mocked(api.fetchServices).mockResolvedValue([
+    { service: "gaotk", connected: true, label: "中转站" },
+    { service: "custom:Agnes 生图", connected: true, label: "Agnes 生图" },
+  ] as never);
+  vi.mocked(api.fetchServiceModels).mockImplementation(async service =>
+    service === "custom:Agnes 生图"
+      ? [{ id: "agnes-image-2.5", name: "agnes-image-2.5" }]
+      : [{ id: "deepseek-flash", name: "deepseek-flash" }, { id: "agnes-video-2.5", name: "agnes-video-2.5" }],
+  );
+  vi.mocked(api.fetchModelOverrides).mockResolvedValue({
+    image: { service: "custom:Agnes 生图", model: "agnes-image-2.5" },
+  });
+  await mount(true);
+  expect(latest.models.map(m => m.id)).toEqual(["deepseek-flash"]);
+  expect(latest.imageModels.map(m => m.id)).toEqual(["agnes-image-2.5"]);
+  expect(latest.selectedImage).toMatchObject({ service: "custom:Agnes 生图", id: "agnes-image-2.5" });
+});
+
+it("merges backend /services/image-models groups so filtered relay and cover image models appear in imageModels", async () => {
+  vi.mocked(api.fetchServiceModels).mockResolvedValue([{ id: "deepseek-flash", name: "deepseek-flash" }]);
+  vi.mocked(api.fetchImageModelGroups).mockResolvedValue([
+    { service: "gaotk", label: "OpenSkoob 中转站", models: [{ id: "gpt-image-1.5", name: "gpt-image-1.5" }] },
+    { service: "kkaiapi", label: "KKAI 生图", models: [{ id: "gpt-image-2", name: "gpt-image-2" }] },
+  ]);
+  await mount(true);
+  expect(latest.models.map(m => m.id)).toEqual(["deepseek-flash"]);
+  expect(latest.imageModels.map(m => `${m.service}:${m.id}`)).toEqual(["gaotk:gpt-image-1.5", "kkaiapi:gpt-image-2"]);
+});
+
+it("verifies model availability when switching models and drops a retired upstream model immediately", async () => {
+  const retired = { service: "gaotk", serviceLabel: "中转站", id: "deepseek-v4.1-flash-1017", name: "deepseek-v4.1-flash-1017" };
+  vi.mocked(api.fetchServiceModels).mockResolvedValue([
+    { id: "deepseek-flash", name: "deepseek-flash" },
+    { id: "deepseek-v4.1-flash-1017", name: "deepseek-v4.1-flash-1017" },
+  ]);
+  await mount(true);
+  expect(latest.models.map(m => m.id)).toContain("deepseek-v4.1-flash-1017");
+  vi.mocked(api.fetchServiceModels).mockResolvedValueOnce([{ id: "deepseek-flash", name: "deepseek-flash" }]);
+  await act(async () => latest.selectModel(retired));
+  expect(api.fetchServiceModels).toHaveBeenLastCalledWith("gaotk", true);
+  expect(latest.models.map(m => m.id)).toEqual(["deepseek-flash"]);
+  expect(latest.selected?.id).toBe("deepseek-v4.1-flash-1017");
+  expect(latest.modelNotice).toBe("所选模型暂不可用，请检查模型配置。");
+});
+
+it("synchronizes sibling useComposerData instances on the same page when one force-reloads models", async () => {
+  let first!: ComposerData, second!: ComposerData;
+  vi.mocked(api.fetchServiceModels).mockResolvedValue([
+    { id: "deepseek-flash", name: "deepseek-flash" },
+    { id: "retired-model", name: "retired-model" },
+  ]);
+  function DualView() {
+    first = useComposerData({ lazyAgents: true });
+    second = useComposerData({ lazyAgents: true });
+    return null;
+  }
+  await act(async () => root.render(<DualView />));
+  expect(first.models.map(m => m.id)).toContain("retired-model");
+  expect(second.models.map(m => m.id)).toContain("retired-model");
+  vi.mocked(api.fetchServiceModels).mockResolvedValue([{ id: "deepseek-flash", name: "deepseek-flash" }]);
+  await act(async () => first.loadModels(true));
+  expect(first.models.map(m => m.id)).toEqual(["deepseek-flash"]);
+  expect(second.models.map(m => m.id)).toEqual(["deepseek-flash"]);
+});
+
+it("preserves an image-only choice through a failing catalog and clears it only after confirmed removal", async () => {
+  const image = { service: "kkaiapi", serviceLabel: "KK", id: "gpt-image-2", name: "gpt-image-2" };
+  writeImageModelChoice(image);
+  vi.mocked(api.fetchImageModelGroups).mockRejectedValueOnce(new Error("503 upstream unavailable"));
+  await mount();
+  expect(readImageModelChoice()).toEqual(image);
+  expect(latest.modelNotice).toContain("503");
+  vi.mocked(api.fetchImageModelGroups).mockImplementationOnce(async (_force, onErrors) => {
+    onErrors?.({ kkaiapi: "KK maintenance" });
+    return [];
+  });
+  await act(async () => latest.loadModels(true));
+  expect(readImageModelChoice()).toEqual(image);
+  expect(latest.modelNotice).toContain("KK maintenance");
+  await act(async () => latest.loadModels(true));
+  expect(readImageModelChoice()).toBeNull();
 });

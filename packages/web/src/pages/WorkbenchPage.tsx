@@ -1,9 +1,13 @@
 import { EMPTY_SUMMON, type Summoned } from "../types/composer";
+import { mergeChapterThinking, type ChapterThinking } from "../lib/chapter-thinking";
 import { GenerationPreview } from "../components/GenerationPreview";
+import { ThinkingOutput } from "../components/ThinkingOutput";
 import { CreationDraftScope } from "../components/CreationDraftScope";
 import { WorkflowStageRail } from "../components/WorkflowStageRail";
 import { BlockWallBackground } from "../components/BlockWallBackground";
 import { BookSyncStatus } from "../components/BookSyncStatus";
+import { BookCreationSettings } from "../components/BookCreationSettings";
+import { AgentConfigurationToggle } from "../components/agent/AgentConfigurationPanel";
 import { readModelChoice, modelChoiceParams } from "../lib/model-choice";
 import { WritersRoomPanel } from "../components/WritersRoomPanel";
 import { BranchesPanel } from "../components/BranchesPanel";
@@ -12,8 +16,8 @@ import { activitySummary, mergeCreationActivity, workflowIsBusy, type CreationAc
 import { reduceExecutionLog, type ExecutionLogLines } from "../lib/execution-log";
 import { ExecutionLog } from "../components/ExecutionLog";
 import { useFollowOutput } from "../hooks/use-follow-output";
-import { chapterBodyKey, fetchCreationPreview, fetchLiveChapter, saveChapterText, type LiveChapter } from "../lib/api";
-import { catalogChapters, reduceCreationPreview, restoreCreationPreview, previewText, outlineProgressLabel, type CreationPreview, type OutlinePreview } from "../lib/creation-preview";
+import { fetchRequestModel, chapterBodyKey, fetchCreationPreview, fetchStepPreviewText, fetchLiveChapter, saveChapterText, type LiveChapter } from "../lib/api";
+import { catalogChapters, needsCreationPreviewReload, reduceCreationPreview, restoreCreationPreview, previewText, outlineProgressLabel, type CreationPreview, type OutlinePreview } from "../lib/creation-preview";
 import { EMPTY_PROGRESS, reduceAgentProgress, withWorkflowProgress } from "../lib/agent-progress";
 import { useMembership } from "../hooks/use-membership";
 import { useFeatureAllowed } from "../hooks/use-features";
@@ -33,7 +37,7 @@ import { nextWorkbenchPoll } from "../lib/workbench-sync";
  * 「通过 / 重铸」没有独立 REST 路由，走 /agent 的 loop_review 意图
  * （见 api.ts reviewLoopStep）——所以本页需要一个会话。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useParams, useLocation, Link, useNavigate } from "react-router-dom";
 import {
   Loader2, RotateCcw, AlertCircle,
@@ -41,7 +45,7 @@ import {
 } from "lucide-react";
 import {
   adoptLegacyBook, abortSession, cancelQueuedAgentJob,
-  AgentEventSource, restoreWorkbenchSession, pauseLoop, fetchBook, fetchChapterCatalog, fetchLoopState, reviewLoopStep,
+  AgentEventSource, restoreWorkbenchSession, pauseLoop, fetchLoopState, reviewLoopStep,
   fetchAutoRun, setAutoRun as saveAutoRun,
   regenerateLoopStep, resumeLoop, fetchChatMessages, fetchNovelExpertPortraits,
   type AgentEvent, type ChapterSummary, type RoomReview,
@@ -55,11 +59,12 @@ import {
 import { SimulationPanel, shouldShowSimulation } from "../components/SimulationPanel";
 import { useSimulationFeed } from "../hooks/use-simulation-feed";
 import { useSimulationSettings } from "../hooks/use-simulation-settings";
+import { useBookCreationThinking } from "../hooks/use-book-creation-thinking";
 import { StepOutput } from "../components/StepOutput";
 import { DeAiPanelView, useDeAiPanel } from "../components/DeAiPanel";
 import { buildTianAnnotations, layoutAnnotations } from "../lib/deai-annotations";
 import { WorkflowError } from "../components/WorkflowError";
-import { summarizeWorkflowError } from "../lib/workflow-error";
+import { isModelAvailabilityError, summarizeWorkflowError } from "../lib/workflow-error";
 import {
   SIM_STAGE_OF_STEP, SIM_CONFIG_STAGE_OF_STEP,
 } from "../lib/sim-feed";
@@ -79,6 +84,7 @@ import { Button } from "../components/ui/Button";
 import { WorkbenchTaskPanel } from "../components/WorkbenchTaskPanel";
 import { SourceInheritanceNotice } from "../components/SourceInheritanceNotice";
 import { StyleAssetPicker } from "../components/StyleAssetPicker";
+import { useBookChapterCatalog } from "../hooks/use-book-chapter-catalog";
 import { useBookSettings } from "../hooks/use-book-settings";
 import { BookSettingsNavigation, BookSettingsStage } from "../components/BookSettings";
 import { PortraitProvider, type PortraitSource } from "../components/simulation/PortraitContext";
@@ -157,6 +163,7 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
     setSessionId(null);
     setProgress(EMPTY_PROGRESS);
     setCreationPreview(null);
+    setThinking(null);
     setOutlinePreview(null);
     setActivities({});
     setGovernance(null);
@@ -165,14 +172,19 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
   }, [bookId]);
   const [error, setError] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
-  const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null);
+  // The book's workflow and table of contents start first. Ancillary panels
+  // can still load when a workflow read fails, for legacy books and recovery.
+  const panelsBook = lastUpdated !== null || syncError !== null ? bookId : undefined;
   const [chapterToolbar, setChapterToolbar] = useState<HTMLDivElement | null>(null);
   const [chapterDetails, setChapterDetails] = useState<HTMLDivElement | null>(null);
   const [taskOpen, setTaskOpen] = useState(false);
+  const [creationSettingsBook, setCreationSettingsBook] = useState<string | null>(null);
+  const creationSettingsId = useId();
   const [taskAnchor, setTaskAnchor] = useState<HTMLElement | null>(null);
   const taskButtonRef = useRef<HTMLButtonElement>(null);
   const pendingKeys = useRef<ReadonlyArray<string>>([]);
   const [seenPending, setSeenPending] = useState<ReadonlyArray<string>>([]);
+  const [roomRevision, setRoomRevision] = useState(0);
   const closeTask = useCallback(() => { setSeenPending(pendingKeys.current); setTaskOpen(false); }, []);
   const [pendingOpen, setPendingOpen] = useState(true);
   const [roomPending, setRoomPending] = useState<{ bookId: string; reviews: ReadonlyArray<RoomReview> } | null>(null);
@@ -208,11 +220,27 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
   const [busy, setBusy] = useState(false);
   /** 手动编辑正文保存后 +1：目录、正文区跟着重读。聊天修订完成则跟 chatBusy 一起重读。 */
   const [chapterTick, setChapterTick] = useState(0);
-  const [creationPreview, setCreationPreview] = useState<CreationPreview | null>(null);
+  const [creationPreview, renderCreationPreview] = useState<CreationPreview | null>(null);
+  const latestPreview = useRef<CreationPreview | null>(null);
+  const setCreationPreview = useCallback((update: CreationPreview | null | ((previous: CreationPreview | null) => CreationPreview | null)) => {
+    latestPreview.current = typeof update === "function" ? update(latestPreview.current) : update;
+    renderCreationPreview(latestPreview.current);
+  }, []);
+  const [thinking, setThinking] = useState<ChapterThinking | null>(null);
   const viewedPreviewStep = useRef<string | null>(null);
   const [outlinePreview, setOutlinePreview] = useState<OutlinePreview | null>(null);
   const [rejecting, setRejecting] = useState(false);
   const composer = useComposerData({ ...(bookId ? { graphId: bookId } : {}), preserveExplicitModel: true, lazyAgents: true, skillDomain: "novel" });
+  const refreshedFailure = useRef<string | null>(null);
+  const currentStep = snapshot?.steps.find(step => step.id === snapshot.currentStepId);
+  const modelFailure = currentStep?.status === "failed" && isModelAvailabilityError(currentStep.error)
+    ? JSON.stringify([snapshot?.workflowId, currentStep.id, currentStep.attempt]) : null;
+  const { loadModels } = composer;
+  useEffect(() => {
+    if (!modelFailure || refreshedFailure.current === modelFailure) return;
+    refreshedFailure.current = modelFailure;
+    loadModels(true);
+  }, [modelFailure, loadModels]);
   /**
    * 用户点开的步骤 **id**（不是类型）；null = 跟随当前步。
    *
@@ -224,7 +252,8 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
   const [viewingSetting, setViewingSetting] = useState<string | null>(null);
   const settings = useBookSettings(bookId, viewingGraph ? viewingSetting : null, `${snapshot?.currentStepId ?? ""}:${snapshot?.status ?? ""}:${chapterTick}`);
   const [plannedChapterNumber, setPlannedChapterNumber] = useState<number | null>(null);
-  const catalogRevision = useRef(0);
+  const { chapters: chapterIndex, reload: reloadCatalog } = useBookChapterCatalog(bookId);
+  useEffect(() => { setPlannedChapterNumber(null); }, [bookId]);
   const setViewing = (stepId: string | null) => {
     setViewingGraph(false);
     setViewingSetting(null);
@@ -237,31 +266,44 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
    * 按人按书存在后端（user_preference 的 workbench 域），刷新不丢；
    * 后端每到一道闸门重新读一次，所以中途打开立刻生效。
    */
-  const [autoRun, setAutoRun] = useState(false);
+  const [autoRun, setAutoRun] = useState(true);
   const [autoRunBusy, setAutoRunBusy] = useState(false);
+  const [autoRunBook, setAutoRunBook] = useState<string | null>(null);
+  const [autoRunError, setAutoRunError] = useState("");
 
   // 进页面读一次当前设置——它是存在后端的，刷新/换设备都该看到同一个状态。
   useEffect(() => {
-    if (!bookId) return;
+    if (!panelsBook) return;
     let live = true;
-    void fetchAutoRun(bookId).then((on) => { if (live) setAutoRun(on); });
+    setAutoRunError("");
+    setAutoRunBusy(false);
+    void fetchAutoRun(panelsBook).then(on => {
+      if (live) {
+        setAutoRun(on);
+        setAutoRunBook(panelsBook);
+      }
+    });
     return () => { live = false; };
-  }, [bookId]);
+  }, [panelsBook]);
 
   const toggleAutoRun = useCallback(async (on: boolean) => {
-    if (!bookId) return;
+    if (!bookId || autoRunBook !== bookId || autoRunBusy || autoRun === on) return;
     setAutoRunBusy(true);
+    setAutoRunError("");
     // 先落到界面上：这是个开关，等一个网络往返才动会让人以为没点上。
     setAutoRun(on);
     try {
       const res = await saveAutoRun({ bookId, autoRun: on, loopId });
-      setAutoRun(res.autoRun);
-    } catch {
-      setAutoRun(!on);   // 存不上就退回去，别让界面显示一个并不生效的状态
+      if (currentBook.current === bookId) setAutoRun(res.autoRun);
+    } catch (cause) {
+      if (currentBook.current === bookId) {
+        setAutoRun(!on);
+        setAutoRunError(cause instanceof Error ? cause.message : "保存推进方式失败");
+      }
     } finally {
-      setAutoRunBusy(false);
+      if (currentBook.current === bookId) setAutoRunBusy(false);
     }
-  }, [bookId, loopId]);
+  }, [bookId, loopId, autoRunBook, autoRunBusy, autoRun]);
   /** 本步治理链进度（SSE write/audit/revise 推出来的） */
   const [governance, setGovernance] = useState<string | null>(null);
   /** 六师随行的真实讨论回复，以及独立重写操作的提交状态。 */
@@ -274,7 +316,7 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
    * 本书**每一个**会话，实测放大了 34.5 倍，还得靠「轮号有没有回退」去猜分场。
    * 现在一个 chat_session 就是一场，不用猜。
    */
-  const simulation = useSimulationSettings(bookId);
+  const bookThinking = useBookCreationThinking(panelsBook);
   /** SSE 每来一批消息就 +1，触发增量重拉（下面有合并，不会一条一拉）。 */
   const [simTick, setSimTick] = useState(0);
   const simTickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -282,14 +324,25 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
    * 合并 SSE 抖动：一轮仿真会推好几条消息，逐条重拉纯属浪费。
    * 1.2s 的延迟在「一轮要跑好几秒」的直播里看不出来。
    */
-  const bumpSim = useCallback(() => {
+  const simHistoryCursor = useRef(-1);
+  const pendingSimCursor = useRef(-1);
+  const bumpSim = useCallback((sequence?: number) => {
+    pendingSimCursor.current = Math.max(pendingSimCursor.current, sequence ?? Infinity);
     if (simTickTimer.current) return;
     simTickTimer.current = setTimeout(() => {
       simTickTimer.current = null;
-      setSimTick((t) => t + 1);
+      if (simHistoryCursor.current < pendingSimCursor.current) setSimTick(t => t + 1);
+      pendingSimCursor.current = -1;
     }, 1200);
   }, []);
   useEffect(() => () => { if (simTickTimer.current) clearTimeout(simTickTimer.current); }, []);
+
+  const lastPreviewFetchRef = useRef<{ key: string; at: number } | null>(null);
+  const lastRefreshAtRef = useRef(0);
+  useEffect(() => {
+    lastPreviewFetchRef.current = null;
+    lastRefreshAtRef.current = 0;
+  }, [bookId]);
 
   /* First load and disconnected reconciliation share one in-flight request. */
   const refresh = useCallback(async () => {
@@ -311,15 +364,21 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
       setLastUpdated(Date.now());
       if (st.snapshot) {
         const stepId = st.snapshot.currentStepId ?? undefined;
-        void fetchCreationPreview(bookId, stepId).then(data => {
-          if (currentBook.current !== bookId) return;
-          if (!viewedPreviewStep.current || data.preview?.stepId === viewedPreviewStep.current) {
-            setCreationPreview(previous => previous?.stepId === data.preview?.stepId ? restoreCreationPreview(previous, data.preview) : data.preview);
-          }
-          if (data.activity) setActivities(previous => { const next = mergeCreationActivity(previous[data.activity!.stepId],data.activity!,bookId); return next ? {...previous,[next.stepId]:next} : previous; });
-          setOutlinePreview(data.outline);
-        }).catch(() => undefined);
+        const previewKey = `${bookId}:${stepId ?? ""}`;
+        const now = Date.now();
+        if (lastPreviewFetchRef.current?.key !== previewKey || now - lastPreviewFetchRef.current.at > 400) {
+          lastPreviewFetchRef.current = { key: previewKey, at: now };
+          void fetchCreationPreview(bookId, stepId).then(data => {
+            if (currentBook.current !== bookId) return;
+            if (!viewedPreviewStep.current || data.preview?.stepId === viewedPreviewStep.current) {
+              setCreationPreview(previous => restoreCreationPreview(previous?.stepId === data.preview?.stepId ? previous : null, data.preview));
+            }
+            if (data.activity) setActivities(previous => { const next = mergeCreationActivity(previous[data.activity!.stepId],data.activity!,bookId); return next ? {...previous,[next.stepId]:next} : previous; });
+            setOutlinePreview(data.outline);
+          }).catch(() => undefined);
+        }
       }
+      lastRefreshAtRef.current = Date.now();
       return st.snapshot;
     }).catch((error: unknown) => {
       if (currentBook.current === bookId) setSyncError(`进度读取失败，将在重连后重试：${error instanceof Error ? error.message : String(error)}`);
@@ -330,8 +389,13 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
   }, [bookId]);
 
   const conversation = useAgentConversation({ session: bookId ? { kind: "binding", binding: { kind: "book", id: bookId } } : { kind: "session", sessionId },
-    interactionKey: snapshot?.version, reviewTarget, onProgress: () => { void refresh().catch(() => undefined); setChapterTick(value => value + 1); },
-    activity: { running: workflowBusy, message: workflowBusy ? `正在执行${snapshot?.currentStepId ? creationStepLabel(snapshot.currentStepId) : "创作任务"}${creationPreview && creationPreview.bookId === bookId && creationPreview.stepId === snapshot?.currentStepId ? ` · 已输出 ${previewText(creationPreview.text, creationPreview.structured).length} 字` : ""}` : snapshot?.status === "paused" ? "任务已暂停，已有内容保留" : "" },
+    useBookThinking: Boolean(bookId),
+    interactionKey: snapshot?.version, reviewTarget, onProgress: reason => {
+      if (reason === "restored") return;
+      void refresh().catch(() => undefined);
+      setChapterTick(value => value + 1);
+    },
+    activity: { running: workflowBusy, since: snapshot?.steps.find(step => step.id === snapshot.currentStepId)?.startedAt, message: workflowBusy ? `正在执行${snapshot?.currentStepId ? creationStepLabel(snapshot.currentStepId) : "创作任务"}${creationPreview && creationPreview.bookId === bookId && creationPreview.stepId === snapshot?.currentStepId ? ` · 已输出 ${previewText(creationPreview.text, creationPreview.structured).length} 字` : ""}` : snapshot?.status === "paused" ? "任务已暂停，已有内容保留" : "" },
     operationActivity: { running: busy, message: "正在提交创作操作" },
   });
   const chatBusy = !!conversation.activity?.running && !workflowBusy;
@@ -352,30 +416,54 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
     return () => { cancelled = true; if (timer) clearTimeout(timer); };
   }, [bookId, refresh, connected]);
 
+  const progressSession = useRef(sessionId);
+  progressSession.current = sessionId;
   /* ── SSE：治理链提示 + 步骤过闸后立刻刷新（不等下一次轮询） ── */
   useEffect(() => {
     // 建书阶段已有 IntentDraftStage 的连接，无需再占一个同源连接。
     if (!bookId) return;
+    let subscribed = true;
+    const pendingReads = new Map<string, Record<string, unknown>>();
+    const recoverText = async (stepId: string, update: Record<string, unknown>) => {
+      const fetching = pendingReads.has(stepId);
+      pendingReads.set(stepId, update);
+      if (fetching) return;
+      try {
+        let requested: Record<string, unknown> | undefined;
+        let restored: CreationPreview | null = latestPreview.current;
+        do {
+          requested = pendingReads.get(stepId);
+          const {preview} = await fetchStepPreviewText(bookId, stepId);
+          if (!subscribed || currentBook.current !== bookId || (viewedPreviewStep.current && viewedPreviewStep.current !== stepId)) return;
+          if (preview?.stepId === stepId) {
+            restored = restoreCreationPreview(latestPreview.current?.stepId === stepId ? latestPreview.current : null, preview);
+            latestPreview.current = restored;
+            setCreationPreview(previous => restoreCreationPreview(previous?.stepId === stepId ? previous : null, preview));
+          }
+        } while (pendingReads.get(stepId) !== requested && needsCreationPreviewReload(restored, pendingReads.get(stepId)!));
+        // If a contiguous delta arrived while the HTTP recovery was in flight, apply it instead of dropping it.
+        const trailing = pendingReads.get(stepId);
+        if (trailing && trailing !== requested && !needsCreationPreviewReload(restored, trailing)) {
+          setCreationPreview(previous => reduceCreationPreview(previous, trailing, bookId));
+        }
+      } catch { /* The next update or reconnection can read the durable step again. */ }
+      finally { pendingReads.delete(stepId); }
+    };
     const handle = (event: AgentEvent) => {
       const d = (event.data ?? {}) as Record<string, unknown>;
       if (typeof d.bookId === "string" && d.bookId !== bookId) return;
-      setProgress(previous => reduceAgentProgress(previous, event, sessionId));
+      setProgress(previous => reduceAgentProgress(previous, event, progressSession.current));
       setExecLines(previous => reduceExecutionLog(previous, event, { bookId }));
 
       switch (event.type) {
         case "creation-loop:outline-progress":
           void fetchCreationPreview(bookId).then(data => { if (currentBook.current === bookId) setOutlinePreview(data.outline); }).catch(() => undefined);
           break;
+        case "room:gate":
+          setRoomRevision(value => value + 1);
+          break;
         case "creation-loop:catalog":
-          catalogRevision.current++;
-          if (Array.isArray(d.chapters)) setChapterIndex(previous => {
-            const byNumber = new Map(previous.map(ch => [ch.number, ch]));
-            for (const ch of d.chapters as ChapterSummary[]) {
-              const kept = byNumber.get(ch.number);
-              if (!kept || kept.status === "planned") byNumber.set(ch.number, ch);
-            }
-            return [...byNumber.values()].sort((a, b) => a.number - b.number);
-          });
+          reloadCatalog(event.sequence);
           break;
         case "creation-loop:activity":
           if ((d as { stepId?: unknown; items?: Array<{ status?: string }> }).stepId === statusRef.current?.currentStepId
@@ -389,9 +477,15 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
             return next ? {...previous,[next.stepId]:next} : previous;
           });
           break;
+        case "chapter:thinking":
+          setThinking(previous => mergeChapterThinking(previous, d));
+          break;
         case "creation-loop:text":
           if (d.phase === "delta" && d.stepId === statusRef.current?.currentStepId) setError(null);
-          if (!viewedPreviewStep.current || d.stepId === viewedPreviewStep.current) setCreationPreview(previous => reduceCreationPreview(previous, d, bookId));
+          if (typeof d.stepId === "string" && (!viewedPreviewStep.current || d.stepId === viewedPreviewStep.current)) {
+            if (needsCreationPreviewReload(latestPreview.current, d)) void recoverText(d.stepId, d);
+            else setCreationPreview(previous => reduceCreationPreview(previous, d, bookId));
+          }
           if (d.phase === "complete" && d.stepId === "outline" && bookId) {
             void fetchCreationPreview(bookId).then(data => { if (currentBook.current === bookId) setOutlinePreview(data.outline); }).catch(() => undefined);
           }
@@ -415,12 +509,36 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
             setSnapshot((previous) => previous && previous.workflowId === next.workflowId && previous.version > next.version ? previous : next);
             if (!statusRef.current || statusRef.current.workflowId !== next.workflowId || statusRef.current.version <= next.version) statusRef.current = next;
             setLastUpdated(Date.now());
+          } else if (d.progress || typeof d.version === "number") {
+            const change = d.progress as WorkflowSnapshot | undefined;
+            const workflowId = change?.workflowId ?? d.loopId;
+            const version = change?.version ?? (d.version as number);
+            const previous = statusRef.current;
+            if (previous && previous.workflowId === workflowId && previous.version >= version) break;
+            const step = change?.steps.find(row => row.id === change.currentStepId);
+            // A single start event (plus workflow.started for a queued book) cannot insert other steps.
+            if (change && d.transition === "started" && previous && previous.workflowId === workflowId && change.status === "running" && step?.status === "running"
+              && change.version === previous.version + (previous.status === "queued" ? 2 : 1)
+              && previous.steps.some(row => row.id === step.id)) {
+              const next = { ...previous, ...change, steps: previous.steps.map(row => row.id === step.id ? step : row) };
+              statusRef.current = next;
+              setSnapshot(next);
+              setLastUpdated(Date.now());
+            } else {
+              void refresh().then(latest => {
+                // A resume and its step start can share an in-flight read that saw only the resume.
+                if (currentBook.current === bookId && latest && latest.workflowId === workflowId && latest.version < version) return refresh();
+              }).catch(() => undefined);
+            }
           } else void refresh().catch(() => undefined);
           break;
         case "stream:resync":
-          void refresh().catch(() => undefined);
-          setChapterTick(tick => tick + 1);
-          bumpSim();
+          if (previouslyConnected || Date.now() - lastRefreshAtRef.current > 1500) {
+            reloadCatalog(event.sequence);
+            void refresh().catch(() => undefined);
+            setChapterTick(tick => tick + 1);
+          }
+          bumpSim(event.sequence);
           break;
         case "creation-loop:error":
           setError(typeof d.error === "string" ? d.error : typeof d.message === "string" ? d.message : "编排出错");
@@ -428,27 +546,32 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
         // 只当作「有新东西了」的信号：内容以 PG 为准，这里不解析消息体。
         case "chat:round":
           if (typeof d.bookId === "string" && d.bookId !== bookId) break;
-          bumpSim();
+          bumpSim(event.sequence);
           break;
         default: break;
       }
     };
+    let previouslyConnected = false;
     const es = new AgentEventSource(handle, undefined, { watchBookId: bookId, pauseWhenHidden: true, onConnectionChange: (state) => {
       setConnected(state === "connected");
-      if (state === "connected") { void refresh().catch(() => undefined); bumpSim(); }
+      if (state === "connected") {
+        // The first stream sends resync; a resumed cursor may have no new frames.
+        if (previouslyConnected && Date.now() - lastRefreshAtRef.current > 1000) { void refresh().catch(() => undefined); bumpSim(); }
+        previouslyConnected = true;
+      }
     } });
     es.connect();
     const restore = () => {
       if (document.visibilityState !== "visible") return;
-      void refresh().catch(() => undefined);
+      if (Date.now() - lastRefreshAtRef.current > 1000) void refresh().catch(() => undefined);
       bumpSim();
     };
     document.addEventListener("visibilitychange", restore);
-    return () => {
+    return () => { subscribed = false;
       document.removeEventListener("visibilitychange", restore);
       es.disconnect();
     };
-  }, [bookId, refresh, sessionId]);
+  }, [bookId, refresh, bumpSim, reloadCatalog]);
 
   /* ── 派生：每个步骤类型的状态 ── */
   const byType = useMemo(() => {
@@ -512,7 +635,7 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
     return index;
   }, [snapshot]);
 
-  const { runs: simRuns, error: historyError } = useSimulationFeed(bookId, SIM_STAGE_OF_STEP[activeType], simTick);
+  const { runs: simRuns, error: historyError } = useSimulationFeed(panelsBook, SIM_STAGE_OF_STEP[activeType], simTick, simHistoryCursor);
   const canAct =
     isCurrent && isAwaitingReview(snapshot?.status) && !!sessionId && !!loopId && !busy && !chatBusy;
 
@@ -521,7 +644,8 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
   // 回看已写完的章节时读章节文件：聊天里修订旧章只改文件，步骤快照不变，
   // 不读文件的话作者永远看不到修订结果（2026-09-24《诡异收藏家》第 1 章）。
   const [liveChapter, setLiveChapter] = useState<{ key: string; version: number; chapter: LiveChapter } | null>(null);
-  useEffect(() => {
+  // Start the visible manuscript read before ancillary panels begin their passive reads.
+  useLayoutEffect(() => {
     if (!bookId || activeType !== "chapter_write" || chapterNo === null || !activeStep?.output) return;
     const key = `${bookId}:${chapterNo}`;
     let cancelled = false;
@@ -547,13 +671,23 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
   const activeActivity = activeStep ? activities[activeStep.id] : undefined;
   const currentActivity = snapshot?.currentStepId ? activities[snapshot.currentStepId] : undefined;
   const chapterTask = snapshot?.currentStepId?.startsWith("chapter_write-");
-  const stageScroll = useFollowOutput(`${bookId}:${activeStep?.id}`, creationPreview?.text, !viewingGraph && isCurrent && workflowBusy);
+  const writingThought = activeState === "running" && isCurrent && thinking && thinking.bookId === bookId
+    && thinking.stepId === activeStep?.id && thinking.workflowId === snapshot?.workflowId
+    && thinking.attempt !== undefined && thinking.attempt >= activeStep.attempt
+    && !(creationPreview && creationPreview.requestId === thinking.requestId && !creationPreview.awaitingText
+      && previewText(creationPreview.text, creationPreview.structured).trim())
+    ? thinking.parts.map(part => part.text).join("\n") : "";
+  const stageScroll = useFollowOutput(`${bookId}:${activeStep?.id}`, writingThought || creationPreview?.text, !viewingGraph && isCurrent && workflowBusy);
   useEffect(() => {
     if (!bookId || !activeStep?.id) return;
+    const previewKey = `${bookId}:${activeStep.id}`;
+    const now = Date.now();
+    if (lastPreviewFetchRef.current?.key === previewKey && now - lastPreviewFetchRef.current.at <= 400) return;
+    lastPreviewFetchRef.current = { key: previewKey, at: now };
     let cancelled = false;
     void fetchCreationPreview(bookId,activeStep.id).then(data => {
       if (cancelled || viewedPreviewStep.current !== activeStep.id) return;
-      setCreationPreview(previous => !data.preview || previous?.stepId === data.preview.stepId ? restoreCreationPreview(previous, data.preview) : data.preview);
+      setCreationPreview(previous => restoreCreationPreview(!data.preview || previous?.stepId === data.preview.stepId ? previous : null, data.preview));
       if (data.activity) setActivities(previous => { const next = mergeCreationActivity(previous[data.activity!.stepId],data.activity!,bookId); return next ? {...previous,[next.stepId]:next} : previous; });
       if (stepTypeOf(activeStep.id) === "outline") setOutlinePreview(data.outline);
     }).catch(() => undefined);
@@ -564,35 +698,12 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
   const savedTitle = currentTitle ?? titleOutput?.title ?? (intentOutput?.intent as { title?: string } | undefined)?.title;
   const bookTitle = bookId ? `《${typeof savedTitle === "string" ? savedTitle : bookId}》` : "尚未命名";
 
-  /* 章节索引（标题/字数）：目录用，跟着快照的章节步一起刷新。 */
-  const [chapterIndex, setChapterIndex] = useState<ReadonlyArray<ChapterSummary>>([]);
-  const chapterStepCount = useMemo(
-    () => (snapshot?.steps ?? []).filter((s) => stepTypeOf(s.id) === "chapter_write").length,
-    [snapshot],
-  );
-  useEffect(() => {
-    if (!bookId) return;
-    let cancelled = false;
-    const revision = catalogRevision.current;
-    void fetchChapterCatalog(bookId)
-      .then((d) => { if (!cancelled) setChapterIndex(previous => {
-        if (revision === catalogRevision.current) return d.chapters;
-        // 请求期间收到新批次时，旧响应只补历史条目，不能抹掉实时产出。
-        const byNumber = new Map(d.chapters.map(ch => [ch.number, ch]));
-        for (const ch of previous) byNumber.set(ch.number, ch);
-        return [...byNumber.values()].sort((a, b) => a.number - b.number);
-      }); })
-      .catch(() => undefined);
-    return () => { cancelled = true; };
-  }, [bookId, chapterStepCount, snapshot?.status, chatBusy, chapterTick, connected]);
-
   // 目录生成即入索引，正文步骤之后才出现；两者合并显示。
   const castChapters = useMemo<ReadonlyArray<CastChapter>>(
     () => catalogChapters(chapterIndex, snapshot?.steps ?? [], snapshot?.currentStepId),
     [snapshot, chapterIndex],
   );
   const plannedChapter = chapterIndex.find(ch => ch.number === plannedChapterNumber) ?? null;
-  useEffect(() => { setChapterIndex([]); setPlannedChapterNumber(null); }, [bookId]);
 
   /**
    * 面板实际展示的仿真：正文步再按**章**收一次。
@@ -608,6 +719,8 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
     [visibleRuns],
   );
   const simConfigStage = SIM_CONFIG_STAGE_OF_STEP[activeType];
+  const showSimulationPanel = !preBook && simConfigStage && shouldShowSimulation(strategy, visibleRuns);
+  const simulation = useSimulationSettings(strategy === "simulate" || showSimulationPanel ? panelsBook : undefined);
   const hasCurrentPreview = Boolean(creationPreview && creationPreview.bookId === bookId && creationPreview.stepId === activeStep?.id
     && previewText(creationPreview.text, creationPreview.structured));
   const hasVisibleLegacyOutlineDraft = Boolean(activeType === "outline" && outlinePreview?.text
@@ -624,6 +737,7 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
     setError(null);
     if (!stepId) return;
     setCreationPreview(previous => previous?.stepId === stepId ? null : previous);
+    setThinking(previous => previous?.stepId === stepId ? null : previous);
     setActivities(previous => {
       if (!(stepId in previous)) return previous;
       const next = { ...previous };
@@ -641,7 +755,12 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
     setBusy(true);
     clearStaleStepRun(stepId);
     try {
-      await regenerateLoopStep({ bookId, loopId, stepId, ...(fb ? { feedback: fb } : {}) });
+      const choice = composer.selected ?? await fetchRequestModel();
+      await regenerateLoopStep({
+        bookId, loopId, stepId,
+        service: choice.service, model: choice.id,
+        ...(fb ? { feedback: fb } : {}),
+      });
       setRejecting(false);
       setViewing(stepId);   // 停在这一章，看它重跑
       await refresh();
@@ -655,21 +774,9 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
   };
 
   /* 章节过程卡的数据：章节索引里的审计/规范/结算留痕（章节步才取）。 */
-  const [chapterMeta, setChapterMeta] = useState<ChapterSummary | null>(null);
-  useEffect(() => {
-    if (!bookId || activeType !== "chapter_write" || !chapterNo) {
-      setChapterMeta(null);
-      return;
-    }
-    let cancelled = false;
-    void fetchBook(bookId)
-      .then((d) => {
-        if (cancelled) return;
-        setChapterMeta((d.chapters ?? []).find((c) => c.number === chapterNo) ?? null);
-      })
-      .catch(() => undefined);
-    return () => { cancelled = true; };
-  }, [bookId, activeType, chapterNo]);
+  const chapterMeta = activeType === "chapter_write"
+    ? chapterIndex.find(chapter => chapter.number === chapterNo) ?? null
+    : null;
 
   /* ── 审阅动作 ── */
   const act = async (decision: "confirm" | "reject", fb?: string) => {
@@ -682,7 +789,7 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
       if (!accepted) return false;
       setRejecting(false);
       setViewing(decision === "reject" ? snapshot.currentStepId : null);
-      await refresh();
+      await (refreshFlight.current ?? refresh());
       return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : "操作失败");
@@ -743,8 +850,11 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
     if (snapshot?.status === "failed" || activeState === "failed") clearStaleStepRun(activeStep?.id ?? snapshot?.currentStepId);
     else setError(null);
     try {
-      await conversation.action(snapshot?.status === "failed" ? "retry" : "resume");
-      await refresh();
+      const choice = composer.selected ?? await fetchRequestModel();
+      await conversation.action(snapshot?.status === "failed" ? "retry" : "resume", undefined, {
+        service: choice.service, model: choice.id,
+      });
+      await (refreshFlight.current ?? refresh());
     } catch (e) {
       setError(e instanceof Error ? e.message : "重试失败");
     } finally {
@@ -764,24 +874,6 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
     setError(null);
     try {
       await draftRef.current.retry();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "重试失败");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  /**
-   * 换模型重试：仅本次执行使用右栏选择，恢复失败步骤。
-   */
-  const retryWithModel = async () => {
-    if (!bookId || !loopId || !composer.selected || busy || chatBusy || workflowBusy) return;
-    setBusy(true);
-    if (snapshot?.status === "failed" || activeState === "failed") clearStaleStepRun(activeStep?.id ?? snapshot?.currentStepId);
-    else setError(null);
-    try {
-      await conversation.action(snapshot?.status === "failed" ? "retry" : "resume",undefined,{service:composer.selected.service,model:composer.selected.id});
-      await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : "重试失败");
     } finally {
@@ -895,6 +987,16 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
     onClick={event => { setTaskAnchor(event.currentTarget); setTaskView("summary"); if (taskOpen) closeTask(); else setTaskOpen(true); }}>
     <ListChecks size={16} />任务 <span role="status" aria-live="polite">{pendingCount ? `待确认 ${pendingCount} 项` : taskStatusLabel}</span>
   </button>;
+  const creationSettingsOpen = !!bookId && creationSettingsBook === bookId;
+  const toggleCreationSettings = () => setCreationSettingsBook(bookId && !creationSettingsOpen ? bookId : null);
+  const creationSettingsButton = bookId && !preBook && <AgentConfigurationToggle label="创作设置"
+    open={creationSettingsOpen} controls={creationSettingsId} onToggle={toggleCreationSettings} />;
+  const renderCreationSettings = (simulationFields?: ReactNode) => bookId && !preBook && creationSettingsOpen && <BookCreationSettings
+    key={bookId} bookId={bookId} id={simulationFields === undefined ? creationSettingsId : undefined}
+    thinking={bookThinking} thinkingAlwaysOn={composer.selected?.thinkingAlwaysOn}
+    autoRun={autoRun} autoRunBusy={autoRunBook !== bookId || autoRunBusy} autoRunError={autoRunError}
+    onAutoRunChange={toggleAutoRun} simulationFields={simulationFields}
+    onClose={() => setCreationSettingsBook(openBook => openBook === bookId ? null : openBook)} />;
 
   return (
     <div className="wb">
@@ -904,7 +1006,7 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
         <WorkflowStageRail stages={CREATION_LOOP_STEP_TYPES.map(type => ({ id: type,label: CREATION_STEP_LABELS_ZH[type],subtitle: CREATION_STEP_SUBTITLES[type],state: stateOf(type),selected: activeType === type }))}
           onSelect={type => setViewing(byType.get(type as CreationLoopStepType)?.id ?? null)} />
         <div className="wb-top-right">
-          <BookSyncStatus bookId={bookId} />
+          <BookSyncStatus bookId={panelsBook} />
           {/* 引擎是书的属性，任务状态统一由中间工具区或手机助手栏头的任务入口呈现。 */}
           {fastEngine && (
             <span className="wb-engine-tag tip">
@@ -915,20 +1017,20 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
               </span>
             </span>
           )}
-          <div ref={setToolbarTarget} className="wb-layout-controls" />
           {preBook && <select aria-label="创作引擎" value={routeStrategy} disabled={draftPhase === "creating"} onChange={(e) => setRouteStrategy(e.target.value as "fast" | "simulate")}>
             <option value="fast">快速直出</option>
             <option value="simulate" disabled={!canSimulate}>世界模拟 · 会员</option>
           </select>}
           <span className="wb-progress">{doneCount} / 6</span>
           {bookId && <TheaterMasks to={`/conversation/${bookId}`} />}
-
         </div>
       </header>
 
-      <DeconstructionLayout variant="workbench" toolbarTarget={toolbarTarget} assistantRequest={assistantRequest} readingRequest={readingRequest}
+      <DeconstructionLayout variant="workbench" assistantRequest={assistantRequest} readingRequest={readingRequest}
         assistantLabel="助手" contentKey={`${bookId}:${activeStep?.id}:${viewingGraph}:${viewingSetting}`}>
+        {panelToggles => <>
         <CastPanel
+          headerActions={panelToggles.left}
           simulationEnabled={simulation.settings?.enabled !== false && (strategy === "simulate" || (strategy === null && hasSim))}
           bookTitle={bookTitle}
           stepsDone={doneCount}
@@ -963,8 +1065,9 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
           <main className="wb-stage">
             <div className="wb-stage-head">
               <div><h1 className="wb-stage-title">第 {plannedChapter.number} 章 · {plannedChapter.title}</h1><div className="wb-stage-sub">目录已保存 · 待写正文</div></div>
-              <div className="wb-stage-actions">{taskButton()}{returnToReview}</div>
+              <div className="wb-stage-actions">{returnToReview}{creationSettingsButton}{taskButton()}</div>
             </div>
+            {renderCreationSettings()}
             <section className="wb-chapter-note"><header className="wb-chapter-note-head">章节摘要</header><div className="wb-chapter-note-body">{plannedChapter.summary || "本章尚未生成摘要"}</div></section>
             {plannedChapter.hook && <section className="wb-chapter-note is-end"><header className="wb-chapter-note-head">章尾钩子</header><div className="wb-chapter-note-body">{plannedChapter.hook}</div></section>}
           </main>
@@ -981,17 +1084,19 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
               </div>
             </div>
             <div className="wb-stage-actions">
-              {returnToReview}{taskButton()}
+              {returnToReview}{!viewingGraph && !plannedChapter && !showSimulationPanel && creationSettingsButton}{taskButton()}
               {(activeType !== "chapter_write" || !isCurrent) && <StepBadge state={activeState} label={activeStep?.status === "paused" ? "已暂停" : preBook && draftPhase === "clarifying" ? "待补充方向" : undefined} />}
               {/* 正文操作（编辑/收起/检测）与任务入口同排：头部单行，不再占第二行空白。 */}
               <div className="wb-chapter-toolbar" ref={setChapterToolbar} />
             </div>
           </div>
+          {!viewingGraph && !plannedChapter && !showSimulationPanel && renderCreationSettings()}
 
-          {!preBook && simConfigStage && shouldShowSimulation(strategy, visibleRuns) && (
+          {showSimulationPanel && !viewingGraph && !plannedChapter && (
             <SimulationPanel key={`${bookId}:${activeType}`} stage={simConfigStage} label={CREATION_STEP_LABELS_ZH[activeType]}
               runs={visibleRuns} running={activeState === "running" && isCurrent} compact={hasCurrentPreview || activeState !== "running"}
-              settings={simulation.settings} saving={simulation.saving} error={simulation.error || historyError || ""} onSave={simulation.save} onReload={() => { void simulation.reload(); setSimTick(t => t+1); }} />
+              settings={simulation.settings} saving={simulation.saving} error={simulation.error || historyError || ""} onSave={simulation.save} onReload={() => { void simulation.reload(); setSimTick(t => t+1); }}
+              creationSettings={{ open: creationSettingsOpen, onToggle: toggleCreationSettings, render: renderCreationSettings }} />
           )}
 
           {stageScroll.paused && <button className="wb-follow-output" onClick={stageScroll.resume}>↓ 回到最新输出</button>}
@@ -1040,18 +1145,19 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
             />
           ) : activeState === "running" || (isCurrent && snapshot?.status === "paused" && hasCurrentPreview && activeState !== "done" && activeState !== "review") ? (
             <>
-              {!hasCurrentPreview && visibleRuns.length === 0 && <RunningPanel type={activeType} governance={governance} />}
-              {creationPreview?.bookId === bookId && creationPreview.stepId === activeStep?.id && <GenerationPreview preview={creationPreview} label={snapshot?.status === "paused" ? "已暂停" : activeActivity && activeType === "chapter_write" ? activitySummary(activeActivity, workflowBusy) : undefined} />}
+              {writingThought && <ThinkingOutput text={writingThought} />}
+              {!writingThought && !hasCurrentPreview && visibleRuns.length === 0 && <RunningPanel type={activeType} governance={governance} />}
+              {!writingThought && creationPreview?.bookId === bookId && creationPreview.stepId === activeStep?.id && <GenerationPreview preview={creationPreview} label={snapshot?.status === "paused" ? "已暂停" : activeActivity && activeType === "chapter_write" ? activitySummary(activeActivity, workflowBusy) : undefined} />}
             </>
           ) : activeState === "failed" ? (
             <WorkflowError error={activeStep?.error || "未知错误"} title={`${CREATION_STEP_LABELS_ZH[activeType]}失败${activeStep?.attempt ? ` · 第 ${activeStep.attempt} 次尝试` : ""}`}>
                 {creationPreview?.bookId === bookId && creationPreview.stepId === activeStep?.id && <details><summary>查看本次已产出内容（创作步骤尚未完成）</summary>{activeType === "chapter_write" ? <StepOutput key={creationPreview.requestId} type="chapter_write" output={{content:previewText(creationPreview.text, creationPreview.structured)}} chapterDetection={chapterDetection} /> : <div className="so-block-body">{previewText(creationPreview.text, creationPreview.structured)}</div>}</details>}
                 <div className="wb-failed-actions">
-                  {/* 两个重试入口都使用下拉当前选择，保存成功后才恢复失败步骤。 */}
                   <ModelPicker
                     compact models={composer.models} selected={composer.selected ?? null}
                     onChange={composer.selectModel} disabled={busy || chatBusy || workflowBusy}
                     notice={composer.modelNotice} loading={composer.modelsLoading} onLoadModels={composer.loadModels}
+                    thinkingControl={bookThinking}
                   />
                   <Button
                     size="sm"
@@ -1061,15 +1167,6 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
                   >
                     {busy ? <Loader2 size={14} className="spin" /> : <RotateCcw size={14} />}
                     重新生成
-                  </Button>
-                  <Button
-                    size="sm"
-                    className="wb-foot-action is-warn"
-                    onClick={() => void retryWithModel()}
-                    disabled={busy || chatBusy || workflowBusy || !composer.selected}
-                  >
-                    {busy ? <Loader2 size={14} className="spin" /> : <RotateCcw size={14} />}
-                    换模型重试
                   </Button>
                 </div>
             </WorkflowError>
@@ -1083,16 +1180,16 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
                     <Button size="sm" variant="secondary" className="wb-foot-action" disabled={editing.saving || !editing.text.trim()} onClick={() => {
                       setEditing({ ...editing, saving: true, error: "" });
                       void saveChapterText(bookId, chapterNo, editing.text)
-                        .then(() => { setEditing(null); setChapterTick(tick => tick + 1); })
+                        .then(() => { setEditing(null); setChapterTick(tick => tick + 1); reloadCatalog(); })
                         .catch(e => setEditing(current => current && { ...current, saving: false, error: e instanceof Error ? e.message : "保存失败" }));
                     }}>{editing.saving ? "保存中…" : "保存并覆盖本章"}</Button>
                     <Button size="sm" variant="secondary" className="wb-foot-action" disabled={editing.saving} onClick={() => setEditing(null)}>取消</Button>
-                    <span className="wb-edit-hint">保存后覆盖本章正文，并标记为待审阅；已写好的后续章节不受影响。</span>
+                    <span className="wb-edit-hint">保存后直接覆盖并生效本章正文；已写好的后续章节不受影响。</span>
                   </div>
                 </div>
               )}
               {revisedChapter && <div className="wb-revised-note" role="status">
-                本章在成文之后已修订{revisedChapter.status === "ready-for-review" ? "，待审阅" : revisedChapter.status === "audit-failed" ? "，审计未通过" : ""}。下方显示修订后的正文{revisedChapter.title ? `（${revisedChapter.title}）` : ""}。
+                本章在成文之后已修订。下方显示最新正文{revisedChapter.title ? `（${revisedChapter.title}）` : ""}。
               </div>}
               {chapterIndexMeta?.summary && <section className="wb-chapter-note"><header className="wb-chapter-note-head">章节摘要</header><div className="wb-chapter-note-body">{chapterIndexMeta.summary}</div></section>}
               {(!hasVisibleLegacyOutlineDraft || (activeStep?.output && Object.keys(activeStep.output).length > 0)) && <StepOutput key={`${bookId}:${activeStep?.id}`} type={activeType} output={truthChapter && activeStep?.output
@@ -1118,10 +1215,10 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
             transport: { key: `workbench:book-create:${draftId}`, retainSession: true, createSession: async () => { if (!draftRef.current) throw new Error("意图卡尚未连接"); return draftRef.current.ensureSession(); }, prepareSession: async (id, signal) => { await adoptGeneralSession(id, signal); },
               submit: async input => { if (!draftRef.current) throw new Error("意图卡尚未连接"); return draftRef.current.sendMessage(input); } },
             initialMessage: routeState?.initialInput ?? { text: instruction, files: [] }, autoSendInitial: true,
-          } : { bookContext: { sessionKind: "book" } }}
+          } : { bookContext: { sessionKind: "book" }, thinkingControl: bookThinking, ...(bookId && chapterNo ? { artifactScope: { kind: "novel_chapter", bookId, chapterNumber: chapterNo } } : {}) }}
           reviewDisabled={!canAct || viewingGraph || !!plannedChapter || editing?.key === editKey}
           onView={viewCurrentReview}
-          headerActions={taskButton(true)}
+          headerActions={<>{taskButton(true)}{panelToggles.right}</>}
           reviewAction={preBook && currentReview ? { ...currentReview, disabled: currentReview.disabled || busy || chatBusy || workflowBusy } : undefined}
           taskActions={(preBook && currentReview && taskChipAction) || pendingReviews.length > 0 || needsAdoption ? <div className="cop-confirmations" aria-label="待你处理">
             {pendingReviews.map(review => <div className="cop-room-review" key={review.id}><strong>{review.label} · {review.status === "voting" ? "待表决" : "异议窗口"}</strong><Button size="sm" variant="secondary" onClick={event => openTaskDetail("room", event.currentTarget)}>查看评审</Button></div>)}
@@ -1136,12 +1233,14 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
           toolbarActions={bookId && <>
             <button type="button" className="cop-qk" title="多人共创时的评审与异议都在这里" onClick={event => openTaskDetail("room", event.currentTarget)}>编剧室 · 多人评审</button>
             <button type="button" className="cop-qk" title="不同意正史走向？从最新一章拉一条支线自己写，写好可申请并入" onClick={event => openTaskDetail("branches", event.currentTarget)}>拉一条支线</button>
-            <button type="button" className="cop-qk" title="重新拉取本书的最新状态；界面数据看着不对时点它" onClick={() => { void refresh().catch(() => undefined); bumpSim(); }}>刷新进度</button>
+            <button type="button" className="cop-qk" title="重新拉取本书的最新状态；界面数据看着不对时点它" onClick={() => { reloadCatalog(); void refresh().catch(() => undefined); bumpSim(); }}>刷新进度</button>
             {canRegenerate && !loopFailed && <button type="button" className="cop-qk" disabled={busy || chatBusy} title="不改动要求，重新生成本步" onClick={() => { if (activeStep) void regenerate(activeStep.id); }}>原样重跑本步</button>}
           </>}
           notice={<>
-            {bookId && !preBook && <StyleAssetPicker bookId={bookId} />}
-            {bookId && !preBook && <SourceInheritanceNotice bookId={bookId} />}
+            {panelsBook && <Fragment key={JSON.stringify([portraitOwner, panelsBook])}>
+              <StyleAssetPicker bookId={panelsBook} />
+              <SourceInheritanceNotice bookId={panelsBook} />
+            </Fragment>}
             {[error, syncError, historyError].filter(Boolean).map((message, index) => <div className="wb-chat-error" role="alert" key={index}>{message}</div>)}
             {!preBook && !connected && lastUpdated && <div className="cop-hint" role="status">正在重连，任务状态待同步</div>}
           </>}
@@ -1159,7 +1258,7 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
           progress={chapterTask ? progress : withWorkflowProgress(progress, snapshot)}
           {...(bookId ? { graphId: bookId } : {})}
           author={STEP_AUTHOR[activeType]}
-          {...(bookId ? { autoRun, onAutoRunChange: (v: boolean) => void toggleAutoRun(v), autoRunDisabled: preBook } : {})}
+          {...(bookId ? { autoRun, onAutoRunChange: toggleAutoRun, autoRunDisabled: preBook || autoRunBook !== bookId || autoRunBusy } : {})}
           hint={
             preBook
               ? draftPhase === "ready" ? "意图卡已整理好。可以在中间选择书名并确认，也可以在这里继续提出调整。" : "在这里回答规划师，也可以补充想保留或想改变的设定。"
@@ -1186,6 +1285,7 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
         </PortraitProvider>
 
         </aside>
+        </>}
       </DeconstructionLayout>
       <WorkbenchTaskPanel open={taskOpen} anchor={taskAnchor} onClose={closeTask} report={taskView !== "summary"} title={taskView === "room" ? "编剧室" : taskView === "branches" ? "支线" : undefined}>
         <div className="wb-task-summary-content" hidden={taskView !== "summary"}>
@@ -1265,8 +1365,8 @@ function WorkbenchContent({ draftId }: { draftId?: string }) {
             {snapshot?.status === "succeeded" && <div className="cop-hint">本次创作已完成。</div>}
             {snapshot?.status === "cancelled" && <div className="cop-hint">任务已取消。</div>}
         </div>
-        <section hidden={taskView !== "room"}>{bookId && <WritersRoomPanel key={bookId} bookId={bookId} refreshKey={`${snapshot?.status}:${snapshot?.currentStepId}`} onPendingChange={onRoomPending} />}</section>
-        <section hidden={taskView !== "branches"}>{bookId && <BranchesPanel key={bookId} bookId={bookId} canWrite refreshKey={`${snapshot?.status}:${snapshot?.currentStepId}`} />}</section>
+        <section hidden={taskView !== "room"}>{panelsBook && <WritersRoomPanel key={panelsBook} bookId={panelsBook} refreshKey={roomRevision} onPendingChange={onRoomPending} />}</section>
+        <section hidden={taskView !== "branches"}>{bookId && taskOpen && taskView === "branches" && <BranchesPanel key={bookId} bookId={bookId} canWrite refreshKey={`${snapshot?.status}:${snapshot?.currentStepId}`} />}</section>
         <section key={chapterVisible ? editKey : "no-chapter"} id="wb-report-panel" className="wb-chapter-report" hidden={taskView !== "report"}>
           <button type="button" className="wb-report-back" onClick={() => setTaskView("summary")}>返回任务摘要</button>
           <button type="button" className="wb-report-back" onClick={() => { setTaskOpen(false); setReadingRequest(value => value + 1); }}>返回正文</button>

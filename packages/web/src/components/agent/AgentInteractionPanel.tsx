@@ -17,7 +17,7 @@ import type { WorkbenchReviewAction } from "../../lib/workbench-chat";
 export type { AgentInteractionActivity } from "../../lib/general-agent-state";
 type Interaction = { snapshot: AgentInteractionSnapshot; busy?: boolean; reviewDisabled?: boolean; onView?: () => void;
   onAction: (kind: AgentInteractionCommand["kind"], feedback?: string) => void };
-type ComposerContentOptions = Pick<ComponentProps<typeof GeneralComposer>, "context" | "skillDomain" | "placeholder" | "officialPersonaId" | "suggestion" | "strategy" | "capabilityRefs" | "banner" | "onAccepted" | "onRequireLogin" | "toolbar" | "autoRun" | "onAutoRunChange" | "autoRunDisabled" | "transport" | "bookContext" | "theater" | "initialSummoned" | "initialDistill" | "onSummonedChange" | "graphId" | "disabled" | "profileSelection" | "initialMessage" | "autoSendInitial" | "tools" | "attachmentButton" | "capabilityMenuKinds" | "presentation" | "homeToolStyle" | "videoModelOptions" | "onComposerMenuControl" | "onPromptCommand">;
+type ComposerContentOptions = Pick<ComponentProps<typeof GeneralComposer>, "context" | "artifactScope" | "thinkingControl" | "skillDomain" | "placeholder" | "officialPersonaId" | "suggestion" | "strategy" | "capabilityRefs" | "banner" | "onAccepted" | "onRequireLogin" | "toolbar" | "autoRun" | "onAutoRunChange" | "autoRunDisabled" | "transport" | "bookContext" | "theater" | "initialSummoned" | "initialDistill" | "onSummonedChange" | "graphId" | "disabled" | "profileSelection" | "initialMessage" | "autoSendInitial" | "tools" | "attachmentButton" | "capabilityMenuKinds" | "presentation" | "homeToolStyle" | "videoModelOptions" | "onComposerMenuControl" | "onPromptCommand">;
 interface PanelLayout { messagesClassName?: string; inputClassName?: string; containerRef?: Ref<HTMLDivElement> }
 interface CanonicalPanel extends PanelLayout {
   conversation: AgentConversationController;
@@ -220,6 +220,7 @@ export function AgentInteractionPanel(props: CanonicalPanel) {
           context={[props.composerOptions?.context,workTeamComposerContext(teamSelection)].filter(Boolean).join("\n\n") || undefined}
           onAccepted={sessionId=>{setTeamDraft(null);props.composerOptions?.onAccepted?.(sessionId);}}
           binding={conversation.binding} initialSelection={conversation.selection} question={conversation.question} questionTarget={questionTarget}
+          disabled={props.composerOptions?.disabled || Boolean(interaction?.busy)}
           execution={composerActivity} conversationState={conversation.state} resourceLabels={conversation.resourceLabels} onReady={conversation.ready} onControl={conversation.controlReady} onSent={conversation.sent}
         />}
       </>

@@ -29,6 +29,7 @@ export type WorkflowEventType =
   | "workflow.succeeded"
   | "workflow.cancelled"
   | "workflow.steps-inserted"
+  | "workflow.chapter-plans-linked"
   | "step.started"
   | "step.usage-recorded"
   | "step.output-written"
@@ -101,6 +102,8 @@ export interface WorkflowArtifactWriter {
 }
 
 export interface WorkflowStepContext {
+  /** Events already read under the execution lease, before this attempt started. */
+  readonly previousStepEvents?: ReadonlyArray<PersistedWorkflowEvent>;
   readonly workflowId: string;
   readonly stepId: string;
   readonly attempt: number;
@@ -116,6 +119,14 @@ export interface WorkflowStepContext {
 export interface WorkflowStepContinuation {
   readonly beforeStepId: string;
   readonly steps: ReadonlyArray<WorkflowStepPlan>;
+  readonly preserveAnchorState?: boolean;
+}
+
+/** Return to the existing prerequisite, then resume the requesting step under its original plan. */
+export class WorkflowStepPrerequisite extends Error {
+  constructor(readonly stepId: string, readonly details: Readonly<Record<string, unknown>>, message: string) {
+    super(message);
+  }
 }
 
 export interface WorkflowStepResult {
@@ -161,6 +172,7 @@ export interface WorkflowStepSnapshot {
   readonly version: number;
   readonly status: WorkflowStepStatus;
   readonly attempt: number;
+  readonly startedAt?: string;
   readonly fingerprint: string | null;
   readonly sourceDigest: string | null;
   readonly artifacts: ReadonlyArray<ArtifactRef>;

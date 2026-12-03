@@ -1,16 +1,10 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle } from "lucide-react";
-import { fetchBook, regenerateSourceInheritance } from "../lib/api";
+import { fetchWorkbenchAssets, regenerateSourceInheritance } from "../lib/api";
 import { Button } from "./ui/Button";
 
 const MOUNT_LABELS = { styleGuide: "母本文风指南", examples: "母本表达例证", finale: "母本终局状态卡" } as const;
 type MountKey = keyof typeof MOUNT_LABELS;
-
-interface InheritanceReport {
-  readonly styleGuide?: { readonly status?: string; readonly reason?: string };
-  readonly examples?: { readonly status?: string; readonly reason?: string };
-  readonly finale?: { readonly status?: string; readonly reason?: string };
-}
 
 /**
  * 二创继承失败提示条：建书时的挂载回执（book.sourceInheritance）里任何挂载件
@@ -24,9 +18,9 @@ export function SourceInheritanceNotice({ bookId }: { readonly bookId: string })
 
   useEffect(() => {
     let cancelled = false;
-    void fetchBook(bookId).then((detail) => {
+    void fetchWorkbenchAssets(bookId).then((detail) => {
       if (cancelled) return;
-      const report = detail.book?.sourceInheritance as InheritanceReport | undefined;
+      const report = detail.sourceInheritance;
       if (!report) { setFailed(null); return; }
       const absent = (Object.keys(MOUNT_LABELS) as MountKey[]).filter(key => report[key]?.status === "absent");
       setFailed(absent.length ? absent : null);

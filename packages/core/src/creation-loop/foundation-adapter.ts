@@ -1,5 +1,5 @@
 import { getBookPersistence } from "../state/book-persistence.js";
-import type { WorkflowUsage } from "../workflow/contracts.js";
+import type { WorkflowStepContext, WorkflowUsage } from "../workflow/contracts.js";
 import type {
   CreationLoopStepExecution,
   CreationLoopStepHandlers,
@@ -131,6 +131,7 @@ export interface FoundationGeneration<Output> {
 export interface CreationFoundationRequest {
   readonly input: Readonly<Record<string, unknown>>;
   readonly signal: AbortSignal;
+  readonly execution?: Pick<WorkflowStepContext, "workflowId" | "stepId" | "attempt">;
   readonly requestId?: string;
   readonly retryProviderRequest?: boolean;
   readonly reviewFeedback?: string;
@@ -230,6 +231,7 @@ export function createFoundationHandlers(
       const generation = await generationCheckpoints.stage("generation", generationDependency, readWorldview, async () => {
         const generated = await port.generateWorldview({
           input, signal: execution.context.signal, requestId: execution.context.requestId,
+          execution: execution.context,
           retryProviderRequest: execution.context.retryProviderRequest, reviewFeedback: execution.reviewFeedback,
         });
         generationUsage = generated.usage;
@@ -327,6 +329,7 @@ export function createFoundationHandlers(
         model: "title-synopsis", metadata: {} });
       const generation = await checkpoints.stage("generation", dependency, readTitleSynopsis, () => port.generateTitleSynopsis({
         input: titleInput, signal: execution.context.signal, requestId: execution.context.requestId,
+        execution: execution.context,
         retryProviderRequest: execution.context.retryProviderRequest, reviewFeedback: execution.reviewFeedback, worldview,
       }));
       // 意图卡已定书名、且作者没提改名意见时，这一步只完善简介：书名就是那个定稿，
@@ -417,6 +420,7 @@ export function createFoundationHandlers(
       const generation = await checkpoints.stage("generation", { worldview, titleSynopsis }, readOutline, () => port.generateOutline({
         input: outlineInput,
         signal: execution.context.signal,
+        execution: execution.context,
         requestId: execution.context.requestId,
         retryProviderRequest: execution.context.retryProviderRequest,
         reviewFeedback: execution.reviewFeedback,

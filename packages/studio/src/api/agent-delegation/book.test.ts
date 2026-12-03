@@ -3,7 +3,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Type, type ToolResultMessage } from "@earendil-works/pi-ai";
-import { generalTextResult, type GeneralCapability, type SkoobNativeTaskReceipt } from "@skoob/core";
+import { generalTextResult, withRequestThinkingOverride, type GeneralCapability, type SkoobNativeTaskReceipt } from "@skoob/core";
 import { AgentSubtaskStore, requirePool, saveBook, bookMemorySourceRefForPath, type MemoryScope } from "@skoob/core/db";
 import { describe, expect, it, vi } from "vitest";
 import { createBookDelegationTool, acknowledgeBookDelegation } from "./book.js";
@@ -71,7 +71,9 @@ describe("book chat delegation", () => {
       await input.onEvent?.({ protocolVersion: 1, taskId: input.request.taskId, attempt: 1, sequence: 1, type: "progress", status: "completed", currentTool: "/private/internal-path", requests: 2, tokens: 10 });
       return complete;
     });
-    const result = await createBookDelegationTool(f.options).execute("review-call", { objective: "核对人物时间线" }, new AbortController().signal, onUpdate);
+    const result = await withRequestThinkingOverride(false, () => createBookDelegationTool(f.options)
+      .execute("review-call", { objective: "核对人物时间线" }, new AbortController().signal, onUpdate));
+    await f.run.mock.results[0]?.value;
     expect(result.details).toMatchObject({ status: "completed", result: complete.output, usage: [usage] });
     const task = await f.store.read(f.options.ownerId, result.details.taskId);
     expect(task.spec.parent).toEqual({ kind: "book-chat", sessionId: f.options.sessionId, messageId: f.options.requestId, stepKey: "review-call" });
@@ -175,15 +177,15 @@ describe("book chat delegation", () => {
       ...f.options.selected, service: selection === "model-service" ? "current-service" : f.options.selected.service,
       model: { ...f.options.selected.model, ...(selection === "model-service" ? { id: "current-model" } : { maxTokens: 2048 }) },
     };
-    const checkpoint = "omp-pg:sealed-book-checkpoint";
+    const checkpoint = "session-pg:sealed-book-checkpoint";
     const partial = { ...original, status: "partial" as const, epoch: 1,
       result: { ...(original.result!), status: "partial" as const, nativeSessionRef: checkpoint } };
     const completed = { ...partial, status: "completed" as const, epoch: 2,
-      result: { ...partial.result, status: "completed" as const, value: "續跑後完成，仍按第一章核對。", usage: [usage], nativeSessionRef: "omp-pg:resumed-checkpoint" } };
+      result: { ...partial.result, status: "completed" as const, value: "續跑後完成，仍按第一章核對。", usage: [usage], nativeSessionRef: "session-pg:resumed-checkpoint" } };
     vi.spyOn(f.service, "result").mockResolvedValueOnce(partial).mockResolvedValue(completed);
     const resume = vi.fn(async () => ({ taskId: original.id, inputDigest: original.spec.inputDigest, manifestId: original.spec.context.id,
       status: "completed" as const, resultRef: `subtask:${original.id}:1`, evidenceRefs: [], missing: [],
-      nativeSessionRef: "omp-pg:resumed-checkpoint", usageRef: `subtask:${original.id}:1:usage`, finishReason: "toolUse",
+      nativeSessionRef: "session-pg:resumed-checkpoint", usageRef: `subtask:${original.id}:1:usage`, finishReason: "toolUse",
       continuationRef: "continuation-ref-2", executionEpoch: 2 }));
     let boundHost: unknown;
     vi.spyOn(f.service, "bind").mockImplementation(host => {
@@ -243,7 +245,7 @@ describe("book chat delegation", () => {
     const first = await createBookDelegationTool(f.options).execute("review-call", { objective: "核对人物" }, new AbortController().signal);
     const original = await f.store.read(f.options.ownerId, first.details.taskId);
     const partial = { ...original, status: "partial" as const, epoch: 1,
-      result: { ...(original.result!), status: "partial" as const, nativeSessionRef: "omp-pg:sealed-book-checkpoint" } };
+      result: { ...(original.result!), status: "partial" as const, nativeSessionRef: "session-pg:sealed-book-checkpoint" } };
     const completed = { ...original, epoch: 2 };
     vi.spyOn(f.service, "result").mockResolvedValueOnce(partial).mockResolvedValue(completed);
     const resume = vi.fn(async () => ({ taskId: original.id, inputDigest: original.spec.inputDigest,

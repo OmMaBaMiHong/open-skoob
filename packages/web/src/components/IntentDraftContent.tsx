@@ -7,15 +7,16 @@ import type { IntentOption } from "../lib/intent-options";
 import { AgentActivity } from "./AgentActivity";
 import { AgentMarkdown } from "./agent/AgentMarkdown";
 import { Button } from "./ui/Button";
+import { ThinkingOutput } from "./ThinkingOutput";
 
 export type DraftPhase = "idle" | "clarifying" | "drafting" | "ready" | "creating" | "error";
 
 /** The conversation produces the proposal; this stage presents its current state and choices. */
-export function IntentDraftContent({ phase, text = "", structuredPreview = false, author = "规划师", progress,
+export function IntentDraftContent({ phase, text = "", thinking, structuredPreview = false, author = "规划师", progress,
   options = [], optionsLabel = "选择一个，继续完善方案", onChooseOption, error, supplemental, children, modeLabel,
   idleHint = "在六师随行中输入题材、主角或一句灵感，规划师会和你一起整理意图卡。",
 }: {
-  phase: DraftPhase; text?: string; structuredPreview?: boolean; author?: string; progress?: AgentProgress;
+  phase: DraftPhase; text?: string; thinking?: string; structuredPreview?: boolean; author?: string; progress?: AgentProgress;
   options?: ReadonlyArray<IntentOption>; optionsLabel?: string; onChooseOption?: (option: IntentOption) => void;
   error?: string | null; supplemental?: ReactNode; children?: ReactNode; modeLabel?: string; idleHint?: string;
 }) {
@@ -40,7 +41,7 @@ export function IntentDraftContent({ phase, text = "", structuredPreview = false
     return <div className="idraft-question">{preview ? <section className="so-block">
       <header className="so-block-head"><Loader2 size={16} className="spin" /> {author} · {modeLabel ? `正在生成${modeLabel}方案` : "正在处理你的请求"}</header>
       {progress && <AgentActivity progress={progress} busy />}<div className="so-block-body">{preview}</div>
-    </section> : <div className="idraft-wait"><Loader2 size={22} className="spin" />
+    </section> : thinking ? <><ThinkingOutput text={thinking} />{progress && <AgentActivity progress={progress} busy />}</> : <div className="idraft-wait"><Loader2 size={22} className="spin" />
       <div className="idraft-wait-t">{modeLabel ? `${author}正在构思${modeLabel}方案` : "正在处理你的请求"}</div>
       <div className="idraft-wait-s">{author}正在读取你的要求与参考资料…</div>
       {progress && <AgentActivity progress={progress} busy />}

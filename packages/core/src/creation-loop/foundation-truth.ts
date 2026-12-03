@@ -20,33 +20,54 @@ export function foundationTruthPath(stepId: string): string {
   return `story/foundation/${stepId}.json`;
 }
 
-/** 进程内缓存：工作台轮询状态很频繁，不能每次都读对象存储；真相源一变立即失效。 */
-const cache = new Map<string, { value: Readonly<Record<string, unknown>> | null; at: number }>();
+type PlanView = "full" | "workbench" | "cycle";
+type Output = Readonly<Record<string, unknown>>;
+
+function planView(output: Output, view: PlanView): Output {
+  if (view === "full") return output;
+  const { catalog, ...visible } = output;
+  if (view === "workbench") return visible;
+  const { volumePlan, ...cycle } = visible;
+  return cycle;
+}
+
+// Keep concurrent reads of the same book material together. Expiry must actually release the value.
+const cache = new Map<string, { value: Promise<Output | null>; timer?: ReturnType<typeof setTimeout> }>();
 const CACHE_TTL_MS = 60_000;
-onBookFileChanged((event) => {
-  const match = /^story\/foundation\/(.+)\.json$/u.exec(event.relPath);
-  if (match) cache.delete(`${event.bookId}#${match[1]}`);
+function evict(key: string) {
+  clearTimeout(cache.get(key)?.timer);
+  cache.delete(key);
+}
+onBookFileChanged(({ bookId, relPath }) => {
+  const match = /^story\/foundation\/(.+)\.json$/u.exec(relPath);
+  if (match) for (const view of ["full", "workbench", "cycle"]) evict(`${bookId}#${match[1]}#${view}`);
 });
 
-export async function readFoundationTruth(bookId: string, stepId: string): Promise<Readonly<Record<string, unknown>> | null> {
-  const key = `${bookId}#${stepId}`;
+export async function readFoundationTruth(bookId: string, stepId: string, view: PlanView = "full"): Promise<Output | null> {
+  const key = `${bookId}#${stepId}#${view}`;
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.value;
-  let value: Readonly<Record<string, unknown>> | null = null;
-  try {
-    const raw = await getBookPersistence().readFile(bookId, foundationTruthPath(stepId));
-    const parsed = raw ? JSON.parse(raw) as unknown : null;
-    value = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Readonly<Record<string, unknown>> : null;
-  } catch {
-    value = null;
+  if (hit) return hit.value;
+  const value = (async () => {
+    try {
+      const raw = await getBookPersistence().readFile(bookId, foundationTruthPath(stepId));
+      const parsed = raw ? JSON.parse(raw) : null;
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? planView(parsed, view) : null;
+    } catch {
+      return null;
+    }
+  })();
+  if (view === "full" && stepId.startsWith("chapter_plan-")) {
+    // A complete historical catalog is shared only by overlapping reads.
+    cache.set(key, { value });
+    void value.then(() => { if (cache.get(key)?.value === value) evict(key); });
+  } else {
+    cache.set(key, { value, timer: setTimeout(evict, CACHE_TTL_MS, key).unref() });
   }
-  cache.set(key, { value, at: Date.now() });
   return value;
 }
 
-export async function writeFoundationTruth(bookId: string, stepId: string, output: Readonly<Record<string, unknown>>): Promise<void> {
+export async function writeFoundationTruth(bookId: string, stepId: string, output: Output): Promise<void> {
   await getBookPersistence().putFile(bookId, foundationTruthPath(stepId), JSON.stringify(output, null, 2));
-  cache.set(`${bookId}#${stepId}`, { value: output, at: Date.now() });
 }
 
 interface StepLike {
@@ -57,15 +78,15 @@ interface StepLike {
 }
 
 /** 已确认的基础设定步骤：输出换成真相源版本（没有就保留快照）。 */
-export async function overlayFoundationTruth<T extends StepLike>(bookId: string, steps: ReadonlyArray<T>): Promise<T[]> {
+export async function overlayFoundationTruth<T extends StepLike>(bookId: string, steps: ReadonlyArray<T>, view: PlanView = "full", knownTitle?: string): Promise<T[]> {
   if (!bookId) return [...steps];
-  const book = await getBookPersistence().loadBook(bookId);
-  const title = book?.title?.trim();
+  const needsTitle = steps.some(step => step.output && (step.type === "intent" || step.type === "title_synopsis"));
+  const title = knownTitle?.trim() ?? (needsTitle ? (await getBookPersistence().loadBook(bookId))?.title?.trim() : undefined);
   return Promise.all(steps.map(async (step) => {
     if (!step.output) return step;
     const truth = step.status === "confirmed" && isFoundationStepType(step.type)
-      ? await readFoundationTruth(bookId, step.id) : null;
-    let output = truth ?? step.output;
+      ? await readFoundationTruth(bookId, step.id, step.type === "chapter_plan" ? view : "full") : null;
+    let output = truth ?? (step.type === "chapter_plan" ? planView(step.output, view) : step.output);
     // 书名是元数据：改名不重写已确认事件/设定，只在显示与后续生成时采用当前名称。
     if (title && step.type === "intent" && output.intent && typeof output.intent === "object") {
       output = { ...output, intent: { ...output.intent, title } };

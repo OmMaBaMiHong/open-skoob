@@ -1,4 +1,5 @@
 import { getBookPersistence, recordExecutionSpan, type AgentContext } from '@skoob/core';
+import { createChapterThinking } from "./chapter-thinking.js";
 import { createHash, randomUUID } from 'node:crypto';
 
 export type GenerationStageText = Parameters<NonNullable<AgentContext['onStageText']>>[0];
@@ -28,7 +29,8 @@ export function createGenerationPreview(options: {
     if (timer) clearTimeout(timer);
     timer = undefined;
     if (!pending || !pendingSnapshot) return;
-    options.emit({...pendingSnapshot,phase:'delta',text:pending});
+    const textOffset = (pendingSnapshot.text ?? '').length - pending.length;
+    options.emit({...pendingSnapshot, phase: 'delta', text: pending, ...(pendingSnapshot.bookId ? {textOffset} : {})});
     pending = '';
   };
   const drain = async () => {
@@ -103,7 +105,8 @@ export function createGenerationPreview(options: {
 }
 
 /** Existing novel wrapper and creation-loop:text protocol stay unchanged. */
-export function createCreationPreview(bookId: string, stepId: string, requestId: string | undefined, broadcast: (event: string, data: unknown) => void, options: { signal?: AbortSignal } = {}) {
+export function createCreationPreview(bookId: string, stepId: string, requestId: string | undefined, broadcast: (event: string, data: unknown) => void, options: { signal?: AbortSignal; execution?: {workflowId: string; attempt: number} } = {}) {
+  const thinking = createChapterThinking(bookId, stepId, requestId, chunk => broadcast("chapter:thinking", chunk), options.signal, options.execution);
   const saved = new Map<string, string>();
   const mirrorTargets = new Map<string, string>();
   const writes={durableCount:0,durableMs:0,mirrorCount:0,mirrorMs:0};
@@ -139,12 +142,19 @@ export function createCreationPreview(bookId: string, stepId: string, requestId:
       if (failure) throw failure.reason;
     },
   });
-  return {...preview,flush:async()=>{
+  return {...preview,onThinkingText:thinking.append,flush:async()=>{
+    thinking.close();
     const startedAt=performance.now();let status='succeeded';
     try {await preview.flush();}catch(error){status='failed';throw error;}
     finally {recordExecutionSpan('preview.flush',startedAt,{bookId,stepId,requestId,...writes},status);}
-  },readDraft: async (stage: string, dependencyKey: string) => {
-    return readStoredPreview(bookId,creationStageDraftPath(stepId,stage,dependencyKey));
+  },readDraft: async (stage: string, dependencyKey: string, priorRequestIds?: readonly string[]) => {
+    const exact = await readStoredPreview(bookId, creationStageDraftPath(stepId, stage, dependencyKey));
+    if (exact || stage !== 'chapter_write' || !priorRequestIds?.length) return exact;
+    // A restart can change the call identity. Only a prior attempt of this same generation may supply unfinished prose.
+    const partial = await readStoredPreview(bookId, creationPreviewPath(stepId));
+    if (partial?.stage === stage && partial.text?.trim() && !partial.structured && partial.phase !== 'complete'
+      && typeof partial.requestId === 'string' && priorRequestIds.includes(partial.requestId)) return partial;
+    return null;
   }};
 }
 

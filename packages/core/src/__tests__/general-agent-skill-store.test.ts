@@ -249,7 +249,8 @@ describe("private versioned skill store with real PG", () => {
     const a = await actor(); const saved = await skills().save(a.lease, "save", pack());
     const asset = (await pool().query("SELECT * FROM asset WHERE id=$1", [saved.assetId])).rows[0];
     expect(asset).toMatchObject({ visibility: "private", review_status: "pending", creator_user_id: a.ownerId, version: 1 });
-    expect((await pool().query("SELECT path FROM asset_content WHERE asset_id=$1 ORDER BY path", [saved.assetId])).rows.map(r => r.path)).toEqual(["SKILL.md", "references/反派.md"]);
+    const files = (await pool().query("SELECT path FROM asset_content WHERE asset_id=$1", [saved.assetId])).rows;
+    expect(files.map(row => row.path).sort()).toEqual(["SKILL.md", "references/反派.md"]);
     expect((await pool().query("SELECT enabled FROM user_asset_subscription WHERE user_id=$1 AND asset_id=$2", [a.ownerId, saved.assetId])).rows[0].enabled).toBe(true);
     const loaded = await skills().load(a.ownerId, saved.assetId, 1);
     expect(loaded.packageHash).toBe(saved.packageHash); expect(loaded.files).toEqual(pack().files); expect(loaded.manifest.id).toBe("antagonist-analysis");
@@ -262,7 +263,9 @@ describe("private versioned skill store with real PG", () => {
     await expect(skills().load(b.ownerId, one.assetId, 1)).rejects.toMatchObject({ code: "SKILL_NOT_FOUND" });
     await expect(skills().save(b.lease, "steal", { ...pack(), assetId: one.assetId, expectedVersion: 1 })).rejects.toMatchObject({ code: "SKILL_NOT_FOUND" });
     await skills().setEnabled(a.ownerId, one.assetId, false);
-    expect(await skills().catalog(a.ownerId)).toEqual([]);
+    const catalog = await skills().catalog(a.ownerId);
+    expect(catalog.find(skill => skill.assetId === one.assetId)).toMatchObject({ enabled: false });
+    expect(catalog.some(skill => skill.assetId === two.assetId)).toBe(false);
     await expect(skills().load(a.ownerId, one.assetId, 1)).rejects.toMatchObject({ code: "SKILL_DISABLED" });
     await skills().setEnabled(a.ownerId, one.assetId, true); expect((await skills().load(a.ownerId, one.assetId, 1)).manifest.body).toBe("作者A");
   });

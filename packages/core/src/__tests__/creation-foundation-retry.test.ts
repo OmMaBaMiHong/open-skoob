@@ -19,6 +19,25 @@ vi.mock("../creation-loop/skill-assembly.js", async (importOriginal) => ({
 describe("Foundation revision recovery", () => {
   beforeEach(() => { vi.mocked(chatCompletion).mockReset(); vi.mocked(abortableDelay).mockClear(); });
 
+  it.each(["worldview", "title_synopsis", "outline"])("streams %s thoughts separately from formal output", async stage => {
+    const onThinkingText = vi.fn();
+    const onStageText = vi.fn();
+    const agent = new CreationFoundationAgent({ model: "model", client: {}, skills: {}, projectRoot: "/tmp",
+      onThinkingText, onStageText } as CreationFoundationAgentContext);
+    const complete = agent as unknown as { complete: (...args: unknown[]) => Promise<{ output: unknown }> };
+    vi.mocked(chatCompletion).mockImplementationOnce(async (_client, _model, _messages, options) => {
+      options?.onStreamProgress?.({ elapsedMs: 10, totalChars: 0, chineseChars: 0, status: "streaming", phase: "reasoning", reasoningDelta: "先确定故事冲突" });
+      expect(onThinkingText).toHaveBeenCalledWith("先确定故事冲突", onStageText.mock.calls[0]?.[0].callId);
+      expect(onStageText).toHaveBeenCalledTimes(1);
+      const content = '{"goal":"完整故事"}';
+      await options?.onTextDelta?.(content);
+      return { content, usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 } };
+    });
+    expect((await complete.complete(stage, { input: {}, signal: new AbortController().signal },
+      "JSON", "故事", "zh", z.object({ goal: z.string() }))).output).toEqual({ goal: "完整故事" });
+    expect(JSON.stringify(onStageText.mock.calls)).not.toContain("先确定故事冲突");
+  });
+
   it.each(["worldview","summary"])("resumes %s formal draft with the existing continuation and keeps rework independent",async stage=>{
     const drafts=new Map<string,{text:string;structured:boolean;phase:string}>();
     const calls=new Map<string,string>();

@@ -1,3 +1,4 @@
+import { collectImageModelCatalog } from "./llm/image-model-catalog.js";
 import { isRentalVideoService } from "@skoob/core/llm/rental-video-service";
 import { readCurrentCharacterProfileForGraph } from "./agent-profile-read.js";
 import { observeAgentImageExecution, reconcileAgentImageExecutions } from "./agent-media-jobs.js";
@@ -6,21 +7,20 @@ import { createBookAgentSync } from './book-agent-sync.js';
 import { projectCreationGraphOutput } from './creation-graph-projection.js';
 import { createProfileRedisCache, profileDataSourceNamespace, invalidateProfileReads, countChapterLength, resolveLengthCountingMode, observeExecutionSpan } from '@skoob/core';
 import { startProfileCacheInvalidation } from '@skoob/core/db';
-import { retryCreationPendingEffects, withCreationPendingEffectsAction } from './creation-pending-effects.js';
+import { projectBookInteraction, retryCreationPendingEffects } from './creation-pending-effects.js';
 import { readBookProductionReferences, selectedProductionSources, productionReferenceContext } from "./book-production-references.js";
 import { runCreationStepSession, requestThinkingOverride, withRequestThinkingOverride } from "@skoob/core";
 import { NativeRunnerClient } from "./general-agent/native-runner-client.js";
 import { studioProcessRole, runsBackgroundWork, runsPlatformWork } from "./process-role.js";
 import { registerDataSourceRoutes } from "./data-source-routes.js";
-import { workflowInteraction } from "@skoob/core/general-agent";
 import { normalizeSimulationMaterial, type SimulationMaterial } from '@skoob/engine-contracts';
 import { createGeneralSkillReadTools } from "@skoob/core";
 import { deleteCreatedWork, CREATED_WORK_GRAPH_DELETE } from "./created-work-deletion.js";
-import { deconstructionCompletedSql, deleteChapterDraft, type ServiceEntry } from "@skoob/core/db";
+import { deconstructionCompletedSql, deleteChapterDraft, listChapters, upsertChapter, type ServiceEntry } from "@skoob/core/db";
 import { createTianwangNovelSkillAgentTools } from "@skoob/core";
-import { executionModel, withExecutionModel, executionModelRequest, interruptedExecutionModel } from "./execution-model.js";
+import { executionModel, withExecutionModel, executionModelRequest } from "./execution-model.js";
 import { resolveGeneralModel } from "./general-agent/model-selection.js";
-import { loadRawConfig, loadUserModelConfigView, normalizeServiceConfig, serviceConfigKey, isTextChatModelId, isCustomServiceId, filterTextChatModels, resolveConfiguredServiceBaseUrl, resolveConfiguredServiceEntry, resolveAgentLLM, resolveCreationLLM, type ServiceConfigEntry } from "./llm/model-resolver.js";
+import { loadRawConfig, loadUserModelConfigView, normalizeServiceConfig, serviceConfigKey, isTextChatModelId,  isCustomServiceId, filterTextChatModels, modelListCache, rawServiceModelCache, modelListByService, clearUserModelListCache, resolveConfiguredServiceBaseUrl, resolveConfiguredServiceEntry, resolveAgentLLM, resolveCreationLLM, type ServiceConfigEntry } from "./llm/model-resolver.js";
 import { BookStatusSchema, type BookStatus } from "@skoob/core";
 
 import { WorkflowHarness, getBookPersistence, needsRoomGate, bookWriters, setTruthFileWriteGuard, stepOutputWriteDenial, type BookConfig, parseGenreProfile } from "@skoob/core";
@@ -53,6 +53,7 @@ import { createCloudSourceReferencePort } from "./cloud-source-reference.js";
 import { buildAdaptationLLM } from "./tianmo-adaptation-llm.js";
 import { registerFreePlanRoutes } from "./free-plan-routes.js";
 import { registerDeconReuseRoutes } from "./decon-reuse-routes.js";
+import { registerBookDetailRoute } from "./book-detail-route.js";
 import { registerBookUnlockRoutes } from "./book-unlock-routes.js";
 import { createDeconShareRoutes } from "./decon-share-routes.js";
 import { libraryWorkTemplateRoutes, publishLibraryTextWork } from "./library-work-templates.js";
@@ -67,6 +68,7 @@ import { clientSyncRoutes } from "./client-sync-store.js";
 import { desktopDownloadsRoutes } from "./desktop-downloads-route.js";
 import { registerClientDownload } from "./client-download.js";
 import { reportLoopEventToCloud, startClientSyncRetries } from "./client-sync-uplink.js";
+import { currentChapterThinking, currentIntentThinking, thinkingFragments, type ChapterThinkingChunk, type IntentThinkingChunk } from "./chapter-thinking.js";
 import { createCreationPreview } from "./creation-preview.js";
 import { backgroundQueue } from "./background-queue.js";
 import { resolveCreationStrategy, guardSimulationTools, isSimulationMutation } from "./creation-policy.js";
@@ -75,6 +77,7 @@ import { registerAgentJobs } from "./agent-jobs.js";
 import { GeneralAgentService } from "./general-agent/service.js";
 import { StudioTaskScheduler } from "./task-scheduler.js";
 import { createPiSoulRoutes } from "./general-agent/pi-soul-routes.js";
+import { createSoulBotMemoryTools } from "./general-agent/soul-memory-tools.js";
 import { GeneralWorkTeams } from "./general-agent/work-teams.js";
 import { createExpertReportTools } from "./general-agent/expert-report-tools.js";
 import { GeneralNovelWorkflowTools } from "./general-agent/workflow-tools.js";
@@ -170,7 +173,8 @@ import {
   probeModelsFromUpstream,
   fetchWithProxy,
   chatCompletion,
-  buildExportArtifact,
+  buildExportArtifact, EmptyNovelExportError,
+  buildShortStoryExport,
   evaluateBookQuality,
   ConsolidatorAgent,
   DetectionConfigSchema,
@@ -257,6 +261,8 @@ import {
   type OutlineFoundationOutput,
   type CharacterFoundationOutput,
   type WorkflowSnapshot,
+  type WorkflowSnapshotOptions,
+  workflowSnapshotView,
   creationStepLabel,
   registerSimulationHooks,
   registerAgentSync,
@@ -283,7 +289,7 @@ import { MemoryDB, loadNarrativeMemorySeed, loadCurrentStateFacts, getMemoryRunt
 import type { Fact } from "@skoob/core";
 import { createFactSuppressionLedger, createKeyedSerializer, syncFactsFromAuthority } from "./fact-conflict-watch.js";
 import { branchSourceCastIntoBook, inheritSourceRealmLadder, linkPrototype } from "./remix-branches.js";
-import { adoptBook, createCreationLoopRuntime, creationLoopId, advanceInBackground, readAutoRun, writeConfirmedOutputsToStory, claimReview, releaseReview, registerBookTemplateEngine, registerLoopSimulationHooksInstaller, type CreationCyclePort } from "./creation-loop-routes.js";
+import { adoptBook, createCreationLoopRuntime, creationLoopId, advanceInBackground, readAutoRun, recoverStoryProjections, writeConfirmedOutputsToStory, claimReview, releaseReview, registerBookTemplateEngine, registerLoopSimulationHooksInstaller, type CreationCyclePort } from "./creation-loop-routes.js";
 import { backupManuscript } from "./manuscript-backup.js";
 import { createTianyanEngine, Neo4jService, simulationProfilesDirectory, type TianyanEngine } from "@skoob/tianyan";
 import { TIANYAN_ROUNDS, STAGE_PLATFORMS, STAGE_PLATFORM_OPTIONS, STAGE_ROUNDS, serializeAlgorithmConfig } from "@skoob/tianyan";
@@ -346,7 +352,7 @@ import {
   readPlayGraph, writePlayGraph, listResumableDeconstructions,
 } from "@skoob/core/db";
 // 智能体名册（PG）：画像的唯一真相源。agent_cards.json 已于 Phase 1.5 停写。
-import { upsertAgent, bindAgentToBook, listBookCast, listAgents, getAgent, agentUid, readBook } from "@skoob/core/db";
+import { upsertAgent, bindAgentToBook, listBookCast, listAgents, getAgent, agentUid, readBook, readBookChapterCatalogMode, writeBookChapterCatalogMode, readBookCreationThinking, writeBookCreationThinking } from "@skoob/core/db";
 import type { AgentRecord } from "@skoob/core/db";
 import { projectAgentRecordToGraph } from "./agent-profile-projection.js";
 import { createBookGraphCallbacks, type BookGraphCallbackOptions } from "./book-graph-callbacks.js";
@@ -425,6 +431,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import { tmpdir } from "node:os";
 import { isSafeBookId } from "./safety.js";
 import { ApiError } from "./errors.js";
+import { attachmentDisposition, safeFileName } from "./download-zip.js";
 import { relayModelError } from "./relay-model-error.js";
 import { buildStudioBookConfig, latestBookIntentReceipt, normalizeBookCreationMode, studioBookLengthPatch } from "./book-create.js";
 import {
@@ -436,7 +443,8 @@ import {
 import { TIANWANG_CATALOG } from "../data/tianwang-catalog.js";
 import { createEngineRoutes } from "./engine-routes.js";
 import { createMcpRoutes } from "./mcp-routes.js";
-import { createTemplateContributionRoutes } from "./template-contributions.js";
+import { createCloudMotherInstaller, createTemplateContributionRoutes } from "./template-contributions.js";
+import { CLOUD_MOTHER_LOCAL_PREFIX, readInstalledCloudMother } from "./template-contribution-reference.js";
 import { createStudioTianmoRuntime, type StudioTianmoRuntime } from "./tianmo-runtime.js";
 import { createStudioHotboardRuntime, type StudioHotboardRuntime } from "./hotboard-runtime.js";
 import { createStudioTianwangRuntime, type StudioTianwangRuntime } from "./tianwang-runtime.js";
@@ -2214,6 +2222,8 @@ interface Subscriber {
    * 创作进度（带 bookId 的事件）；围观者只拿群聊。同样在连接建立时算一次。
    */
   readonly coWriter?: boolean;
+  readonly connectionId?: string;
+  readonly sessionId?: string;
   /** 谁在看——给围观者列表用。 */
   readonly displayName: string;
 }
@@ -2249,29 +2259,7 @@ const bookCreateStatus = new Map<string, { status: "creating" | "error"; error?:
 
 // 内存缓存：service -> 模型列表；挡住对真实 LLM /models 的重复探测。
 // 永久缓存（2026-10-07 老板定案：模型目录不做时间过期）——只有 ?refresh=1
-// 覆盖写，服务配置保存/删除时全清（见 services 配置路由）；前端同样永久
-// 缓存并只在登录/设置页显式动作时刷新，所以打到这里的频率极低。
-const modelListCache = new Map<string, { models: Array<{ id: string; name: string }>; at: number }>();
-
-/**
- * 按服务商索引的模型清单 —— 给「保存时校验模型属不属于这家」用。
- *
- * modelListCache 的键带了 baseUrl 与 key 指纹（缓存要区分不同端点），
- * 按服务商查不到，所以另存一份索引。
- *
- * ── 为什么不在保存时现探 ──
- *
- * 保存是**交互路径**：现探最长要等 10 秒，用户点一下「设为默认模型」要卡住
- * 十秒才有反应。而设置页要显示模型列表，本来就已经探过一次了——用户能点到
- * 这个模型，就说明清单刚拿到过。用缓存既快又准。
- *
- * 缓存冷的时候查不到 → 当作「不知道」→ 放行。这与 checkModelRoute 的尺度
- * 一致：只在能证伪时拦。
- */
-const modelListByService = new Map<string, { models: Array<{ id: string }>; at: number }>();
-// 与 models 接口同一份目录哲学（2026-10-07 老板定案）：永久缓存不做时间过期，
-// 刷新只走显式动作（refresh=1 覆盖、服务配置保存/删除时清除）。冷缓存查不到
-// → 当作「不知道」→ 放行，与 checkModelRoute 的尺度一致：只在能证伪时拦。
+// 覆盖写，服务配置/密钥变更或删除时按用户与服务清理（见 model-resolver.ts）。
 const userModelCacheKey = (service: string) => JSON.stringify([currentIdentity().userId, service]);
 
 /** 保存模型配置时用的探测：只查缓存，不打网络。 */
@@ -2345,12 +2333,14 @@ let currentFactoryBookId: string | null = null;
 let currentFactoryLoopId: string | null = null;
 
 function broadcast(event: string, data: unknown): void {
-  if (event.startsWith("creation-loop") || event.startsWith("tianyan")) {
+  const isTextDelta = event === "creation-loop:text" && (data as { phase?: unknown })?.phase === "delta";
+  if (!isTextDelta && (event.startsWith("creation-loop") || event.startsWith("tianyan"))) {
     console.log(`[sse] ${event} subscribers=${subscribers.size}${(data as { loopId?: string })?.loopId ? ` loop=${(data as { loopId?: string }).loopId}` : ""}`);
   }
   // 持久化到书内日志(工厂任务生产过程要素):creation-loop 事件按自带 bookId;
   // log/llm:progress 无 bookId → 归到当前活跃工厂任务。
-  if (event === "log" || event.startsWith("creation-loop") || event === "llm:progress") {
+  // 高频正文流式 delta 不写控制台与 runLogBuffers，避免几秒内挤掉生命周期与报错日志。
+  if (!isTextDelta && (event === "log" || event.startsWith("creation-loop") || event === "llm:progress")) {
     const d = data as Record<string, unknown>;
     const bookId = typeof d.bookId === "string" && d.bookId
       ? d.bookId
@@ -2384,6 +2374,26 @@ function broadcast(event: string, data: unknown): void {
 
 /** 本进程上的订阅者里，谁该收到这条事件（本地广播与跨实例中继共用）。 */
 function deliverLocally(event: string, data: unknown, audience: string | null): void {
+  if (event === "chapter:thinking-sync") {
+    const {bookId, connectionId} = data as {bookId: string; connectionId: string};
+    const current = currentChapterThinking(bookId);
+    if (current && audience) {
+      for (const part of thinkingFragments(current)) {
+        bookEventRelay?.publish("chapter:thinking", {...part, connectionId}, audience);
+      }
+    }
+    return;
+  }
+  if (event === "intent:thinking-sync") {
+    const { sessionId, connectionId } = data as { sessionId: string; connectionId: string };
+    const current = audience && currentIntentThinking(audience, sessionId);
+    if (current) {
+      for (const part of thinkingFragments(current)) {
+        bookEventRelay?.publish("intent:thinking", { ...part, connectionId }, audience);
+      }
+    }
+    return;
+  }
   const isPublic = PUBLIC_EVENTS.has(event);
   /*
    * 围观：剧场那条流额外推给「正在看这本书」的人。
@@ -2402,6 +2412,15 @@ function deliverLocally(event: string, data: unknown, audience: string | null): 
     const mine = audience !== null && sub.userId === audience;
     const watching = spectatable !== null && sub.watching === spectatable;
     const coWriting = coWriterBook !== null && sub.coWriter === true && sub.watching === coWriterBook;
+    if (event === "chapter:thinking") {
+      const {connectionId} = data as ChapterThinkingChunk & {connectionId?: string};
+      if (connectionId && sub.connectionId !== connectionId) continue;
+      if (!coWriting) continue;
+    }
+    if (event === "intent:thinking") {
+      const { sessionId, connectionId } = data as IntentThinkingChunk & { connectionId?: string };
+      if (!mine || sub.sessionId !== sessionId || (connectionId && sub.connectionId !== connectionId)) continue;
+    }
     if (isPublic || mine || watching || coWriting) sub.handler(event, data);
   }
 }
@@ -2531,7 +2550,7 @@ function createLoopStatusBroadcast(
   emit: (event: string, data: unknown) => void,
   persist: (bookId: string, patch: Partial<Omit<PersistedCreationLoop, "updatedAt">>) => Promise<void>,
   onStepOutput?: (bookId: string, stepId: string, output: Readonly<Record<string, unknown>>, receiptId: string) => void,
-  deps?: { readonly root: string; readonly getCachedConfig: () => { llm: { provider: string; model: string } }; readonly appendSessionMessages?: typeof appendManualSessionMessages },
+  deps?: { readonly root: string; readonly getCachedConfig: () => { llm: { provider: string; model: string } }; readonly appendSessionMessages?: typeof appendManualSessionMessages; readonly readSyncDirectory?: (loopId: string) => Promise<WorkflowSnapshot> },
 ): (event: string, data: unknown) => void {
   // 已写回过会话的步骤产物去重(同一 awaiting_review 步骤可能多次广播)。
   const writtenSteps = new Set<string>();
@@ -2553,19 +2572,27 @@ function createLoopStatusBroadcast(
     // craft 版 emit 后必须继续走下方 persist/步骤产出写回(不能 return——
     // 否则所有带 craft 的 creation-loop 事件都跳过状态持久化与产出写回,
     // 刷新后书状态不更新、会话里也永远没有可确认的步骤产出消息)。
-    let emitted = false;
-    if (event.startsWith("creation-loop:")) {
-      const payload = data as { snapshot?: { currentStepId?: string | null } | null } | null;
-      const stepId = payload?.snapshot?.currentStepId ?? null;
+    let publicData = data;
+    if (event.startsWith("creation-loop:") && data && typeof data === "object") {
+      const payload = data as { snapshot?: WorkflowSnapshot | null; progress?: WorkflowSnapshot };
+      const stepId = (payload.progress ?? payload.snapshot)?.currentStepId;
       const craft = stepId ? craftForStep(stepId) : undefined;
-      if (craft && data && typeof data === "object") {
-        emit(event, { ...(data as Record<string, unknown>), craft });
-        emitted = true;
-      }
+      if (payload.progress) {
+        // Clients with a directory can apply a start transition. Other clients reconcile via GET.
+        const { progress, ...eventData } = payload;
+        publicData = { ...eventData, version: progress.version, ...(craft ? { craft } : {}),
+          progress: { ...progress, steps: progress.steps.filter(row => row.status === "running" && row.id === stepId)
+            .map(row => ({ ...row, output: null, artifacts: [] })) } };
+      } else if (payload.snapshot?.steps || craft) publicData = {
+        ...payload,
+        ...(payload.snapshot?.steps ? { snapshot: workflowSnapshotView(payload.snapshot, { view: "workbench" }) } : {}),
+        ...(craft ? { craft } : {}),
+      };
     }
-    if (!emitted) emit(event, data);
+    emit(event, publicData);
     if (!event.startsWith("creation-loop:")) return;
-    const payload = data as {
+    const eventData = data as {
+      readonly progress?: WorkflowSnapshot;
       readonly bookId?: string;
       readonly loopId?: string;
       readonly status?: string;
@@ -2575,6 +2602,7 @@ function createLoopStatusBroadcast(
         readonly steps?: ReadonlyArray<{ readonly id: string; readonly type: string; readonly attempt: number; readonly status: string; readonly output?: Readonly<Record<string, unknown>> | null }>;
       } | null;
     };
+    const payload = eventData.progress ? { ...eventData, snapshot: eventData.progress } : eventData;
     if (!payload.bookId || !payload.loopId) return;
     const snapshotStatus = payload.snapshot?.status;
     const rawStatus = event === "creation-loop:completed"
@@ -2584,7 +2612,7 @@ function createLoopStatusBroadcast(
         : (payload.status ?? snapshotStatus);
     if (!rawStatus) return;
     // 客户端云端同步（统一上报组件）：所有 creation-loop:* 事件都流经这里，一处挂钩全步骤覆盖。
-    void reportLoopEventToCloud(payload);
+    void reportLoopEventToCloud(payload, eventData.progress ? deps?.readSyncDirectory : undefined);
     void persist(payload.bookId, {
       loopId: payload.loopId,
       status: normalizePersistedLoopStatus(rawStatus),
@@ -3223,8 +3251,11 @@ async function fetchModelsFromServiceBaseUrl(
       };
     }
     const json = await res.json() as { data?: Array<{ id: string }> };
+    if (!Array.isArray(json?.data) || !json.data.every(model => typeof model?.id === "string")) {
+      return { models: [], error: pick(lang, "上游模型目录缺少有效的 data 列表", "Invalid upstream model catalog: expected a data array of model IDs") };
+    }
     return {
-      models: (json.data ?? []).map((m) => ({ id: m.id, name: m.id })),
+      models: json.data.map((m) => ({ id: m.id, name: m.id })),
     };
   } catch (error) {
     return {
@@ -3679,6 +3710,13 @@ export function createStudioServer(initialConfig: ProjectConfig, root: string, o
   const delegationService = new DelegationService(new AgentSubtaskStore(requirePool()), dataDir(root));
   delegationServices.set(app, delegationService);
   const localTemplate = async (owner: string, slug: string) => {
+    if (slug.startsWith(CLOUD_MOTHER_LOCAL_PREFIX)) {
+      const skillId=await readInstalledCloudMother(owner,slug);
+      const raw=skillId && await readCapabilityFile(skillId,"novel-skill.json");
+      if(!raw || !skillId) throw new ApiError(404,"SKILL_UNAVAILABLE","本地母本包的 Skill 不可用。");
+      const {name}=JSON.parse(raw) as {name:string};
+      return {title:name.replace(/\s*Skill$/u,""),graphId:slug,skillId};
+    }
     const book = await getReadyBook(slug);
     const graphId = book?.graphId ?? slug;
     await assertGraphAccessForUser(graphId, owner, true);
@@ -3691,6 +3729,7 @@ export function createStudioServer(initialConfig: ProjectConfig, root: string, o
     };
   };
   const cloudTemplates = new CloudTemplates({ local: {
+    mother: createCloudMotherInstaller({root,graph:async()=>(await getTianyanEngine()).neo4j}),
     bookCopies: async owner => (await queryStrict<{ slug: string; pending:boolean; execution_transfer: { bookId: string; status: string; error?:string } }>(
       "SELECT slug,execution_transfer - 'baseline' - 'executionBaseline' AS execution_transfer,cloud_sync_pending IS NOT NULL AS pending FROM book WHERE owner_user_id=$1 AND execution_transfer->>'direction'='incoming'", [owner]
     )).map(b => ({ id:b.slug, cloudId:b.execution_transfer.bookId, ready:b.execution_transfer.status === "ready",pending:b.pending,error:b.execution_transfer.error })),
@@ -4042,7 +4081,7 @@ export function createStudioServer(initialConfig: ProjectConfig, root: string, o
      */
     allowHeaders: ["Content-Type", "Authorization", "X-Skoob-User", "X-Content-Sha256", "Idempotency-Key",
       "X-Upload-Id", "X-File-Name", "X-File-Encoding", "Last-Event-ID", "X-Skoob-Refresh", "If-None-Match", "MCP-Protocol-Version"],
-    exposeHeaders: ["Retry-After"],
+    exposeHeaders: ["Retry-After", "Content-Disposition"],
     allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   }));
 
@@ -4260,8 +4299,8 @@ export function createStudioServer(initialConfig: ProjectConfig, root: string, o
     await next();
   };
 
+  // Hono also matches the book path itself when the trailing wildcard is empty.
   app.use("/api/v1/books/:id/*", assertBookAccess);
-  app.use("/api/v1/books/:id", assertBookAccess);
 
   // Logger sink that broadcasts to SSE
   const sseSink: LogSink = {
@@ -4614,6 +4653,7 @@ app.route("/", createTemplateContributionRoutes({ root, graph: async () => (awai
           return productionReferenceContext(currentIdentity().userId!, ids.filter(id => !sources.some(source => source.graphId === id)), generalExpertTeams, true);
         },
         onStageText: preview?.onStageText,
+        onThinkingText: preview?.onThinkingText,
         readGenerationDraft: preview?.readDraft,
         onOutlineProgress: (done, total) => {
           broadcast("creation-loop:outline-progress", { bookId, done, total });
@@ -4622,22 +4662,22 @@ app.route("/", createTemplateContributionRoutes({ root, graph: async () => (awai
     };
     return {
       async generateWorldview(request) {
-        const preview = createCreationPreview(String(request.input.bookId), "worldview", request.requestId, broadcast, { signal: request.signal });
+        const preview = createCreationPreview(String(request.input.bookId), request.execution?.stepId ?? "worldview", request.requestId, broadcast, request);
         try { return await (await load(request.input.bookId, preview, Array.isArray(request.input.templateIds) ? request.input.templateIds as string[] : [])).generateWorldview(request); }
         finally { await preview.flush(); }
       },
       async generateTitleSynopsis(request) {
-        const preview = createCreationPreview(String(request.input.bookId), "title_synopsis", request.requestId, broadcast, { signal: request.signal });
+        const preview = createCreationPreview(String(request.input.bookId), request.execution?.stepId ?? "title_synopsis", request.requestId, broadcast, request);
         try { return await (await load(request.input.bookId, preview, Array.isArray(request.input.templateIds) ? request.input.templateIds as string[] : [])).generateTitleSynopsis(request); }
         finally { await preview.flush(); }
       },
       async generateOutline(request) {
-        const preview = createCreationPreview(String(request.input.bookId), "outline", request.requestId, broadcast, { signal: request.signal });
+        const preview = createCreationPreview(String(request.input.bookId), request.execution?.stepId ?? "outline", request.requestId, broadcast, request);
         try { return await (await load(request.input.bookId, preview, Array.isArray(request.input.templateIds) ? request.input.templateIds as string[] : [])).generateOutline(request); }
         finally { await preview.flush(); }
       },
       async generateCharacters(request) {
-        const preview = createCreationPreview(String(request.input.bookId), "character", request.requestId, broadcast, { signal: request.signal });
+        const preview = createCreationPreview(String(request.input.bookId), request.execution?.stepId ?? "character", request.requestId, broadcast, request);
         try { return await (await load(request.input.bookId, preview, Array.isArray(request.input.templateIds) ? request.input.templateIds as string[] : [])).generateCharacters(request); }
         finally { await preview.flush(); }
       },
@@ -5020,24 +5060,29 @@ onQuality: (e) => {
       const title = titleMatch?.[1]?.trim() || `第${chapterNumber}章`;
       const paddedNum = String(chapterNumber).padStart(4, "0");
       const filename = chapterFileName(chapterNumber, title);
-      const existing = await readdir(chaptersDir).catch(() => []);
+      const existing = await readdir(chaptersDir).catch(() => [] as string[]);
       await Promise.all(
         existing
           .filter((f) => f.startsWith(`${paddedNum}_`) && f.endsWith(".md") && f !== filename)
           .map(async (f) => { await params.assertActive?.(); await rm(join(chaptersDir, f), { force: true }); }),
       );
       await params.assertActive?.();
-      await writeFile(join(chaptersDir, filename), content, "utf-8");
+      const targetPath = join(chaptersDir, filename);
+      const alreadyWritten = existing.includes(filename) ? await readFile(targetPath, "utf-8").catch(() => null) : null;
+      if (alreadyWritten !== content) {
+        await writeFile(targetPath, content, "utf-8");
+      }
       await params.assertActive?.();
-      const index = await state.loadChapterIndex(bookId);
+      const [existingRow] = await listChapters(bookId, chapterNumber);
+      const existingEntry = existingRow?.meta as Partial<ChapterMeta> | undefined;
       const now = new Date().toISOString();
-      const existingIdx = index.findIndex((e) => e.number === chapterNumber);
-      const existingEntry = existingIdx >= 0 ? index[existingIdx] : undefined;
+      const wordCount = countChapterLength(content, resolveLengthCountingMode(await currentProjectLanguage()));
       const entry: ChapterMeta = {
         number: chapterNumber,
         title,
-        status: "ready-for-review",
-        wordCount: countChapterLength(content, resolveLengthCountingMode(await currentProjectLanguage())),
+        fileName: filename,
+        status: "approved",
+        wordCount,
         createdAt: existingEntry?.createdAt ?? now,
         updatedAt: now,
         auditIssues: [],
@@ -5045,11 +5090,16 @@ onQuality: (e) => {
         ...(existingEntry?.summary ? { summary: existingEntry.summary } : {}),
         ...(existingEntry?.hook ? { hook: existingEntry.hook } : {}),
       };
-      const updated = existingIdx >= 0
-        ? index.map((e, i) => (i === existingIdx ? entry : e))
-        : [...index, entry].sort((a, b) => a.number - b.number);
       await params.assertActive?.();
-      await state.saveChapterIndex(bookId, updated);
+      await upsertChapter(bookId, {
+        number: chapterNumber,
+        title,
+        status: "approved",
+        wordCount,
+        objectPath: `chapters/${filename}`,
+        contentSha256: createHash("sha256").update(content, "utf-8").digest("hex"),
+        meta: entry as unknown as Record<string, unknown>,
+      });
       await params.assertActive?.();
     };
     // 草稿行机制(2026-10-29 老板裁决):直写正文与索引,不做计划校验;
@@ -5087,12 +5137,14 @@ onQuality: (e) => {
           await memoryDb.replaceHooks(memorySeed.hooks);
           if (chapterNumber && chapterNumber > 0) {
             const incomingFacts = await loadCurrentStateFacts(bookDir, chapterNumber);
+            const conflictLlmEnabled = (await readPlatformKv("memory.fact_conflict_llm_enabled").catch(() => null))?.trim() === "true";
             await syncFactsFromAuthority({
               bookId,
               chapterNumber,
               db: memoryDb,
               incoming: incomingFacts as Fact[],
-              decisionPort: null, // 自动索引直接消费已提交事实，不再暗中调用决策模型。
+              // 默认零额外模型调用（纯三元组 diff 失效打戳）；仅平台显式开启 memory.fact_conflict_llm_enabled=true 时启用语义冲突裁决。
+              decisionPort: conflictLlmEnabled ? getMemoryRuntimePorts().decisionPort : null,
               actorUserId: await bookOwnerId(bookId).catch(() => null),
               ledger: factSuppressionLedger,
             });
@@ -5127,7 +5179,7 @@ onQuality: (e) => {
               const owner = await readUser(ownerId);
               if (!owner || owner.status !== "active") throw new Error("SUBTASK_PARENT_UNAVAILABLE");
               await assertPromptWorkflowOwner({ ownerId, bookId, loopId: execution.workflowId });
-              const snapshot = await creationLoopRuntime.service.status(execution.workflowId);
+              const snapshot = await creationLoopRuntime.service.status(execution.workflowId, { view: "interaction" });
               const step = snapshot.steps.find(step => step.id === execution.stepId);
               if (snapshot.status !== "running" || snapshot.currentStepId !== execution.stepId
                 || step?.status !== "running" || step.attempt !== execution.attempt) throw new Error("SUBTASK_PARENT_UNAVAILABLE");
@@ -5142,7 +5194,7 @@ onQuality: (e) => {
         }
       }
       return new CreationCycleAgent({client:resolved.client, model:resolved.model.id, projectRoot:root,
-        signal:request.signal, requestId:request.requestId, retryProviderRequest:request.retryProviderRequest, onStageText:preview?.onStageText, readGenerationDraft:preview?.readDraft, onExecutionProgress,
+        signal:request.signal, requestId:request.requestId, retryProviderRequest:request.retryProviderRequest, onThinkingText:preview?.onThinkingText, onStageText:preview?.onStageText, readGenerationDraft:preview?.readDraft, onExecutionProgress,
         webResearch: createWebResearchPort()},
         { createRetriever: tianwangRetrieval.createRetriever,
           referenceTools: generalExpertTeams.capabilities({ ownerId: currentIdentity().userId! }, { capabilityRefs: (await readBookProductionReferences(String(bookId))).map(id => ({kind:"book-team" as const,id})) }).map(capability => capability.tool),
@@ -5156,6 +5208,7 @@ onQuality: (e) => {
         // 让核心文件区恢复完整显示。
         // 幂等:materialize 内部同 digest 跳过,不重复落盘。失败不阻塞卷推演。
         const bookId = String(request.input.bookId ?? "");
+        const catalogMode = bookId ? await readBookChapterCatalogMode(bookId) : request.catalogMode;
         if (bookId && !request.worldview.restoredFromFiles && !request.outline.restoredFromFiles) {
           try {
             const cfg = await state.loadBookConfig(bookId).catch(() => null) as {
@@ -5182,11 +5235,14 @@ onQuality: (e) => {
             console.warn(`[creation-loop] cycle materialize skipped: ${message}`);
           }
         }
-        const preview = createCreationPreview(bookId, `chapter_plan-${request.activeChapterNum}`, request.requestId, broadcast, { signal: request.signal });
+        const preview = createCreationPreview(bookId, `chapter_plan-${request.activeChapterNum}`, request.requestId, broadcast, {
+          signal: request.signal, execution: request.execution,
+        });
         // 编剧室：其他共创者对这个单元的提案并进修改意见，主笔生成时看得到。
         const roomProposals = writersRoomOf ? await writersRoomOf.proposalsFor(bookId, `chapter_plan-${request.activeChapterNum}`).catch(() => "") : "";
         const planRequest: typeof request = {
           ...request,
+          catalogMode,
           ...(roomProposals ? { reviewFeedback: [request.reviewFeedback, roomProposals].filter(Boolean).join("\n\n") } : {}),
           onChapterPlan: async batch => {
             const chapters = batch.chapters.map(ch => ({ number: ch.chapter_num, title: ch.title, summary: ch.summary, hook: ch.ending_hook }));
@@ -5213,12 +5269,12 @@ onQuality: (e) => {
           const roomProposals = writersRoomOf ? await writersRoomOf.proposalsFor(bookId, `chapter_write-${request.input.chapterNumber}`).catch(() => "") : "";
           if (roomProposals) authorInstruction = [authorInstruction, roomProposals].filter(Boolean).join("\n\n");
         }
-        const preview = createCreationPreview(bookId, `chapter_write-${request.input.chapterNumber}`, request.requestId, broadcast, { signal: request.signal });
+        const preview = createCreationPreview(bookId, `chapter_write-${request.input.chapterNumber}`, request.requestId, broadcast, { signal: request.signal, execution: request.parentExecution });
         const activity = createCreationActivity(bookId, `chapter_write-${request.input.chapterNumber}`, request.requestId, broadcast);
         const recordFailure = async (error: unknown): Promise<void> => {
           const workflowId = request.parentExecution?.workflowId;
           const paused = request.signal?.aborted && error === request.signal.reason && workflowId
-            && await creationLoopRuntime.service.status(workflowId).then(snapshot => snapshot.status === "paused", () => false);
+            && await creationLoopRuntime.service.status(workflowId, { view: "interaction" }).then(snapshot => snapshot.status === "paused", () => false);
           if (!paused) activity.fail(error instanceof Error ? error.message : String(error));
           await activity.flush();
         };
@@ -5320,6 +5376,7 @@ onQuality: (e) => {
     },
     {
       root,
+      readSyncDirectory: id => creationLoopRuntime.service.status(id, { view: "state" }),
       getCachedConfig: () => cachedConfig,
       appendSessionMessages: appendSessionMessagesUnlessDeleted,
     },
@@ -5898,6 +5955,38 @@ onQuality: (e) => {
     return c.json({ queued: ids.length });
   });
 
+  const storyWritesFor = (bookId?: string) => ({
+    loadBookConfig: (bid: string) => state.loadBookConfig(bid),
+    getTianyanEngine: () => getTianyanEngine(bookId), upsertAgents, seedChapterPlan: seedCreationChapterPlan,
+  });
+  app.get("/api/v1/books/:id/creation-loop/catalog-mode", async c => {
+    const bookId = c.req.param("id");
+    if (!await canSpectateBook(bookId, currentIdentity().userId)) throw new ApiError(404, "BOOK_NOT_FOUND", "作品不存在或不可访问");
+    return c.json({ mode: await readBookChapterCatalogMode(bookId) });
+  });
+  app.put("/api/v1/books/:id/creation-loop/catalog-mode", async c => {
+    const bookId = c.req.param("id");
+    if (!await canWriteBook(bookId, currentIdentity().userId)) throw new ApiError(404, "BOOK_NOT_FOUND", "作品不存在或不可编辑");
+    const body = await c.req.json<{ mode?: unknown }>().catch(() => null);
+    const mode = body?.mode;
+    if (mode !== "cycle" && mode !== "full") throw new ApiError(400, "INVALID_CATALOG_MODE", "请选择目录生成方式");
+    if (!await writeBookChapterCatalogMode(bookId, mode)) throw new ApiError(404, "BOOK_NOT_FOUND", "作品不存在或不可编辑");
+    return c.json({ mode });
+  });
+  app.get("/api/v1/books/:id/creation-loop/thinking", async c => {
+    const bookId = c.req.param("id");
+    if (!await canSpectateBook(bookId, currentIdentity().userId)) throw new ApiError(404, "BOOK_NOT_FOUND", "作品不存在或不可访问");
+    return c.json({ thinking: await readBookCreationThinking(bookId) ?? null });
+  });
+  app.put("/api/v1/books/:id/creation-loop/thinking", async c => {
+    const bookId = c.req.param("id");
+    if (!await canWriteBook(bookId, currentIdentity().userId)) throw new ApiError(404, "BOOK_NOT_FOUND", "作品不存在或不可编辑");
+    const body = await c.req.json<{ thinking?: unknown }>().catch(() => null);
+    const thinking = body?.thinking;
+    if (typeof thinking !== "boolean") throw new ApiError(400, "INVALID_THINKING_SETTING", "请选择开启或关闭模型思考");
+    if (!await writeBookCreationThinking(bookId, thinking)) throw new ApiError(404, "BOOK_NOT_FOUND", "作品不存在或不可编辑");
+    return c.json({ thinking });
+  });
   const creationLoopRuntime = createCreationLoopRuntime({
     projectRoot: root,
     foundation: creationFoundation,
@@ -5910,14 +5999,29 @@ onQuality: (e) => {
             ...(bookId ? { contextRef: { kind: "book", bookId } } : {}),
             query: `${type} ${execution.reviewFeedback ?? ""}`.trim(),
             taskId: `${execution.context.workflowId}:${execution.context.stepId}`,
+            // chapter_write already loads the authoritative chapter Skill + book style directly.
+            ...(type === "chapter_write" ? { includeMethodGuides: false } : {}),
           }).catch(() => null)
         : null;
+      const botMemory = ownerId && expertBot && generalAgentService?.soul
+        ? createSoulBotMemoryTools(
+            generalAgentService.soul,
+            { id: `${execution.context.workflowId}:${execution.context.stepId}`, ownerId, sessionId: execution.context.workflowId } as never,
+            { namespace: "agent", uid: expertBot.uid },
+            async () => { execution.context.signal.throwIfAborted(); await execution.context.assertActive?.(); },
+            bookId ? { kind: "book", bookId } : undefined,
+          )
+        : null;
+      const enrichedExpertBot = expertBot && botMemory
+        ? { ...expertBot, prompt: [expertBot.prompt, botMemory.instruction].filter(Boolean).join("\n\n") }
+        : expertBot;
       const resolved = type === "chapter_write" ? null : await resolveCreationLLM(root, await loadCurrentProjectConfig({ requireApiKey: false }));
       const stepResult = !resolved
-        ? await handler({...execution,expertBotPrompt:expertBot?.prompt,
+        ? await handler({...execution,expertBotPrompt:enrichedExpertBot?.prompt,
             input:{...execution.input,creationGenerationRevision:generation===`${execution.context.workflowId}:initial`?undefined:generation}})
         : await runCreationStepSession({ execution, handler, generation, readPlan,
-            ...(expertBot ? { expertBot } : {}),
+            ...(enrichedExpertBot ? { expertBot: enrichedExpertBot } : {}),
+            ...(botMemory ? { extraTools: botMemory.capabilities.map(item => item.tool) } : {}),
             context: { client: resolved.client, model: resolved.model.id, projectRoot: root,
               webResearch: createWebResearchPort() } });
       if (ownerId && workTeams && expertBot && (stepResult.usage?.tokens ?? 0) > 0) {
@@ -5937,15 +6041,10 @@ onQuality: (e) => {
     broadcast: loopStatusBroadcast,
     persistRequestThinking: async (bookId, thinking) => {
       if (!await canWriteBook(bookId, currentIdentity().userId)) throw new ApiError(404, "BOOK_NOT_FOUND", "作品不存在或不可编辑");
-      await updateBookFieldStrict(bookId, { creationLoop: { thinking } });
+      if (!await writeBookCreationThinking(bookId, thinking)) throw new ApiError(404, "BOOK_NOT_FOUND", "作品不存在或不可编辑");
     },
     // 确认落盘依赖(SSE 分支 + resume 端点共用——story 文件写入 + 图谱副作用)。
-    storyDeps: {
-      loadBookConfig: (bookId: string) => state.loadBookConfig(bookId),
-      getTianyanEngine: () => getTianyanEngine(),
-      upsertAgents,
-      seedChapterPlan: seedCreationChapterPlan,
-    },
+    storyDeps: storyWritesFor(),
     // 恢复推进前注册仿真 hooks(内存注册表——服务重启后丢失)。
     onResume: (bookId, loopId) => {
       registerSimulationHooks(bookId, {
@@ -5972,7 +6071,7 @@ onQuality: (e) => {
      * ensureLoopWorkflow 定义在本函数更下面(const),这里只是把它包进一个
      * 请求期才会被调用的闭包——服务构造完才会有请求,不存在 TDZ。
      */
-    recoverWorkflow: (bookId, loopId) => ensureLoopWorkflow(bookId, loopId),
+    recoverWorkflow: (bookId, loopId, view = "workbench") => ensureLoopWorkflow(bookId, loopId, view),
     /*
      * 步骤确认后的副作用。目前只有一条：世界观确认 → 跑延后的天衍流水线。
      *
@@ -5982,9 +6081,12 @@ onQuality: (e) => {
      * 也不经过 advanceInBackground 的广播。挂错任何一处，全自动模式就会
      * 跑完整本书却一次流水线都没跑过（实测如此）。
      */
-    onStepConfirmed: ({ bookId, stepType, loopId, output }) => {
-      if (stepType !== "worldview" || !bookId) return;
+    onStepConfirmed: ({ bookId: knownBookId, stepType, loopId, output }) => {
+      if (stepType !== "worldview") return;
       void (async () => {
+        const bookId = knownBookId || (await requirePool().query<{ book_id: string | null }>(
+          "SELECT book_id FROM workflow_streams WHERE workflow_id=$1", [loopId])).rows[0]?.book_id;
+        if (!bookId) return;
         // 全自动没有「当前请求的会话」，取这本书的会话来落工具卡与消息。
         const sessions = await listBookSessions(root, bookId).catch(() => []);
         const sessionId = sessions[0]?.sessionId;
@@ -5993,7 +6095,7 @@ onQuality: (e) => {
           return;
         }
         await runDeferredTianyanPipeline({ bookId, loopId, sessionId, worldviewOutput: output });
-      })();
+      })().catch(error => console.warn("[creation-loop] 世界观确认后处理失败", error));
     },
     // 创作主响应已附结构化档案与关系；只做投影，不再后台抽取整篇文本。
     foundationEnhanceGraph: async (input) => {
@@ -6012,7 +6114,7 @@ onQuality: (e) => {
     const cfg = await state.loadBookConfig(bookId).catch(() => null) as { creationLoop?: { loopId?: string } } | null;
     const loopId = cfg?.creationLoop?.loopId;
     if (!loopId) return;
-    const snapshot = await creationLoopRuntime.service.status(loopId).catch(() => null) as { steps?: ReadonlyArray<{ id: string; type: string; status?: string }> } | null;
+    const snapshot = await creationLoopRuntime.service.status(loopId, { view: "state" }).catch(() => null) as { steps?: ReadonlyArray<{ id: string; type: string; status?: string }> } | null;
     const steps = snapshot?.steps ?? [];
     if (!steps.length) return;
     const denial = stepOutputWriteDenial(steps, fileName);
@@ -6031,29 +6133,27 @@ onQuality: (e) => {
   registerLoopSimulationHooksInstaller((bid) => {
     registerSimulationHooks(bid, { preOutlineSimulation, preVolumeSimulation, postStepSimulation, preChapterSimulation });
   });
-  if (!process.env.VITEST && runsBackgroundWork()) clientSyncRetryStops.set(app,startClientSyncRetries(loopId=>creationLoopRuntime.service.status(loopId)));
+  if (!process.env.VITEST && runsBackgroundWork()) clientSyncRetryStops.set(app,startClientSyncRetries(loopId=>creationLoopRuntime.service.status(loopId, { view: "state" })));
   const tianwangRuntimeForCreation = overrides.tianwangRuntime;
   tianwangRuntimeForCreation?.setCreationLoopRunner?.(async (loopId, bookId) => {
     const owner = await bookOwnerId(bookId);
     if (!owner) throw new Error("作品属主不存在，无法恢复任务");
-    const saved = interruptedExecutionModel(await tianwangRuntimeForCreation.readEvents(loopId));
+    const saved = await tianwangRuntimeForCreation.readExecutionModel(loopId);
     const executionOwner = saved?.ownerId ?? owner;
     if (executionOwner !== owner && !await canWriteBook(bookId, executionOwner)) {
       throw new Error("原执行账号已没有作品编辑权限，请由当前作者接续");
     }
     return runAsUser(executionOwner, () => {
-      const advance = () => {
+      const advance = async () => {
         registerSimulationHooks(bookId, { preOutlineSimulation, preVolumeSimulation, postStepSimulation, preChapterSimulation });
+        const storyDeps = storyWritesFor(bookId);
+        await recoverStoryProjections(root, bookId, loopId, creationLoopRuntime.service, storyDeps);
         return creationLoopRuntime.service.advance(loopId, {
+          progressOnly: true,
           autoReview: () => readAutoRun(executionOwner, bookId),
-          onSnapshot: async (snapshot) => {
-            await writeConfirmedOutputsToStory(root, bookId, snapshot, {
-              loadBookConfig: (bid) => state.loadBookConfig(bid),
-              getTianyanEngine: () => getTianyanEngine(bookId),
-              upsertAgents,
-              seedChapterPlan: seedCreationChapterPlan,
-            });
-            loopStatusBroadcast("creation-loop:advanced", { bookId, loopId, snapshot, status: snapshot.status });
+          onSnapshot: async (progress, transition) => {
+            await writeConfirmedOutputsToStory(root, bookId, progress, storyDeps, false);
+            loopStatusBroadcast("creation-loop:advanced", { bookId, loopId, progress, transition, currentStepId: progress.currentStepId, status: progress.status });
           },
         });
       };
@@ -6771,7 +6871,7 @@ onQuality: (e) => {
       ...(tianyanSimDir ? { tianyanSimDir } : {}),
       ...(tianyanGraphId ? { tianyanGraphId } : {}),
     });
-    advanceInBackground(bookId, loopId, creationLoopRuntime.service, loopStatusBroadcast, root);
+    advanceInBackground(bookId, loopId, creationLoopRuntime.service, loopStatusBroadcast, root, undefined, undefined, storyWritesFor(bookId));
     currentFactoryBookId = null;
     currentFactoryLoopId = null;
     return { bookId, loopId, tianyanSimDir };
@@ -7660,7 +7760,10 @@ onQuality: (e) => {
     }
   };
 
-  const ensureLoopWorkflow = async (bookId: string, loopId: string): Promise<WorkflowSnapshot> => {
+  const ensureLoopWorkflow = async (bookId: string, loopId: string, view?: WorkflowSnapshotOptions["view"]): Promise<WorkflowSnapshot> => {
+    const readStatus = () => view
+      ? creationLoopRuntime.service.status(loopId, { view })
+      : creationLoopRuntime.service.status(loopId);
     const simulationHooks = {
       preOutlineSimulation,
       preVolumeSimulation,
@@ -7686,8 +7789,7 @@ onQuality: (e) => {
     // Verify the persisted book-loop binding and authorize before reading a live snapshot.
     await loadAuthorizedBook(false);
     try {
-      const snapshot = await creationLoopRuntime.service.status(loopId);
-      await loadAuthorizedBook(false);
+      const snapshot = await readStatus();
       // 注册表是内存态；服务重启后丢失时，仅在属主和仿真权益确认后重新挂载。
       registerSimulationHooks(bookId, simulationHooks);
       return snapshot;
@@ -7703,7 +7805,7 @@ onQuality: (e) => {
       const authorization = await loadAuthorizedBook(true);
       // 获取跨进程锁后再查一次，防止另一请求刚完成初始化。
       try {
-        const snapshot = await creationLoopRuntime.service.status(loopId);
+        const snapshot = await readStatus();
         registerSimulationHooks(bookId, simulationHooks);
         return snapshot;
       }
@@ -7769,7 +7871,7 @@ onQuality: (e) => {
             decision: "confirm",
             ...(typeof cfg.title === "string" && cfg.title.trim() ? { feedback: cfg.title.trim() } : {}),
           });
-          advanced = await creationLoopRuntime.service.advance(loopId);
+          advanced = await creationLoopRuntime.service.advance(loopId, { autoReview: () => readAutoRun(ownerId, bookId) });
         }
         await persistCreationLoop(bookId, {
           status: normalizePersistedLoopStatus(advanced.status), pipelineState: "done", error: undefined,
@@ -7928,13 +8030,18 @@ onQuality: (e) => {
       mkdirSync(outlineSimDir, { recursive: true });
       // 导演事件注入(作者提交的剧情事件——进入本轮仿真观察)。
       await injectDirectorEvents(input.bookId, outlineSimDir);
-      // 共享记忆池恢复:上一轮仿真智能体记忆(图谱 Entity.memory 读回——per-agent 记忆——世界对话流累积)。
+      // 共享记忆池恢复：优先复用已从统一记忆中枢（book/main）读取的世界推演定论与前情，
+      // 仅历史旧图谱无记录时回退读取 Neo4j Entity.memory。
       let sharedMemory: string[] = [];
       try {
-        const engine = await getTianyanEngine();
-        const cfg = (await state.loadBookConfig(input.bookId).catch(() => null)) as { tianyanGraphId?: string } | null;
-        if (cfg?.tianyanGraphId) {
-          sharedMemory = [...(await engine.graphBuilder.listAgentMemories(cfg.tianyanGraphId, 400))];
+        if (simConsensus.trim()) {
+          sharedMemory = simConsensus.split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(-40);
+        } else {
+          const engine = await getTianyanEngine();
+          const cfg = (await state.loadBookConfig(input.bookId).catch(() => null)) as { tianyanGraphId?: string } | null;
+          if (cfg?.tianyanGraphId) {
+            sharedMemory = [...(await engine.graphBuilder.listAgentMemories(cfg.tianyanGraphId, 400))];
+          }
         }
       } catch {
       }
@@ -9194,6 +9301,28 @@ onQuality: (e) => {
     });
   });
 
+  app.get("/api/v1/shorts/:id/export", async (c) => {
+    const id = Number(c.req.param("id"));
+    if (!Number.isInteger(id) || id <= 0) throw new ApiError(400, "INVALID_SHORT_ID", "短篇 id 不合法");
+    const formatRaw = c.req.query("format") ?? "txt";
+    if (formatRaw !== "txt" && formatRaw !== "md" && formatRaw !== "epub") {
+      throw new ApiError(400, "INVALID_FORMAT", "format 只支持 txt、md 或 epub");
+    }
+    const row = await getShortStory({ id });
+    if (!row || row.ownerUserId !== currentIdentity().userId) throw new ApiError(404, "NOT_FOUND", "短篇不存在或不可访问");
+    const draft = row.status === "succeeded"
+      ? await readJsonFile<{ storyTitle?: string; chapters?: ReadonlyArray<{ number: number; title: string; content: string }> }>(join(root, "shorts", row.storyId, "final", "short-story.json")).catch(() => null)
+      : null;
+    const chapters = draft?.chapters ?? [];
+    if (!chapters.length) throw new ApiError(409, "SHORT_EMPTY", "还没有正文可导出。");
+    const title = row.title || draft?.storyTitle || "未命名短篇";
+    const artifact = await buildShortStoryExport({ title, language: row.language, chapters }, formatRaw);
+    const fileName = `${safeFileName(title)}.${formatRaw}`;
+    c.header("Content-Type", artifact.contentType);
+    c.header("Content-Disposition", attachmentDisposition(fileName));
+    return c.body(typeof artifact.payload === "string" ? artifact.payload : new Uint8Array(artifact.payload));
+  });
+
   app.delete("/api/v1/shorts/:id", async (c) => {
     const id = Number(c.req.param("id"));
     if (!Number.isInteger(id) || id <= 0) throw new ApiError(400, "INVALID_SHORT_ID", "短篇 id 不合法");
@@ -9267,38 +9396,9 @@ onQuality: (e) => {
     }
   });
 
-  app.get("/api/v1/books/:id", async (c) => {
-    const id = c.req.param("id");
-    try {
-      const book = await state.loadBookConfig(id);
-      const chapters = await state.loadChapterIndex(id);
-      const nextChapter = await state.getNextChapterNumber(id);
-      // book.json 的 creationLoop 只持久化 {loopId,status,strategy...} 精简字段;
-      // 完整七步快照在 workflow events.db(唯一真相源)。这里从 events.db 组装注入,
-      // 前端一次 GET /books/:id 即拿到完整状态,不再有前端缓存/占位/补拉。
-      const loop = (book as { creationLoop?: { loopId?: string } }).creationLoop;
-      if (loop?.loopId) {
-        try {
-          const snapshot = await creationLoopRuntime.service.status(loop.loopId);
-          if (snapshot && Array.isArray((snapshot as { steps?: unknown }).steps) && ((snapshot as unknown as { steps: unknown[] }).steps.length > 0)) {
-            (book as { creationLoop?: Record<string, unknown> }).creationLoop = { ...loop, snapshot };
-          }
-        } catch {
-          // snapshot 读取失败不阻塞书页。
-        }
-      }
-      // 书状态唯一查询接口:truth 文件列表 + 天衍配置 + 会话一并返回,前端不再
-      // 拆多个查询端点分别拉(状态查询只走后端真相源)。
-      const bookDir = state.bookDir(id);
-      const [truth, tianyan, sessions] = await Promise.all([
-        listBookTruthFiles(bookDir).catch(() => []),
-        loadBookTianyanSummary(bookDir, id, (await identityOf(c)).userId).catch(() => null),
-        listBookSessions(root, id).catch(() => []),
-      ]);
-      return c.json({ book, chapters, nextChapter, truth, tianyan, sessions });
-    } catch {
-      return c.json({ error: `Book "${id}" not found` }, 404);
-    }
+  registerBookDetailRoute(app, {
+    root, state, listBookTruthFiles, loadBookTianyanSummary,
+    workflowSnapshot: loopId => creationLoopRuntime.service.status(loopId, { view: "workbench" }),
   });
 
   /**
@@ -9682,40 +9782,6 @@ onQuality: (e) => {
 
   // --- Chapters ---
 
-  app.get("/api/v1/books/:id/chapters", async (c) => {
-    const { listChapters } = await import("@skoob/core/db");
-    const chapters = await listChapters(c.req.param("id"));
-    return c.json({ chapters: chapters.map(ch => ch.meta) });
-  });
-
-  app.get("/api/v1/books/:id/chapters/:num", async (c) => {
-    const id = c.req.param("id");
-    const num = parseInt(c.req.param("num"), 10);
-    const bookDir = state.bookDir(id);
-    const chaptersDir = join(bookDir, "chapters");
-    const index = await state.loadChapterIndex(id);
-    const entry = index.find((ch) => ch.number === num) ?? null;
-
-    try {
-      const files = await readdir(chaptersDir);
-      const paddedNum = String(num).padStart(4, "0");
-      const match = files.find((f) => f.startsWith(paddedNum) && f.endsWith(".md"));
-      if (match) {
-        const content = await readFile(join(chaptersDir, match), "utf-8");
-        // status/updatedAt 供工作台判断章节在创作步骤之后是否被修订过（修订写的是章节文件，不改步骤快照）。
-        return c.json({ chapterNumber: num, filename: match, content, summary: entry?.summary ?? null, hook: entry?.hook ?? null,
-          title: entry?.title ?? null, status: entry?.status ?? null, wordCount: entry?.wordCount ?? null, updatedAt: entry?.updatedAt ?? null });
-      }
-      // 预生成的章节目录(chapter_plan):文件尚未写,但索引里已有摘要/钩子。
-      if (entry) {
-        return c.json({ chapterNumber: num, filename: null, content: null, summary: entry.summary ?? null, hook: entry.hook ?? null });
-      }
-      return c.json({ error: "Chapter not found" }, 404);
-    } catch {
-      return c.json({ error: "Chapter not found" }, 404);
-    }
-  });
-
   // --- Chapter Save ---
 
   /*
@@ -10028,17 +10094,13 @@ onQuality: (e) => {
     if (!loopId) {
       return c.json({ error: "NOT_ON_CREATION_LOOP", message: "这本书还没接入创作流程：在工作台打开它，点「接续」后再写章节。" }, 409);
     }
-    const snapshot = await ensureLoopWorkflow(id, loopId);
+    const snapshot = await ensureLoopWorkflow(id, loopId, "interaction");
     if (snapshot.status === "awaiting_review") {
       return c.json({ status: "awaiting_review", bookId: id, message: `「${snapshot.currentStepId}」在等你确认，确认后才会继续写。` });
     }
     if (snapshot.status === "running") return c.json({ status: "writing", bookId: id, message: "正在写，稍等。" });
     if (snapshot.status === "succeeded") return c.json({ status: "done", bookId: id, message: "全书已经写完。" });
-    advanceInBackground(id, loopId, creationLoopRuntime.service, loopStatusBroadcast, root, snapshot, false, {
-      loadBookConfig: (bid: string) => state.loadBookConfig(bid),
-      getTianyanEngine: () => getTianyanEngine(id),
-      upsertAgents: (bid, agents, source) => upsertAgents(bid, agents, source),
-    });
+    advanceInBackground(id, loopId, creationLoopRuntime.service, loopStatusBroadcast, root, snapshot, false, storyWritesFor(id));
     return c.json({ status: "writing", bookId: id, message: "已按创作流程继续写，写完停在确认门。" });
   });
 
@@ -10139,6 +10201,7 @@ onQuality: (e) => {
       : null;
     // 能写这本书的人（发起人 / 共创者）拿全量事件；围观者只拿群聊轮次。
     const ownsWatching = watching ? await canWriteBook(watching, userId) : false;
+    const sessionId = c.req.query("sessionId");
     const displayName = identity.user?.username || identity.user?.email || "观众";
 
     return streamSSE(c, async (stream) => {
@@ -10163,11 +10226,11 @@ onQuality: (e) => {
         stream.abort();
       });
       const sub: Subscriber = {
-        userId, watching, displayName, coWriter: ownsWatching,
+        connectionId: randomUUID(), userId, watching, displayName, coWriter: ownsWatching, sessionId,
         handler: (event, data) => {
           // Book-scoped durable events arrive from the outbox, including events
           // committed on another instance. Keep legacy conversation deltas live.
-          if (watching && (event === "chat:round" || event === "creation-loop:advanced")) return;
+          if (watching && (event === "chat:round" || event === "creation-loop:advanced" || event === "creation-loop:catalog")) return;
           writer.send({ event, data: JSON.stringify(data) });
         },
       };
@@ -10176,6 +10239,27 @@ onQuality: (e) => {
       if (watching) broadcastSpectators(watching);
       writer.send({ event: "ping", data: "{}" });
       try {
+        if (sessionId && userId) {
+          const current = currentIntentThinking(userId, sessionId);
+          if (current) {
+            for (const part of thinkingFragments(current)) {
+              writer.send({ event: "intent:thinking", data: JSON.stringify(part) });
+            }
+          } else {
+            bookEventRelay?.publish("intent:thinking-sync", { sessionId, connectionId: sub.connectionId }, userId);
+          }
+        }
+        if (watching && ownsWatching) {
+          const current = currentChapterThinking(watching);
+          if (current) {
+            for (const part of thinkingFragments(current)) {
+              if (stopped) break;
+              writer.send({ event: "chapter:thinking", data: JSON.stringify(part) });
+            }
+          } else {
+            bookEventRelay?.publish("chapter:thinking-sync", {bookId: watching, connectionId: sub.connectionId}, userId);
+          }
+        }
         if (watching) {
           const raw = c.req.header("Last-Event-ID") ?? c.req.query("after");
           let cursor = raw && /^\d+$/.test(raw) ? Number(raw) : null;
@@ -10217,7 +10301,6 @@ onQuality: (e) => {
           if (stopped) unwatch();
           else await pump();
         }
-        const sessionId = c.req.query("sessionId");
         if (sessionId && !stopped) {
           const task = await runAsUser(userId!, () => loadReconciledTaskSnapshot(sessionId));
           if (task) writer.send({ event: "task:snapshot", data: JSON.stringify(task) });
@@ -10446,7 +10529,13 @@ onQuality: (e) => {
       expiresAt: gatewayKey.expiresAt, issuedByUs: false,
     } : undefined, gatewayModels ? async () => gatewayModels : cachedModelProbe);
     if (!saved.ok) return saved.response;
-    if (gatewayModels) modelListByService.set(userModelCacheKey("gaotk"), { models: gatewayModels.map(({ id }) => ({ id })), at: Date.now() });
+    if (gatewayModels) {
+      modelListByService.set(userModelCacheKey("gaotk"), { models: gatewayModels.map(({ id }) => ({ id })), at: Date.now() });
+    } else if (incoming !== undefined) {
+      for (const entry of normalizeServiceConfig(body.services)) {
+        clearUserModelListCache(userId, serviceConfigKey(entry));
+      }
+    }
     getRuntimeContext(root).invalidate("models");
     // cleared 非空 = 换服务商时顺手清掉了对不上的旧模型，前端要如实告诉用户。
     return c.json({
@@ -10574,6 +10663,7 @@ onQuality: (e) => {
     const key = coverSecretKey(service);
     if (trimmedKey) await saveCurrentUserSecret(key, trimmedKey, { label: `封面 · ${service}` });
     else await deleteCurrentUserSecret(key);
+    clearUserModelListCache(currentIdentity().userId, key);
     return c.json({ ok: true, service });
   });
 
@@ -10584,8 +10674,7 @@ onQuality: (e) => {
 
     const { removeUserService } = await import("@skoob/core/db");
     await removeUserService(userId, service);
-    modelListCache.clear();
-    modelListByService.delete(userModelCacheKey(service));
+    clearUserModelListCache(userId, service);
     getRuntimeContext(root).invalidate("models");
     /*
      * 同步清项目配置文件里的残留指向：匿名/没存过个人默认的身份会回落到
@@ -10654,9 +10743,10 @@ onQuality: (e) => {
      * 点「测试连接」时输入框本来就是空的。不在这里回落，就得逼他把 key
      * 重新粘一遍——而他很可能已经找不到原文了。
      */
+    const configuredApiKey = (await currentUserSecrets()).services[service]?.apiKey || "";
     const probeKey = gatewayKeyId !== undefined
       ? (await selectedGatewayKey(c, service, gatewayKeyId)).apiKey
-      : apiKey?.trim() || (await currentUserSecrets()).services[service]?.apiKey || "";
+      : apiKey?.trim() || configuredApiKey;
     if (!probeKey && !apiKeyOptional) {
       return c.json({
         ok: false,
@@ -10694,10 +10784,40 @@ onQuality: (e) => {
       }, 400);
     }
 
+    const isOfficialGatewaySync = service === "gaotk" && probe.modelsSource === "api"
+      && resolvedBaseUrl.replace(/\/+$/, "") === resolveServiceModelsBaseUrl(service)?.replace(/\/+$/, "");
+    let catalogSynced = isOfficialGatewaySync;
+    let models = probe.models;
+    if (isOfficialGatewaySync) {
+      models = await cacheGatewayModelMenu(probeKey, probe.models, true, probeKey === configuredApiKey);
+    } else if (!isRentalVideoService(service) && probe.modelsSource === "api" && probeKey) {
+      const configuredEntry = await resolveConfiguredServiceEntry(root, service);
+      const configuredBaseUrl = await resolveConfiguredServiceBaseUrl(root, service, configuredEntry?.baseUrl);
+      const cacheKey = `${userModelCacheKey(service)}::${resolvedBaseUrl ?? ""}::${createHash("sha256").update(probeKey).digest("hex")}`;
+      rawServiceModelCache.set(cacheKey, { models: probe.models.map((m) => ({ id: m.id, name: m.name || m.id })), at: Date.now() });
+      const textModels = filterTextChatModels(probe.models).map((m) => ({
+        id: m.id,
+        name: m.name || m.id,
+      }));
+      for (const id of await configuredStaticModelIds(root, service)) {
+        if (!isTextChatModelId(id) || textModels.some((m) => m.id === id)) continue;
+        textModels.push({ id, name: id });
+      }
+      modelListCache.set(cacheKey, { models: textModels, at: Date.now() });
+      if (
+        probeKey === configuredApiKey
+        && (!configuredBaseUrl || (resolvedBaseUrl ?? "").replace(/\/+$/, "") === configuredBaseUrl.replace(/\/+$/, ""))
+      ) {
+        modelListByService.set(userModelCacheKey(service), { models: textModels.map((m) => ({ id: m.id })), at: Date.now() });
+        catalogSynced = true;
+      }
+      models = textModels;
+    }
     return c.json({
       ok: true,
-      modelCount: probe.models.length,
-      models: modelMenuWithCapabilities(service, probe.models, { baseUrl: probe.baseUrl, apiFormat: probe.apiFormat }),
+      ...(catalogSynced ? { catalogSynced: true } : {}),
+      modelCount: models.length,
+      models: modelMenuWithCapabilities(service, models, { baseUrl: probe.baseUrl, apiFormat: probe.apiFormat }),
       selectedModel: probe.selectedModel,
       detected: {
         apiFormat: probe.apiFormat,
@@ -10730,6 +10850,7 @@ onQuality: (e) => {
     } else {
       await deleteCurrentUserSecret(service);
     }
+    clearUserModelListCache(currentIdentity().userId, service);
     return c.json({ ok: true });
   });
 
@@ -10753,6 +10874,7 @@ onQuality: (e) => {
   }
 
   app.get("/api/v1/services/models", async (c) => {
+    const refresh = c.req.query("refresh") === "1";
     const secrets = await currentUserSecrets();
     const endpoints = getAllEndpoints()
       .filter((ep) => ep.id !== "custom" && Boolean(secrets.services[ep.id]?.apiKey));
@@ -10761,7 +10883,7 @@ onQuality: (e) => {
       service: ep.id,
       label: ep.label,
       models: ep.id === "gaotk"
-        ? await loadGatewayModelMenu(secrets.services[ep.id].apiKey, c.req.query("refresh") === "1")
+        ? await loadGatewayModelMenu(secrets.services[ep.id].apiKey, refresh)
         : modelMenuWithCapabilities(ep.id, ep.models
         .filter((m) => m.enabled !== false)
         .filter((m) => isTextChatModelId(m.id))
@@ -10775,7 +10897,7 @@ onQuality: (e) => {
 
     // 合并 custom 服务(Env LLM 等)的模型,避免前端 groupedModels 只看到
     // 内置端点而选中非默认服务(意图卡请求因此错发到 deepseek)。
-    const customGroups = await collectCustomModelGroups(root, secrets);
+    const customGroups = await collectCustomModelGroups(root, secrets, refresh);
     return c.json({ groups: [...groups, ...customGroups] });
   });
 
@@ -10823,7 +10945,7 @@ async function ownsRosterAgent(uid: string): Promise<boolean> {
 }
 
 /** 收集 custom 服务(Env LLM 等)的模型组,供 /services/models 与 /services/models/custom 共用。 */
-async function collectCustomModelGroups(root: string, secrets: SecretsView) {
+async function collectCustomModelGroups(root: string, secrets: SecretsView, refresh = false) {
   let config: Record<string, unknown> = {};
   try {
     config = await loadUserModelConfigView(root);
@@ -10851,9 +10973,22 @@ async function collectCustomModelGroups(root: string, secrets: SecretsView) {
     typeof llmConfig.defaultModel === "string" ? llmConfig.defaultModel.trim() : "";
 
   return Promise.all(customs.map(async (s) => {
-    const models = filterTextChatModels(
-      await probeModelsFromUpstream(s.baseUrl, secrets.services[s.id].apiKey, 10_000),
-    );
+    const apiKey = secrets.services[s.id].apiKey;
+    const cacheKey = `${userModelCacheKey(s.id)}::${s.baseUrl}::${createHash("sha256").update(apiKey).digest("hex")}`;
+    const cached = !refresh ? modelListCache.get(cacheKey) : undefined;
+    if (cached) {
+      return {
+        service: s.id,
+        label: s.label,
+        models: modelMenuWithCapabilities(s.id, cached.models, { baseUrl: s.baseUrl, apiFormat: s.apiFormat }),
+      };
+    }
+
+    const upstream = await probeModelsFromUpstream(s.baseUrl, apiKey, 10_000);
+    if (upstream.length > 0) {
+      rawServiceModelCache.set(cacheKey, { models: upstream.map((m) => ({ id: m.id, name: m.name || m.id })), at: Date.now() });
+    }
+    const models = filterTextChatModels(upstream);
 
     // 静态兜底:skoob.json 里显式声明的 models 与探测结果取并集。
     // 探测能通时以探测结果为准(带 contextWindow 等元数据),这里只补探测没给出的;
@@ -10877,6 +11012,11 @@ async function collectCustomModelGroups(root: string, secrets: SecretsView) {
       models.push({ id: fallbackModelId, name: fallbackModelId, contextWindow: 0 });
     }
 
+    if (models.length > 0) {
+      modelListCache.set(cacheKey, { models, at: Date.now() });
+      modelListByService.set(userModelCacheKey(s.id), { models: models.map((m) => ({ id: m.id })), at: Date.now() });
+    }
+
     return {
       service: s.id,
       label: s.label,
@@ -10887,8 +11027,16 @@ async function collectCustomModelGroups(root: string, secrets: SecretsView) {
 
   app.get("/api/v1/services/models/custom", async (c) => {
     const secrets = await currentUserSecrets();
-    const groups = await collectCustomModelGroups(root, secrets);
+    const groups = await collectCustomModelGroups(root, secrets, c.req.query("refresh") === "1");
     return c.json({ groups });
+  });
+
+  app.get("/api/v1/services/image-models", async (c) => {
+    const language = await currentProjectLanguage();
+    return c.json(await collectImageModelCatalog(root, c.req.query("refresh") === "1", {
+      userModelCacheKey, gatewayModelCacheKey,
+      probe: (service, url, key) => fetchModelsFromServiceBaseUrl(service, url, key, undefined, language),
+    }));
   });
 
   app.get("/api/v1/services/:service/models", async (c) => {
@@ -10902,11 +11050,12 @@ async function collectCustomModelGroups(root: string, secrets: SecretsView) {
     const refresh = c.req.query("refresh") === "1";
     const secrets = await currentUserSecrets();
     const gatewayKeyId = c.req.query("gatewayKeyId");
+    const configuredApiKey = secrets.services[service]?.apiKey || "";
     const apiKey = gatewayKeyId !== undefined
       ? (await selectedGatewayKey(c, service, gatewayKeyId)).apiKey
-      : c.req.query("apiKey") || secrets.services[service]?.apiKey || "";
+      : c.req.query("apiKey") || configuredApiKey;
 
-    if (service === "gaotk") return c.json({ models: await loadGatewayModelMenu(apiKey, refresh, gatewayKeyId === undefined) });
+    if (service === "gaotk") return c.json({ models: await loadGatewayModelMenu(apiKey, refresh, apiKey === configuredApiKey) });
 
     const configuredEntry = await resolveConfiguredServiceEntry(root, service);
     const resolvedBaseUrl = await resolveConfiguredServiceBaseUrl(root, service, configuredEntry?.baseUrl);
@@ -10956,10 +11105,14 @@ async function collectCustomModelGroups(root: string, secrets: SecretsView) {
   });
 
   /** 设置页与工作台共用用户分组目录；按用户与密钥指纹缓存，新增渠道可刷新。 */
+  function gatewayModelCacheKey(apiKey: string) {
+    return `${userModelCacheKey("gaotk")}::gateway::${createHash("sha256").update(apiKey).digest("hex")}`;
+  }
+
   async function loadGatewayModelMenu(apiKey: string, refresh = false, updateServiceCache = true) {
     if (!apiKey) return [];
     const serviceKey = userModelCacheKey("gaotk");
-    const cacheKey = `${serviceKey}::gateway::${createHash("sha256").update(apiKey).digest("hex")}`;
+    const cacheKey = gatewayModelCacheKey(apiKey);
     const cached = modelListCache.get(cacheKey);
     if (!refresh && cached) return modelMenuWithCapabilities("gaotk", cached.models);
     const probe = await fetchModelsFromServiceBaseUrl("gaotk", resolveServiceModelsBaseUrl("gaotk")!, apiKey, undefined, await currentProjectLanguage());
@@ -10968,15 +11121,21 @@ async function collectCustomModelGroups(root: string, secrets: SecretsView) {
       if (updateServiceCache) modelListByService.delete(serviceKey);
       throw new ApiError(probe.status ?? 502, probe.code ?? "RELAY_UNAVAILABLE", probe.error);
     }
+    return modelMenuWithCapabilities("gaotk", await cacheGatewayModelMenu(apiKey, probe.models, refresh, updateServiceCache));
+  }
+
+  async function cacheGatewayModelMenu(apiKey: string, discovered: ServiceProbeResult["models"], refresh: boolean, updateServiceCache: boolean) {
+    const cacheKey = gatewayModelCacheKey(apiKey);
+    rawServiceModelCache.set(cacheKey, { models: discovered.map(model => ({ id: model.id, name: model.name || model.id })), at: Date.now() });
     const bank = getAllEndpoints().find(ep => ep.id === "gaotk");
-    const models = await labelGatewayModels(filterTextChatModels(probe.models.map(model => {
+    const models = await labelGatewayModels(filterTextChatModels(discovered.map(model => {
       const card = bank?.models.find(card => card.id === model.id);
       return { ...model, contextWindow: card?.contextWindowTokens ?? 0, ...(card ? { maxOutput: card.maxOutput } : {}) };
     })), refresh);
     if (models.length > 0) modelListCache.set(cacheKey, { models, at: Date.now() });
     else modelListCache.delete(cacheKey);
-    if (updateServiceCache) modelListByService.set(serviceKey, { models: models.map(({ id }) => ({ id })), at: Date.now() });
-    return modelMenuWithCapabilities("gaotk", models);
+    if (updateServiceCache) modelListByService.set(userModelCacheKey("gaotk"), { models: models.map(({ id }) => ({ id })), at: Date.now() });
+    return models;
   }
 
   // --- Project info ---
@@ -12110,12 +12269,8 @@ async function collectCustomModelGroups(root: string, secrets: SecretsView) {
    * 人点确认（/agent loop_review）与编剧室定案回写（writers-room）共用这一份。
    */
   const afterLoopConfirmed = async (bookId: string, loopId: string, stepId: string, loopSnapshot: unknown, sessionId?: string): Promise<void> => {
-    await writeConfirmedOutputsToStory(root, bookId, loopSnapshot as never, {
-      loadBookConfig: (bookId: string) => state.loadBookConfig(bookId),
-      getTianyanEngine: () => getTianyanEngine(bookId),
-      upsertAgents: (bid, agents, source) => upsertAgents(bid, agents, source),
-      seedChapterPlan: seedCreationChapterPlan,
-    }).catch((error) => {
+    const confirmed = loopSnapshot as WorkflowSnapshot;
+    await writeConfirmedOutputsToStory(root, bookId, { ...confirmed, steps: confirmed.steps.filter(step => step.id === stepId) }, storyWritesFor(bookId), false).catch((error) => {
       console.warn(`[creation-loop] SSE review persist skipped: ${error instanceof Error ? error.message : String(error)}`);
     });
     // 并行注入:大纲 review 时——读仿真摘要(outline-sim-summary.md)注入 preOutlineSummary(骨架后修正)。
@@ -12169,13 +12324,13 @@ try {
   if (promptRefs.length && decision === "reject") {
     const binding = await bindWorkflowPromptReferences({ ownerId: ownerId,
       bookId: bookId ?? "", loopId, refs: promptRefs,
-      readSnapshot: () => ensureLoopWorkflow(bookId ?? "", loopId),
+      readSnapshot: () => ensureLoopWorkflow(bookId ?? "", loopId, "interaction"),
       action: { kind: "review", stepId } });
     reviewStepId = binding.reviewStepId!;
   } else {
     try {
       // workflow 缺失时重建(重启中断恢复)。
-      const currentStatus = await ensureLoopWorkflow(bookId ?? "", loopId);
+      const currentStatus = await ensureLoopWorkflow(bookId ?? "", loopId, decision === "confirm" ? "interaction" : "state");
       const stepById = (currentStatus.steps ?? []).find((st) => st.id === stepId);
       if (!stepById) {
         // 优先匹配 awaiting_review 的步骤(章节循环多轮正文时,type 前缀
@@ -12191,11 +12346,11 @@ try {
       // status 读取失败:用原始 stepId(服务端自会报错)。
     }
   }
-  loopSnapshot = await creationLoopRuntime.service.review(loopId, reviewStepId, { decision, ...(feedback ? { feedback } : {}) });
+  loopSnapshot = await creationLoopRuntime.service.review(loopId, reviewStepId, { decision, ...(feedback ? { feedback } : {}) }, { resultView: decision === "confirm" ? { view: "progress", targetStepId: reviewStepId } : { view: "workbench" } });
   if (promptRefs.length && decision === "confirm") {
-    loopSnapshot = (await bindWorkflowPromptReferences({ ownerId: ownerId,
-      bookId: bookId ?? "", loopId, refs: promptRefs, readSnapshot: () => creationLoopRuntime.service.status(loopId),
-      action: { kind: "confirmed", stepId: reviewStepId } })).snapshot;
+    await bindWorkflowPromptReferences({ ownerId: ownerId,
+      bookId: bookId ?? "", loopId, refs: promptRefs, readSnapshot: () => creationLoopRuntime.service.status(loopId, { view: "state" }),
+      action: { kind: "confirmed", stepId: reviewStepId } });
   }
 } finally {
   releaseReview(loopId);
@@ -12208,12 +12363,13 @@ const roomDeferred = decision === "confirm"
 if (!roomDeferred && decision === "confirm" && typeof bookId === "string" && bookId) {
   await afterLoopConfirmed(bookId, loopId, reviewStepId, loopSnapshot, sessionId);
 }
+if (decision === "confirm") loopSnapshot = await creationLoopRuntime.service.status(loopId, { view: "workbench" });
 broadcast("creation-loop:reviewed", { bookId: bookId, loopId, stepId, decision, retry: isRetry, snapshot: loopSnapshot });
 // 带修改意见的驳回是重写请求，与 regenerate 一样立即重跑当前步。
 // 没有修改意见的单纯驳回仍保持暂停，由用户决定后续动作。
 if (bookId && !roomDeferred && (decision === "confirm" || isRetry || Boolean(feedback?.trim()))) {
   advanceInBackground(bookId, loopId, creationLoopRuntime.service, loopStatusBroadcast, root, loopSnapshot as WorkflowSnapshot,
-    decision === "reject" ? false : undefined);
+    decision === "reject" ? false : undefined, storyWritesFor(bookId));
 }
     return { snapshot: loopSnapshot as WorkflowSnapshot, roomDeferred };
   };
@@ -12228,12 +12384,12 @@ if (bookId && !roomDeferred && (decision === "confirm" || isRetry || Boolean(fee
         if (loopId && config.creationLoop?.status === "pending") {
           // A pending intent may not have a Plan yet. Read any existing snapshot
           // first so a stale book status cannot hide a workflow that already ran.
-          try { snapshot = await creationLoopRuntime.service.status(loopId); }
+          try { snapshot = await creationLoopRuntime.service.status(loopId, { view: "interaction" }); }
           catch (error) {
             if (!(error instanceof Error) || error.message !== `Workflow ${loopId} not found.`) throw error;
             snapshot = null;
           }
-        } else snapshot = loopId ? await ensureLoopWorkflow(binding.id, loopId) : null;
+        } else snapshot = loopId ? await ensureLoopWorkflow(binding.id, loopId, "interaction") : null;
       }
       catch (error) {
         if (!(error instanceof ApiError) || error.code !== "CREATION_INITIALIZING") throw error;
@@ -12241,15 +12397,11 @@ if (bookId && !roomDeferred && (decision === "confirm" || isRetry || Boolean(fee
         // Keep its conversation available; no review target exists until then.
         return { binding, status: "running", running: true, message: "正在初始化创作，完成后自动更新", target: null, actions: [] };
       }
-      const step = snapshot?.steps.find(step => step.id === snapshot.currentStepId);
-      const interaction = workflowInteraction(binding, snapshot, step ? creationStepLabel(step.type) : "");
-      const actions = interaction.actions.map(action => action.kind === "pause" || action.kind === "cancel"
-        ? action : { ...action, modelSelection: "current" as const });
-      return withCreationPendingEffectsAction({ ...interaction, actions }, snapshot);
+      return projectBookInteraction(binding, snapshot);
     },
     async execute(ownerId, command) {
       if (!await canWriteBook(command.binding.id, ownerId)) throw new GeneralAgentError("BOOK_NOT_FOUND", "作品不存在或不可编辑", 404);
-      return runAsUser(ownerId, async () => {
+      const snapshot = await runAsUser(ownerId, async () => {
         const bookId = command.binding.id, loopId = command.target.workflowId;
         await bookWorkspaceRuntime?.prepareWrite(bookId, currentIdentity());
         await assertBookExecutionWritable(bookId, true);
@@ -12260,21 +12412,23 @@ if (bookId && !roomDeferred && (decision === "confirm" || isRetry || Boolean(fee
           if (command.kind === "confirm" || command.kind === "reject") {
             if (!command.target.stepId) throw new GeneralAgentError("INTERACTION_CONFLICT", "待审步骤已变化，请刷新后重试", 409);
             const stepId = command.target.stepId, decision = command.kind;
-            return withRequestThinkingOverride(command.thinking ?? requestThinkingOverride(), () => reviewBookWorkflow({ ownerId, bookId, loopId, stepId,
+            const reviewed = await withRequestThinkingOverride(command.thinking ?? requestThinkingOverride(), () => reviewBookWorkflow({ ownerId, bookId, loopId, stepId,
               decision, feedback: command.feedback, promptRefs: [] }));
+            return reviewed.snapshot;
           }
-          const workflow = await creationLoopRuntime.service.status(loopId);
-          // This route accepts explicit user actions. Automatic recovery belongs
-          // to the durable task budget and must never reject a new user retry.
-          const recovered = await retryCreationPendingEffects({command,workflow,controls:creationLoopRuntime.controls});
-          if (recovered) return recovered;
           if (command.kind === "retry") {
+            const workflow = await creationLoopRuntime.service.status(loopId, { view: "interaction", targetStepId: command.target.stepId });
+            // Author retries belong to the existing workflow controls, including effects-only recovery.
+            const recovered = await retryCreationPendingEffects({command,workflow,controls:creationLoopRuntime.controls});
+            if (recovered) return recovered;
             const targetStepId = command.target.stepId ?? workflow.currentStepId;
             const step = workflow.steps.find(candidate => candidate.id === targetStepId);
             if (step?.type === "chapter_write") {
               if (workflow.status !== "failed" || workflow.currentStepId !== step.id || step.status !== "failed") return workflow;
-              return creationLoopRuntime.controls.restartFailedChapter(bookId, loopId, step.id, workflow.version);
+              return creationLoopRuntime.controls.restartFailedChapter(bookId, loopId, step.id, command.target.version);
             }
+            // Idempotently return already-advanced non-chapter steps after an uncertain retry.
+            if (workflow.status !== "failed" && workflow.status !== "paused") return workflow;
           }
           return creationLoopRuntime.controls.resume(bookId,loopId);
         };
@@ -12288,6 +12442,7 @@ if (bookId && !roomDeferred && (decision === "confirm" || isRetry || Boolean(fee
         }
         return execute();
       });
+      return projectBookInteraction(command.binding, snapshot);
     },
   };
 
@@ -12732,13 +12887,8 @@ if (bookId && !roomDeferred && (decision === "confirm" || isRetry || Boolean(fee
     await assertPromptWorkflowOwner({ ownerId, bookId: input.bookId, loopId: input.loopId });
     await writersRoomOf?.assertCanDrive(input.bookId, ownerId);
     await creationLoopRuntime.controls.persistRequestThinking(input.bookId);
-    await creationLoopRuntime.service.rejectStep(input.loopId, input.stepId, input.feedback ?? "");
-    const snapshot = await creationLoopRuntime.service.status(input.loopId);
-    advanceInBackground(input.bookId, input.loopId, creationLoopRuntime.service, loopStatusBroadcast, root, snapshot, false, {
-      loadBookConfig: (bid: string) => state.loadBookConfig(bid),
-      getTianyanEngine: () => getTianyanEngine(input.bookId),
-      upsertAgents: (bid, agents, source) => upsertAgents(bid, agents, source),
-    });
+    const snapshot = await creationLoopRuntime.service.rejectStep(input.loopId, input.stepId, input.feedback ?? "", { resultView: { view: "interaction", targetStepId: input.stepId } });
+    advanceInBackground(input.bookId, input.loopId, creationLoopRuntime.service, loopStatusBroadcast, root, snapshot, false, storyWritesFor(input.bookId));
     return { ok: true as const };
   },
   derive: async (input: { bookId: string; entityName: string; count?: number }) => {
@@ -13166,15 +13316,10 @@ if (bookId && !roomDeferred && (decision === "confirm" || isRetry || Boolean(fee
               // workflow 缺失(服务重启中断 start)时重建——从 book.json 重新 start。
               loopSnapshot = promptRefs.length
                 ? (await bindWorkflowPromptReferences({ ownerId: (await identityOf(c)).userId, bookId: agentBookId ?? "", loopId, refs: promptRefs,
-                    readSnapshot: () => ensureLoopWorkflow(agentBookId ?? "", loopId), action: { kind: "advance", autoReview } })).snapshot
-                : await ensureLoopWorkflow(agentBookId ?? "", loopId);
+                    readSnapshot: () => ensureLoopWorkflow(agentBookId ?? "", loopId, "state"), action: { kind: "advance", autoReview } })).snapshot
+                : await ensureLoopWorkflow(agentBookId ?? "", loopId, "state");
               if (agentBookId) {
-                advanceInBackground(agentBookId, loopId, creationLoopRuntime.service, loopStatusBroadcast, root, loopSnapshot as WorkflowSnapshot, autoReview, {
-                  loadBookConfig: (bid: string) => state.loadBookConfig(bid),
-                  getTianyanEngine: () => getTianyanEngine(agentBookId),
-                  upsertAgents: (bid, agents, source) => upsertAgents(bid, agents, source),
-                    seedChapterPlan: seedCreationChapterPlan,
-                });
+                advanceInBackground(agentBookId, loopId, creationLoopRuntime.service, loopStatusBroadcast, root, loopSnapshot as WorkflowSnapshot, autoReview, storyWritesFor(agentBookId));
               }
             }
             broadcast("draft:delta", { sessionId: bookSession.sessionId, text: replyText });
@@ -13458,7 +13603,7 @@ if (bookId && !roomDeferred && (decision === "confirm" || isRetry || Boolean(fee
                   preChapterSimulation,
                 });
                 const resumed = await creationLoopRuntime.service.resume(loopId, { source: "user" });
-                advanceInBackground(pendingBookId, loopId, creationLoopRuntime.service, loopStatusBroadcast, root, resumed);
+                advanceInBackground(pendingBookId, loopId, creationLoopRuntime.service, loopStatusBroadcast, root, resumed, undefined, storyWritesFor(pendingBookId));
                 return c.json({
                   creationLoop: { loopId, bookId: pendingBookId },
                   response: pick(
@@ -13972,6 +14117,19 @@ if (bookId && !roomDeferred && (decision === "confirm" || isRetry || Boolean(fee
                   steps: advanced.steps.length,
                   snapshot: advanced,
                 });
+                if (advanced.status === "awaiting_review" && await readAutoRun((await identityOf(c)).userId, orchestratedBookId)) {
+                  const ownerId = (await identityOf(c)).userId;
+                  advanceInBackground(
+                    orchestratedBookId,
+                    loopId,
+                    creationLoopRuntime.service,
+                    loopStatusBroadcast,
+                    root,
+                    advanced,
+                    () => readAutoRun(ownerId, orchestratedBookId),
+                    storyWritesFor(orchestratedBookId),
+                  );
+                }
                 // 确认记录写入会话 transcript(刷新后用户气泡可恢复)。
                 // 注意:写简短确认指令,不重复意图卡全文——意图卡内容已由
                 // propose_action 卡片展示(Instruction 块),再写全文=重复。
@@ -14723,10 +14881,11 @@ if (bookId && !roomDeferred && (decision === "confirm" || isRetry || Boolean(fee
       return new Response(responseBody, {
         headers: {
           "Content-Type": artifact.contentType,
-          "Content-Disposition": `attachment; filename="${artifact.fileName}"`,
+          "Content-Disposition": attachmentDisposition(safeFileName(artifact.fileName)),
         },
       });
-    } catch {
+    } catch (error) {
+      if (error instanceof EmptyNovelExportError) return c.json({ error: error.message, missingChapters: error.missingChapters }, 409);
       return c.json({ error: "Export failed" }, 500);
     }
   });
@@ -14763,6 +14922,7 @@ if (bookId && !roomDeferred && (decision === "confirm" || isRetry || Boolean(fee
         ok: true,
         path: `books/${id}/${id}.${fmt === "epub" ? "epub" : fmt}`,
         format: fmt,
+        missingChapters: result.details?.missingChapters ?? [],
         chapters: (result.details?.chaptersExported as number | undefined) ?? 0,
       });
     } catch (e) {
@@ -15698,7 +15858,7 @@ if (bookId && !roomDeferred && (decision === "confirm" || isRetry || Boolean(fee
           { creationLoop?: { loopId?: string } } | null;
         const loopId = cfg?.creationLoop?.loopId;
         if (!loopId) return [];
-        const snapshot = await creationLoopRuntime.service.status(loopId).catch(() => null);
+        const snapshot = await creationLoopRuntime.service.status(loopId, { view: "state" }).catch(() => null);
         return (snapshot?.steps ?? [])
           .filter((step) => step.status === "confirmed" || step.status === "rejected")
           .map((step) => ({
@@ -15823,7 +15983,11 @@ if (bookId && !roomDeferred && (decision === "confirm" || isRetry || Boolean(fee
   let theaterGeneral: GeneralTheaterService;
   let workTeams: GeneralWorkTeams;
   const generalAgentService: GeneralAgentService = new GeneralAgentService(requirePool(), root, {
-    interactionEnabled: lease => (process.env.SKOOB_GENERAL_INTERACTION_SESSIONS ?? "").split(",").map(id => id.trim()).includes(lease.sessionId),
+    publishIntentThinking(ownerId, chunk) {
+      deliverLocally("intent:thinking", chunk, ownerId);
+      bookEventRelay?.publish("intent:thinking", chunk, ownerId);
+    },
+    interactionEnabled: () => process.env.SKOOB_GENERAL_INTERACTION_ENABLED !== "0",
     resolvePersona: resolveOfficialPersona,
     resolveTaskPersona: (lease, input) => workTeams.persona(lease, input),
     isolatedPrepare: async (lease, input) => {
@@ -16107,7 +16271,7 @@ if (bookId && !roomDeferred && (decision === "confirm" || isRetry || Boolean(fee
       if (existing) {
         const origin = existing.config.generalAgentOrigin as { digest?: string; sessionId?: string } | undefined;
         if (existing.ownerUserId !== request.ownerId || origin?.digest !== request.digest || origin.sessionId !== request.sessionId) throw new GeneralAgentError("CREATION_CONFLICT", "已有作品与本次确认记录不一致");
-        if (typeof request.thinking === "boolean") await updateBookFieldStrict(bookId, { creationLoop: { thinking: request.thinking } });
+        if (typeof request.thinking === "boolean") await writeBookCreationThinking(bookId, request.thinking);
       } else {
         const now = new Date().toISOString();
         const draft = buildStudioBookConfig({ ...intent, creationMode: intent.creationMode ?? "guided" }, now);
@@ -16138,7 +16302,7 @@ if (bookId && !roomDeferred && (decision === "confirm" || isRetry || Boolean(fee
       await assertActive();
       await createAndPersistBookSession(root, bookId, `1-${request.proposalId.replace(/[^a-z0-9]/g, "")}`, "book", { creationStrategy: intent.strategy });
       registerSimulationHooks(bookId, { preOutlineSimulation, preVolumeSimulation, postStepSimulation, preChapterSimulation });
-      if ((await generalCreationEvents.read(workflowId)).length === 0) {
+      if ((await generalCreationEvents.version(workflowId)) === 0) {
         await validateCreationModelSelection(intent.model.service, intent.model.model);
         // 母本是二创的参考项：打不开不拦建书，只把真实原因记下来（写书各步取不到时会再提示）。
         for (const skillId of templateIds.filter(id => id.startsWith("novel-source-"))) {
@@ -16164,15 +16328,15 @@ if (bookId && !roomDeferred && (decision === "confirm" || isRetry || Boolean(fee
       await persistCreationLoop(bookId, { status: normalizePersistedLoopStatus(snapshot.status) });
       await assertActive();
       if (snapshot.status === "queued" || snapshot.status === "running") advanceInBackground(bookId, workflowId, creationLoopRuntime.service, loopStatusBroadcast, root, snapshot,
-        () => readAutoRun(request.ownerId, bookId), { loadBookConfig: id => state.loadBookConfig(id), getTianyanEngine: () => getTianyanEngine(bookId) });
+        () => readAutoRun(request.ownerId, bookId), storyWritesFor(bookId));
       } finally { await execution.release(); }
     })),
     status: async (ownerId, bookId, workflowId) => {
       const book = await readBook(bookId);
       if (!book) return null;
       if (book.ownerUserId !== ownerId || (book.config.creationLoop as { loopId?: string } | undefined)?.loopId !== workflowId) throw new GeneralAgentError("NOT_FOUND", "创作任务不存在", 404);
-      if ((await generalCreationEvents.read(workflowId)).length === 0) return null;
-      return creationLoopRuntime.service.status(workflowId);
+      if ((await generalCreationEvents.version(workflowId)) === 0) return null;
+      return creationLoopRuntime.service.status(workflowId, { view: "workbench" });
     },
     stop: async (ownerId, bookId, workflowId) => {
       const execution = await claimGeneralCreationExecution(workflowId);
@@ -16181,7 +16345,7 @@ if (bookId && !roomDeferred && (decision === "confirm" || isRetry || Boolean(fee
       const book = await readBook(bookId);
       if (!book) return { status: "not_started" };
       if (book.ownerUserId !== ownerId || (book.config.creationLoop as { loopId?: string } | undefined)?.loopId !== workflowId) throw new GeneralAgentError("NOT_FOUND", "创作任务不存在", 404);
-      if ((await generalCreationEvents.read(workflowId)).length === 0) {
+      if ((await generalCreationEvents.version(workflowId)) === 0) {
         await persistCreationLoop(bookId, { status: "cancelled" });
         return { status: "not_started" };
       }

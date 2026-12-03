@@ -571,8 +571,7 @@ it.each([false, true])("attaches a catalog reference using the selected book pri
     deconstructionStatus: "ready", sourceId: "novel-source-mother-revision", graphId: "mother-graph", canUse: true }] }] });
   fixture.useTemplate.mockResolvedValue({ title: "已有模板小说", graphId: "mother-graph", skillId: "novel-source-mother-revision", templateAssetId: "3695", sourceBookAssetId: "3210" });
   await click("天王模板"); await click("去二创"); await click("进入工作台");
-  if (cloud) expect(fixture.useTemplate).not.toHaveBeenCalled();
-  else expect(fixture.useTemplate).toHaveBeenCalledWith("3210", true);
+  expect(fixture.useTemplate).toHaveBeenCalledWith(cloud ? "cloud:remote" : "3210", true);
   const summoned = fixture.navigate.mock.calls.at(-1)![1].state.initialInput.summoned;
   expect(cloud ? summoned.caps : summoned.skills).toEqual([expect.objectContaining(cloud
     ? { ref: { kind: "cloud-template", id: "cloud:remote" }, label: "《已有模板小说》专家团" }
@@ -742,7 +741,9 @@ it("keeps the catalog and draft through unlock failures and requires confirmatio
   await click("支付 1.00 元解锁");
   expect(fixture.unlock).toHaveBeenCalledTimes(2);
   expect(document.querySelector("dialog")?.textContent).toContain("支付 2.00 元解锁");
+  fixture.useTemplate.mockResolvedValue({ title: "付费母本", graphId: "paid", skillId: "novel-source-paid" });
   await click("支付 2.00 元解锁");
+  expect(fixture.useTemplate).toHaveBeenCalledWith("cloud:paid", true);
   expect(fixture.unlock).toHaveBeenLastCalledWith("cloud:paid", 2, "12");
   expect(document.querySelector("dialog")).toBeNull();
   expect(fixture.navigate.mock.calls.at(-1)![0]).toBe("/workbench");

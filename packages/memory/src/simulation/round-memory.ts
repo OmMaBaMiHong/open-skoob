@@ -283,10 +283,10 @@ export class RoundMemory {
         const result: string = await this.llm.chat({ messages, temperature: 0.3 });
         this.ancientSummary = result.trim();
       } catch {
-        this.ancientSummary = combinedText;
+        this.ancientSummary = combinedText.length > 4000 ? combinedText.slice(-4000) : combinedText;
       }
     } else {
-      this.ancientSummary = combinedText;
+      this.ancientSummary = combinedText.length > 4000 ? combinedText.slice(-4000) : combinedText;
     }
 
     this.ancientUpToRound = toBatch[toBatch.length - 1];

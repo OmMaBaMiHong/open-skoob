@@ -1,4 +1,7 @@
 
+import { withLlmCallScope } from "./call-log.js";
+import { withMechanicalThinkingPolicy } from "./thinking-policy.js";
+
 /** 结构化输出的解析、截断续传与格式修复；输出参数只接受调用方显式值。 */
 
 /**
@@ -144,8 +147,12 @@ export async function completeStructured(input: CompleteStructuredInput): Promis
     // JSON mode constrains a whole object; a continuation must be an exact suffix.
     calls += 1;
     const continuing = Boolean(accumulated);
-    const result = await input.call(continuing ? continuationMessages(accumulated) : baseMessages,
+    const continuationNode = `${input.stage}.continuation`;
+    const runPass = () => input.call(continuing ? continuationMessages(accumulated) : baseMessages,
       { ...outputOptions, ...(!continuing ? { responseFormat: { type: "json_object" as const } } : {}) });
+    const result = continuing
+      ? await withLlmCallScope({ node: continuationNode }, () => withMechanicalThinkingPolicy(continuationNode, runPass))
+      : await runPass();
     const truncated = isTruncatedResult(result);
     if (!continuing) accumulated = result.content;
     const parsed = continuing ? appendContinuation(result.content) : tryParse(accumulated);
@@ -159,15 +166,17 @@ export async function completeStructured(input: CompleteStructuredInput): Promis
   // 修不好说明是模型/提示词层的确定性问题，继续循环也是失败，抛终态交上层分类处理。
   // 但修正本身也可能撞上输出上限（24 集大纲这类大 JSON 单次装不下）：这时接着续传
   // 补齐修正内容，而不是整段重发再被截断，白白丢掉已经生成的部分。
+  const repairNode = `${input.stage}.format-repair`;
+  const continuationNode = `${input.stage}.continuation`;
   for (let repairPass = 1; repairPass <= STRUCTURED_MAX_REPAIRS; repairPass += 1) {
     input.signal?.throwIfAborted();
     input.onProgress?.(`「${input.stage}」正在自动修正格式（第 ${repairPass}/${STRUCTURED_MAX_REPAIRS} 次）。`);
     calls += 1;
-    const repair = await input.call([
+    const repair = await withLlmCallScope({ node: repairNode }, () => withMechanicalThinkingPolicy(repairNode, () => input.call([
       ...baseMessages,
       { role: "assistant", content: accumulated },
       { role: "user", content: `输出校验错误：${lastError?.message}\n\n请修正上述结构问题，保留已有内容和全部字段，返回符合要求的完整 JSON 对象。` },
-    ], { ...outputOptions, responseFormat: { type: "json_object" } });
+    ], { ...outputOptions, responseFormat: { type: "json_object" } })));
     accumulated = repair.content;
     let truncated = isTruncatedResult(repair);
     for (let pass = 1; ; pass += 1) {
@@ -177,7 +186,7 @@ export async function completeStructured(input: CompleteStructuredInput): Promis
       if (!truncated || pass >= STRUCTURED_MAX_PASSES) break;
       input.onProgress?.(`「${input.stage}」修正后的产出仍然较长，正在分次获取剩余内容（第 ${pass + 1} 次）。`);
       calls += 1;
-      const continuation = await input.call(continuationMessages(accumulated), { ...outputOptions });
+      const continuation = await withLlmCallScope({ node: continuationNode }, () => withMechanicalThinkingPolicy(continuationNode, () => input.call(continuationMessages(accumulated), { ...outputOptions })));
       const complete = appendContinuation(continuation.content);
       if (complete.ok) return { output: complete.output, content: accumulated, passes: calls, outputChars: accumulated.length };
       truncated = isTruncatedResult(continuation);

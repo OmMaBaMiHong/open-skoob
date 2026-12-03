@@ -1,13 +1,12 @@
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
 import { Pool } from "pg";
 import { randomUUID } from "node:crypto";
-import { createAssistantMessageEventStream, createModels, getCurrentSystemPrompt, type AssistantMessage, type Model, type Api } from "@earendil-works/pi-ai";
-import { Harness, createRegistry, createSession, defineDoc, ROOT_CONVERSATION_ID } from "@earendil-works/pi-durable";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { Type, createAssistantMessageEventStream, getCurrentSystemPrompt, getCurrentTools, type AssistantMessage, type Model, type Api } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { runChapterWritingSession, type ChapterWritingSessionOptions } from "../agents/chapter-writing-session.js";
 import { parseChapterChanges } from "../agents/chapter-changes.js";
-import { PostgresDurableStorage } from "../agent/runtime/durable-storage.js";
+import { PostgresRuntimeStateStore } from "../agent/runtime/state-store.js";
+import { chapterDigest } from "../creation-loop/chapter-checkpoints.js";
 import { getBookPersistence, __resetBookPersistence } from "../state/book-persistence.js";
 
 const pool = new Pool({ connectionString: process.env.SKOOB_DATABASE_URL });
@@ -38,7 +37,7 @@ function setup(stream: StreamFn): ChapterWritingSessionOptions {
     bookId: "chapter-test", chapterNumber: 2, language: "zh", targetLength: 2000,
     instructions: "遵循作者要求，保留第一章事实。", materials: "写第二章。", maxTokens: 4000, temperature: 1,
     signal: new AbortController().signal, identity: scope, attempt: 1, stream,
-    openStorage: () => PostgresDurableStorage.open(pool, scope),
+    openStateStore: () => new PostgresRuntimeStateStore(pool),
     check: vi.fn().mockResolvedValue({ issues: [] }), normalize: vi.fn(async content => ({ content, applied: false })),
   };
 }
@@ -163,6 +162,26 @@ it("delivers saved prose for review after three metadata repairs while keeping t
   expect(syncRetry.requests).toHaveLength(1);
 });
 
+it("delivers saved prose when the changes repair exhausts its output on thinking", async () => {
+  const prose = "# 第二章\n已经生成的正文。";
+  const broken = '<CHAPTER_CHANGES_JSON>{"broken":</CHAPTER_CHANGES_JSON>';
+  const f = fixture([text(prose + broken), {
+    stopReason: "length", content: [{ type: "thinking", thinking: "仍在分析章节变化" }],
+  }]);
+  const config = setup(f.stream);
+  const onStageText = vi.fn();
+  config.context.onStageText = onStageText;
+  const result = await runChapterWritingSession(config);
+  expect(result.content).toBe(prose + broken);
+  expect(onStageText).toHaveBeenLastCalledWith(expect.objectContaining({
+    phase: "complete", label: "正文已保存，部分章节变化待补", text: prose,
+  }));
+  expect(f.requests).toHaveLength(2);
+  const replay = fixture([]);
+  expect((await runChapterWritingSession({ ...config, stream: replay.stream, attempt: 2 })).content).toBe(result.content);
+  expect(replay.requests).toHaveLength(0);
+});
+
 it("lets the Agent correct ordinary source errors within the correction budget",async()=>{
   await getBookPersistence().putFile("chapter-test","chapters/0001.md","已确认：姐姐保管钥匙。");
   const f=fixture([...Array.from({length:2},()=>call("read_book_file",{path:"missing.md"})),call("read_book_file",{path:"chapters/0001.md"}),text("# 第二章\n姐姐保管钥匙。")]);
@@ -194,7 +213,9 @@ it("propagates storage failure without another paid model and reuses the durable
   expect(replay.requests).toHaveLength(0);
 });
 
-const LegacyDraft=defineDoc<{content:string;revision:number;complete:boolean;lastMutation:string;compaction:null}>({kind:"skoob.chapter-draft",version:1,scope:"conversation",history:"latest",fork:"current",initial:()=>({content:"",revision:0,complete:false,lastMutation:"",compaction:null})});
+function chapterScope(config: ChapterWritingSessionOptions) {
+  return JSON.stringify(["chapter-writing", config.bookId, config.chapterNumber, `book-skill:${chapterDigest(config.identity)}`]);
+}
 
 it("resumes an old checkpoint with real changes and a placeholder without a paid model call", async () => {
   const prose = "# 第二章\n已付费正文。\n";
@@ -202,25 +223,16 @@ it("resumes an old checkpoint with real changes and a placeholder without a paid
   const saved = prose + changes + placeholderChanges;
   const f = fixture([]);
   const config = setup(f.stream);
-  const harness = await Harness.open(await config.openStorage!(), { models: createModels(), registry: createRegistry() }, BACKGROUND_CONTEXT);
-  const conversation = await harness.root(BACKGROUND_CONTEXT);
-  await conversation.commit(async tx => {
-    Object.assign(await tx.doc(LegacyDraft, conversation.id), {
-      content: saved, revision: 4, outputContract: "assistant-v1",
-      formatRepair: { original: saved, validMetadata: [changes], metadata: placeholderChanges, errors: ["Unexpected token '.'"], attempt: 1, corrections: 3 },
-    });
-  }, BACKGROUND_CONTEXT);
-  await harness.close(BACKGROUND_CONTEXT);
+  const store = new PostgresRuntimeStateStore(pool);
+  await store.write(chapterScope(config), {
+    content: saved, revision: 4, complete: false, lastMutation: "", compaction: null, outputContract: "assistant-v1",
+    formatRepair: { original: saved, validMetadata: [changes], metadata: placeholderChanges, errors: ["Unexpected token '.'"], attempt: 1, corrections: 3 },
+  });
 
   expect((await runChapterWritingSession({ ...config, attempt: 2 })).content).toBe(prose + changes);
   expect(f.requests).toHaveLength(0);
-  const replay = await config.openStorage!();
-  try {
-    const original = await createSession(replay).snapshot(LegacyDraft, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT);
-    expect(original?.content).toBe(saved);
-  } finally {
-    await replay.close(BACKGROUND_CONTEXT);
-  }
+  const original = await store.read<{ content: string }>(chapterScope(config));
+  expect(original?.content).toBe(saved);
 });
 
 it("resumes an old exhausted checkpoint through review with saved prose and an unresolved JSON block", async () => {
@@ -229,41 +241,22 @@ it("resumes an old exhausted checkpoint through review with saved prose and an u
   const saved = prose + broken;
   const f = fixture([]);
   const config = setup(f.stream);
-  const harness = await Harness.open(await config.openStorage!(), { models: createModels(), registry: createRegistry() }, BACKGROUND_CONTEXT);
-  const conversation = await harness.root(BACKGROUND_CONTEXT);
-  await conversation.commit(async tx => {
-    Object.assign(await tx.doc(LegacyDraft, conversation.id), {
-      content: saved, revision: 4, outputContract: "assistant-v1",
-      formatRepair: { original: saved, validMetadata: [], metadata: broken, errors: ["Unfinished array"], attempt: 1, corrections: 3 },
-    });
-  }, BACKGROUND_CONTEXT);
-  await harness.close(BACKGROUND_CONTEXT);
+  const store = new PostgresRuntimeStateStore(pool);
+  await store.write(chapterScope(config), {
+    content: saved, revision: 4, complete: false, lastMutation: "", compaction: null, outputContract: "assistant-v1",
+    formatRepair: { original: saved, validMetadata: [], metadata: broken, errors: ["Unfinished array"], attempt: 1, corrections: 3 },
+  });
 
   expect((await runChapterWritingSession({ ...config, attempt: 2 })).content).toBe(saved);
   expect(f.requests).toHaveLength(0);
 });
 
-async function legacy(config:ChapterWritingSessionOptions,complete:boolean,pendingAppend=false) {
-  const harness=await Harness.open(await config.openStorage!(),{models:createModels(),registry:createRegistry()},BACKGROUND_CONTEXT);
-  const conversation=await harness.root(BACKGROUND_CONTEXT);
-  await conversation.commit(async tx=>{
-    Object.assign(await tx.doc(LegacyDraft,conversation.id),{content:"# 第二章\n旧流程已付费正文。",revision:1,complete,lastMutation:"old-save"});
-    const answer:AssistantMessage={role:"assistant",api:model.api,model:model.id,provider:model.provider,timestamp:Date.now(),usage,...call("save_draft",{content:"# 第二章\n旧流程已付费正文。"},"old-save")};
-    await tx.appendEntry(conversation.id,{kind:"pi.assistant",data:{},model:[answer]});
-    if(pendingAppend) await tx.appendEntry(conversation.id,{kind:"pi.assistant",data:{},model:[{...answer,...call("append_draft",{content:"未执行但已生成的后半段。"},"pending-append")} ]});
-  },BACKGROUND_CONTEXT);
-  await harness.close(BACKGROUND_CONTEXT);
-}
-
-it.each([false,true])("reuses an old durable saved draft without another save/finish model turn (complete=%s)",async complete=>{
-  const f=fixture([]),config=setup(f.stream);await legacy(config,complete);
+it.each([false,true])("reuses an old saved draft without another save/finish model turn (complete=%s)",async complete=>{
+  const f=fixture([]),config=setup(f.stream);
+  await new PostgresRuntimeStateStore(pool).write(chapterScope(config), {
+    content: "# 第二章\n旧流程已付费正文。", revision: 1, complete, lastMutation: "old-save", compaction: null,
+  });
   expect((await runChapterWritingSession(config)).content).toBe("# 第二章\n旧流程已付费正文。");
-  expect(f.requests).toHaveLength(0);
-});
-
-it("recovers the received content of an old pending draft mutation without repeating a paid request",async()=>{
-  const f=fixture([]),config=setup(f.stream);await legacy(config,false,true);
-  expect((await runChapterWritingSession(config)).content).toBe("# 第二章\n旧流程已付费正文。未执行但已生成的后半段。");
   expect(f.requests).toHaveLength(0);
 });
 
@@ -271,5 +264,112 @@ it("keeps the saved chapter available for an author-requested new revision",asyn
   const f=fixture([call("read_draft"),text("# 第二章\n保留开场。父亲在门外。")]);
   const result=await runChapterWritingSession({...setup(f.stream),initialDraft:"# 第二章\n保留开场。旧章末"});
   expect(JSON.stringify(f.requests)).toContain("旧章末");
+  expect(getCurrentTools(f.requests[0]!.messages).some(tool => tool.name === "read_draft")).toBe(true);
   expect(result.content).toBe("# 第二章\n保留开场。父亲在门外。");
+});
+
+it("requests prose directly from the indexed materials and advertises only existing drafts", async () => {
+  const f = fixture([text("# 第二章\n她收起了信。")]);
+  const config = setup(f.stream);
+  const progress = vi.fn();
+  const readers = ["read_skill_resource", "compose_context", "retrieve_source_reference"].map(name => ({
+    name, label: name, description: name, parameters: Type.Object({}),
+    execute: vi.fn().mockResolvedValue({ content: [], details: null }),
+  }));
+  const result = await runChapterWritingSession({ ...config, indexedBookMaterials: true, extraTools: readers,
+    context: { ...config.context, onExecutionProgress: progress } });
+  expect(f.requests).toHaveLength(1);
+  const tools = getCurrentTools(f.requests[0]!.messages).map(tool => tool.name);
+  expect(tools).toContain("read_skill_resource");
+  for (const name of ["read_book_file", "compose_context", "retrieve_source_reference"]) expect(tools).not.toContain(name);
+  expect(tools).not.toContain("read_draft");
+  expect(tools).not.toContain("list_book_files");
+  expect(progress).toHaveBeenCalledWith(expect.objectContaining({ message: "已请求写作模型，等待响应" }));
+  expect(result.content).toBe("# 第二章\n她收起了信。");
+});
+
+it("reopens a previously paid native writing session through the original indexed scope on retry", async () => {
+  const first = fixture([text("# 第二章\n升级前已经付费的正文。")]);
+  const original = { ...setup(first.stream), openStateStore: undefined };
+  await runChapterWritingSession(original);
+  const replay = fixture([]);
+  const legacyIdentity = vi.fn(async () => original.identity);
+  const resumed = await runChapterWritingSession({ ...original, identity: randomUUID(), legacyIdentity,
+    attempt: 2, indexedBookMaterials: true, stream: replay.stream });
+  expect(legacyIdentity).toHaveBeenCalledOnce();
+  expect(resumed.content).toBe("# 第二章\n升级前已经付费的正文。");
+  expect(replay.requests).toHaveLength(0);
+});
+
+it("recovers only the same workflow generation against an unchanged formal chapter", async () => {
+  const run = setup(fixture([]).stream);
+  const workflow = randomUUID(), generation = workflow + ":initial";
+  const first = workflow + ":chapter_write-2:1";
+  const next = workflow + ":chapter_write-2:2";
+  const checkpointScope = JSON.stringify(["chapter-writing", run.bookId, run.chapterNumber,
+    ["workflow", generation, first, chapterDigest(null)]]);
+  const savedProse = "# 第二章\n旧案的信封还封着。";
+  await new PostgresRuntimeStateStore(pool).write(checkpointScope, {
+    content: savedProse, revision: 1, complete: true, lastMutation: "assistant:1", compaction: null, outputContract: "assistant-v1",
+  });
+  const reopened = { ...run, workflowRequest: { generation, id: next }, priorRequestIds: [first], attempt: 2 };
+  const replay = fixture([]);
+  expect((await runChapterWritingSession({ ...reopened, stream: replay.stream })).content).toBe(savedProse);
+  expect(replay.requests).toHaveLength(0);
+
+  for (const change of [
+    { workflowRequest: { generation: randomUUID(), id: next } },
+    { workflowRequest: { generation, id: "other:chapter_write-2:1" }, priorRequestIds: [] },
+    { initialDraft: "作者已修改正式稿。" },
+    { bookId: run.bookId + "-other" },
+    { chapterNumber: 3 },
+  ]) {
+    const fresh = fixture([text("按新指令写的正文。")]);
+    const result = await runChapterWritingSession({ ...reopened, ...change, stream: fresh.stream });
+    expect(fresh.requests).toHaveLength(1);
+    expect(result.content).toBe("按新指令写的正文。");
+  }
+});
+
+it("reports thinking without writing it and publishes the first prose before the response finishes", async () => {
+  const wire = createAssistantMessageEventStream();
+  const config = setup(() => wire);
+  const phases: string[] = [];
+  const deltas: string[] = [];
+  const displayed: string[] = [];
+  const thinking = Promise.withResolvers<void>();
+  const visible = Promise.withResolvers<void>();
+  const pending = runChapterWritingSession({ ...config, context: { ...config.context,
+    onExecutionProgress: event => {
+      phases.push(event.message);
+    },
+    onThinkingText: delta => {
+      displayed.push(delta);
+      thinking.resolve();
+    },
+    onStageText: event => {
+      if (event.phase === "delta" && event.text) { deltas.push(event.text); visible.resolve(); }
+    },
+  } });
+  const partial: AssistantMessage = { role: "assistant", api: model.api, model: model.id, provider: model.provider,
+    timestamp: Date.now(), usage, content: [{ type: "thinking", thinking: "推理片段" }], stopReason: "pending" };
+  wire.push({ type: "start", partial });
+  wire.push({ type: "thinking_delta", contentIndex: 0, delta: "推理片段", partial: {...partial, content: [{type:"thinking", thinking:""}]} });
+  await thinking.promise;
+  expect(displayed).toEqual(["推理片段"]);
+  expect(deltas).toEqual([]);
+  const prose = "# 第二章\n门外响了一声。";
+  const writing: AssistantMessage = { ...partial, content: [...partial.content, { type: "text", text: prose }] };
+  wire.push({ type: "text_delta", contentIndex: 1, delta: prose, partial: writing });
+  try {
+    await visible.promise;
+    expect(deltas.join("")).toBe(prose);
+  } finally {
+    const message: AssistantMessage = { ...writing, stopReason: "stop" };
+    wire.push({ type: "done", reason: "stop", message });
+    wire.end(message);
+  }
+  expect((await pending).content).toBe(prose);
+  expect(displayed.join("")).toBe("推理片段");
+  expect(phases).toContain("正文正在输出");
 });

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { PostgresRuntimeStateStore } from "../agent/runtime/state-store.js";
 import { Type } from "@sinclair/typebox";
 import { describe, it, expect, beforeEach, afterEach, vi, beforeAll, afterAll } from "vitest";
 import { createPgCatalogSchema, hasCatalogDatabase, type PgCatalogSchema } from "./helpers/pg-catalog-schema.js";
@@ -255,7 +257,7 @@ beforeAll(async () => { if (hasCatalogDatabase) pg = await createPgCatalogSchema
 beforeEach(async () => { if (hasCatalogDatabase) await pg.truncateAll(); });
 afterAll(async () => { if (pg) await pg.cleanup(); });
 
-describeDb("runAgentSession native durable book domain", () => {
+describeDb("runAgentSession native book domain", () => {
   let projectRoot: string;
   let otherProjectRoot: string | null;
 
@@ -298,6 +300,30 @@ describeDb("runAgentSession native durable book domain", () => {
 
     await rm(projectRoot, { recursive: true, force: true });
     if (otherProjectRoot) await rm(otherProjectRoot, { recursive: true, force: true });
+  });
+
+  it("reopens saved book history, reuses its compaction and appends later transcript turns once", async () => {
+    const config = { sessionId: "saved-book", bookId: "book-a", language: "zh", pipeline: {} as any,
+      projectRoot, model: { provider: "x", id: "y", api: "anthropic-messages" } as any };
+    const scope = JSON.stringify(["book", projectRoot, config.sessionId]);
+    await runAgentSession({ ...config, requestId: "covered" }, "已经有摘要的旧消息");
+    const events = await readTranscriptEvents(projectRoot, config.sessionId);
+    const first = { content: "已概括的开头", role: "user" as const, timestamp: 1 };
+    const compaction = { version: 2, summary: "书聊已保存的摘要", firstKept: 1, originalMessageCount: 2,
+      prefixSha256: createHash("sha256").update(JSON.stringify([first])).digest("hex") };
+    const historical = { messages: [first, { content: "书聊中保留的后续记录", role: "user" as const, timestamp: 2 }],
+      importedThrough: events.at(-1)!.seq };
+    const stateStore = new PostgresRuntimeStateStore(pg.pool);
+    await stateStore.write(scope, { compaction, historical });
+
+    await runAgentSession({ ...config, requestId: "first-new" }, "接续这个讨论");
+    await runAgentSession({ ...config, requestId: "second-new" }, "再接着讨论");
+    const sent = JSON.stringify(streamCalls.at(-1)?.context.messages);
+    expect(sent).toContain("书聊已保存的摘要");
+    expect(sent).toContain("书聊中保留的后续记录");
+    expect(sent.match(/接续这个讨论/gu)).toHaveLength(1);
+    expect(sent).not.toContain("已经有摘要的旧消息");
+    expect(await stateStore.read(scope)).toEqual({ compaction, historical });
   });
 
   it("appends prepared tools without replacing original tools and refreshes cached request closures", async () => {
@@ -1536,7 +1562,7 @@ describeDb("runAgentSession native durable book domain", () => {
     expect(JSON.stringify(streamCalls.at(-1)?.context.messages)).toContain("model error");
   });
 
-  it("cancels an active durable conversation and keeps its history for the next input", async () => {
+  it("cancels an active book conversation and keeps its history for the next input", async () => {
     const config = { sessionId: "abort-session", bookId: "book-a", language: "zh", pipeline: {} as any, projectRoot,
       model: { provider: "x", id: "y", api: "anthropic-messages" } as any };
     expect(abortAgentSession(projectRoot, config.sessionId)).toBe(false);

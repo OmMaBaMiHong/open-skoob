@@ -1,7 +1,23 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { resolveStudioPort, resolveStudioProjectRoot, resolveStudioWebRoot } from "./runtime-env.js";
+import { projectEnvPath, resolveStudioPort, resolveStudioProjectRoot, resolveStudioWebRoot } from "./runtime-env.js";
 
 describe("Skoob Studio runtime environment", () => {
+  it("prefers the checkout environment and supports older nested project directories", () => {
+    const root = mkdtempSync(join(tmpdir(), "skoob-env-"));
+    try {
+      const legacy = join(root, "packages", "skoob");
+      mkdirSync(legacy, { recursive: true });
+      writeFileSync(join(legacy, ".env"), "");
+      expect(projectEnvPath(root)).toBe(join(legacy, ".env"));
+      writeFileSync(join(root, ".env"), "");
+      expect(projectEnvPath(root)).toBe(join(root, ".env"));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
   it("uses Skoob runtime variables", () => {
     const env = {
       SKOOB_STUDIO_PORT: "5001",

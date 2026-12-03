@@ -45,9 +45,12 @@ export const PersonaAssessmentSchema = z.object({
 });
 export type PersonaAssessment = z.infer<typeof PersonaAssessmentSchema>;
 
-/** 只比较能力相关内容，记忆条数、剧情权重和展示名称不构成升级依据。 */
+/**
+ * 只比较方法与行为约束相关字段（2026-12-01 双轨解耦）：
+ * 小说剧情演进带来的 bio/goal/abilities 改写、记忆条数、剧情权重和展示名称均不作废 Bot 能力评定。
+ */
 export function personaAssessmentBasis(profile: Readonly<Record<string, unknown>>): string {
-  return JSON.stringify(["bio", "persona", "goal", "behavior", "abilities", "boundaries", "content", "instructions", "skillAssetIds"]
+  return JSON.stringify(["persona", "behavior", "boundaries", "content", "instructions", "skillAssetIds"]
     .map(key => profile[key] ?? null));
 }
 

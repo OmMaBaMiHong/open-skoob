@@ -3,7 +3,7 @@ import { decodeExecutorSession } from "./executor-session.js";
 
 const entry = (id: string, parentId: string | null, content: string) => ({ type: "message", id, parentId, message: { role: "user", content, timestamp: 1 } });
 const jsonl = (rows: unknown[]) => rows.map(row => JSON.stringify(row)).join("\n") + "\n";
-describe("legacy executor checkpoint projection", () => {
+describe("native executor checkpoint projection", () => {
   it("follows the selected tree branch while keeping raw entries and IDs", () => {
     const rows = [{ type: "session", id: "original" }, entry("first", null, "shared"), entry("discarded", "first", "other branch"), entry("active", "first", "active branch")];
     const projected = decodeExecutorSession(jsonl(rows));
@@ -25,12 +25,12 @@ describe("legacy executor checkpoint projection", () => {
     expect(decodeExecutorSession(jsonl(rows)).messages.map(message => message.content)).toEqual(["original evidence", "recent evidence", "continued request"]);
     expect(decodeExecutorSession(jsonl(rows)).entries).toEqual(rows);
   });
-  it("honors reset boundaries and removes dangling calls without replaying tools", () => {
+  it("honors reset boundaries and retains the original call for receipt reconciliation", () => {
     const rows = [entry("one", null, "cleared"), { type: "reset_boundary", id: "reset", parentId: "one" },
       { type: "custom_message", id: "custom", parentId: "reset", content: "current constraint" },
       { type: "message", id: "call", parentId: "custom", message: { role: "assistant", content: [{ type: "text", text: "kept" }, { type: "toolCall", id: "uncommitted", name: "write", arguments: {} }], stopReason: "toolUse" } }];
     const projected = decodeExecutorSession(jsonl(rows));
-    expect(projected.messages.map(message => message.content)).toEqual(["current constraint", [{ type: "text", text: "kept" }]]);
+    expect(projected.messages.map(message => message.content)).toEqual(["current constraint", rows[3]!.message!.content]);
   });
   it("rejects broken parents, repeated IDs, invalid compaction and incomplete tails", () => {
     expect(() => decodeExecutorSession(jsonl([entry("x", "missing", "text")]))).toThrow("SESSION_TREE_INVALID");

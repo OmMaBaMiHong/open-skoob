@@ -31,24 +31,20 @@ export function workspaceDocument(input: Continuation, bookId = input.backup.boo
   const chats=new Map(bundle.tables.chat_session.map(r=>[String(r.id),r.uid]));
   const agents=new Map(bundle.tables.agent.map(r=>[String(r.id),r.origin===`book:${bookId}`?agentUid(`book:${bookId}`,String(r.name)):r.uid]));
   const agentRefs=new Map(bundle.tables.agent.map(r=>[String(r.uid),agents.get(String(r.id))]));
-  const runtimes=new Map(bundle.tables.agent_durable_runtime.map(r=>[String(r.id),r.scope]));
   const budgets=new Map(bundle.tables.agent_root_budgets.map(r=>[String(r.id),r.slug]));
   for(const table of TABLES)for(const row of bundle.tables[table]) {
     if(["chat_message","chat_participant","chat_read_state"].includes(table))row.session_id=chats.get(String(row.session_id)) ?? row.session_id;
-    if(table==="agent_durable_commit")row.runtime_id=runtimes.get(String(row.runtime_id)) ?? row.runtime_id;
     if(table==="agent_book")row.agent_id=agents.get(String(row.agent_id)) ?? row.agent_id;
     if(table==="agent_budget_reservations")row.root_id=budgets.get(String(row.root_id)) ?? row.root_id;
     for(const key of ["sender_ref","agent_ref"])if(typeof row[key]==="string")row[key]=agentRefs.get(row[key] as string) ?? row[key];
     if(table==="agent") {row.uid=agents.get(String(row.id));row.parent_id=agents.get(String(row.parent_id)) ?? null;row.id=row.uid;}
-    else if(table==="agent_durable_runtime")row.id=row.scope;
     else if(table==="chat_session")row.id=row.uid;
     else if(table==="agent_root_budgets")row.id=row.slug;
     else if(table!=="agent_memory_session_bindings")delete row.id;
     if(table==="agent_interaction_binding" && row.resource_kind==="book" && row.resource_id===source)row.resource_id=bookId;
     if(table==="agent_run") {delete row.lease_owner;delete row.lease_until;}
-    if(table==="agent_durable_commit")row.writes=JSON.stringify(portablePaths(JSON.parse(String(row.writes))));
-    if(table==="workflow_streams") {delete row.execution_fence;delete row.next_run_at;delete row.snapshot_json;row.owner_user_id ??= input.ownerId;}
-    if(table==="workflow_events")row.data_json=JSON.stringify(portablePaths(remap(JSON.parse(String(row.data_json)),source,bookId,"","")));
+    if(table==="workflow_streams") {delete row.execution_fence;delete row.next_run_at;delete row.snapshot_json;delete row.mode;delete row.created_at;delete row.current_step_id;delete row.usage_json;delete row.auto_resume_count;delete row.projection_version;row.owner_user_id ??= input.ownerId;}
+    if(table==="workflow_events") {delete row.step_id;row.data_json=JSON.stringify(portablePaths(remap(JSON.parse(String(row.data_json)),source,bookId,"","")));}
   }
   for(const t of TABLES)bundle.tables[t]=bundle.tables[t].map(r=>portablePaths(r) as Record<string,unknown>);
   for(const row of bundle.tables.agent_input)row.request_hash=hashBytes(canonical(row.payload));

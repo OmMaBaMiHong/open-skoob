@@ -61,13 +61,28 @@ it("uses the preview stream only for its own accepted task and releases it while
     return new Promise(resolve => { complete = resolve; });
   });
   await act(async () => root.render(<MemoryRouter><IntentDraftStage instruction="二创" strategy="fast" onCreated={() => {}} /></MemoryRouter>));
-  expect(fixture.subscribe).toHaveBeenCalledWith(expect.objectContaining({ pauseWhenHidden: true }));
+  expect(fixture.subscribe).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "source-session", pauseWhenHidden: true }));
+  const chunk = { sessionId: "source-session", runId: "intent-run", startedAt: 1, updatedAt: 2, offset: 0, text: "先梳理主角" };
+  await act(async () => fixture.event?.({ type: "intent:thinking", data: { ...chunk, sessionId: "other-session" } }));
+  expect(host.querySelector("[data-chapter-thinking]")).toBeNull();
+  await act(async () => fixture.event?.({ type: "intent:thinking", data: chunk }));
+  await act(async () => fixture.event?.({ type: "intent:thinking", data: { ...chunk, offset: 2, text: "理主角" } }));
+  expect(host.querySelector("[data-chapter-thinking] .so-block-body")?.textContent).toBe("先梳理主角");
   await act(async () => fixture.event?.({ type: "agent:job", data: { jobId: "other-job" } }));
   expect(fixture.disconnect).not.toHaveBeenCalled();
   await act(async () => fixture.event?.({ type: "agent:job", data: { jobId: "intent-job" } }));
   expect(fixture.disconnect).toHaveBeenCalledOnce();
+  expect(fixture.subscribe).toHaveBeenCalledOnce();
   await act(async () => complete(proposal()));
+  expect(host.querySelector("[data-chapter-thinking]")).toBeNull();
   expect(host.textContent).toContain("确认并开始创作");
+});
+
+it("opens the existing session preview when restoring a running draft", async () => {
+  fixture.snapshot.mockResolvedValueOnce({ messages: [], events: [], runs: [{ id: "active-run", status: "running" }] });
+  await act(async () => root.render(<MemoryRouter><IntentDraftStage externalConversation restoredSessionId="restored-session" instruction="" strategy="fast" onCreated={() => {}} /></MemoryRouter>));
+  expect(fixture.subscribe).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sessionId: "restored-session" }));
+  expect(fixture.call).not.toHaveBeenCalled();
 });
 
 it("carries the selected source through repeated intent edits and confirmation without accepting the model's rewritten ID", async () => {

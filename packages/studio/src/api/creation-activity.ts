@@ -13,8 +13,11 @@ export function createCreationActivity(bookId: string, stepId: string, requestId
     const snapshot = { bookId, stepId, requestId, revision: ++revision, updatedAt: item.updatedAt, items: [...items] };
     broadcast("creation-loop:activity", snapshot);
     const text = JSON.stringify(snapshot);
-    writes = writes.then(() => getBookPersistence().putFile(bookId, `.runtime/creation-activity/${stepId}.json`, text));
-    void writes.catch(() => undefined);
+    writes = writes.then(() => getBookPersistence().putFile(bookId, `.runtime/creation-activity/${stepId}.json`, text))
+      .catch(error => {
+        // This cumulative progress log is secondary to the actual chapter result.
+        console.warn("[creation-activity] snapshot write failed", bookId, stepId, snapshot.revision, error);
+      });
   };
   return {
     report,

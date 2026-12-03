@@ -574,6 +574,36 @@ describe("cloud template references", () => {
     for (const localRead of Object.values(local)) expect(localRead).not.toHaveBeenCalled();
   });
 
+  it("downloads only the selected authorized mother package and reads its installed copy after that",async()=>{
+    let installed:{slug:string;skillId:string}|null=null;
+    const copy={slug:"contributed-local-selected",skillId:"novel-source-contributed-local-selected-revision"};
+    const fetcher=vi.fn<typeof fetch>(async()=>Response.json({sourceId:"selected"}));
+    const local={
+      mother:{lookup:vi.fn(async()=>installed),install:vi.fn(async()=>{installed=copy;return copy;})},
+      context:vi.fn(async()=>({title:"已下载母本",categories:[]})),
+      assets:vi.fn(async()=>({items:[]})),
+      reference:vi.fn(async()=>({skillId:copy.skillId,text:"本地素材"})),
+    };
+    const cloud=new CloudTemplates({origin:()=>"https://skoob.cc",fetch:fetcher,local});
+    const app=new Hono();
+    app.use("*",cloud.middleware(async()=>identity));
+    const request={bookId:"b",templateIds:["cloud:selected"],stage:"chapter" as const,query:"素材",chapterStart:1,chapterEnd:1,targetChapters:10};
+    const usePath="/api/v1/tianwang/books/cloud%3Aselected/use?purpose=reference";
+    const [use,repeatedUse]=await Promise.all([app.request(usePath),app.request(usePath)]);
+    expect(await use.json()).toMatchObject({title:"已下载母本",skillId:"cloud:selected"});
+    expect(repeatedUse.status).toBe(200);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher.mock.calls[0]?.[0]).toBe("https://skoob.cc/api/v1/tianwang/books/selected/mother-package");
+    expect(new Headers(fetcher.mock.calls[0]?.[1]?.headers).get("Authorization")).toBe("Bearer reader-token");
+    expect(local.mother.install).toHaveBeenCalledWith("reader","https://skoob.cc","selected",{sourceId:"selected"});
+    fetcher.mockRejectedValue(new Error("offline"));
+    await expect(cloud.sourceReference("reader","cloud:selected",request)).resolves.toEqual({skillId:copy.skillId,text:"本地素材"});
+    await cloud.assets("reader","cloud:selected","chapters");
+    expect(local.reference).toHaveBeenCalledWith("reader",copy.slug,request);
+    expect(local.assets).toHaveBeenCalledWith("reader",copy.slug,"chapters",0);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it("reports CLOUD_TIMEOUT (504) clearly when remote sourceReference times out", async () => {
     const timeoutErr = Object.assign(new Error("The operation timed out"), { name: "TimeoutError" });
     const cloud = new CloudTemplates({

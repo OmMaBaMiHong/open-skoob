@@ -11,13 +11,10 @@ import {
   type BookHistoryCompressionOptions,
 } from "./book-history-compression.js";
 import { randomUUID } from "node:crypto";
-import { ROOT_CONVERSATION_ID, createSession, defineDoc, type Conversation } from "@earendil-works/pi-durable";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { SkoobRuntimeDoc } from "./runtime/durable-agent.js";
-import { PostgresDurableStorage } from "./runtime/durable-storage.js";
+import { PostgresRuntimeStateStore } from "./runtime/state-store.js";
 import { requirePool } from "../db/pool.js";
 import { currentUserId } from "../llm/credential-port.js";
-import type { GeneralContextCompaction } from "@skoob/memory/context";
+import { preserveSystemMessages, type GeneralContextCompaction } from "@skoob/memory/context";
 import { GeneralAgentError } from "../db/general-agent-store.js";
 import type { Agent, AgentEvent, AgentMessage, AgentTool, AgentOptions } from "@earendil-works/pi-agent-core";
 import { getModel, getEnvApiKey } from "@earendil-works/pi-ai/compat";
@@ -67,10 +64,7 @@ import {
 } from "../interaction/session-transcript.js";
 import {
   TOOL_RESULT_BRIDGE_TEXT,
-  adaptRestoredAgentMessagesForModel,
-  appendRestoredHistoryBoundary,
-  restoreAgentMessagesFromTranscript,
-  restoreAgentMessagesFromTranscriptEvents,
+  restoreBookRuntimeHistory,
 } from "../interaction/session-transcript-restore.js";
 import type { TranscriptEvent, TranscriptRole } from "../interaction/session-transcript-schema.js";
 import type { PlayMode, SessionKind } from "../interaction/session.js";
@@ -217,12 +211,8 @@ export interface AgentSessionAttachment {
 }
 
 // ---------------------------------------------------------------------------
-// Active invocations only. Durable Pi storage owns history and recovery.
+// Active invocations only. Session transcript + RuntimeStateStore own history and compaction.
 // ---------------------------------------------------------------------------
-const BookContextDoc = defineDoc<{ compaction: { [K in keyof GeneralContextCompaction]: GeneralContextCompaction[K] } | null }>({
-  kind: "skoob.book-context", version: 1, scope: "conversation", history: "latest", fork: "current",
-  initial: () => ({ compaction: null }),
-});
 const activeSessions = new Map<string, { sessionId: string; controller: AbortController }>();
 const agentSessionQueues = new Map<string, Promise<void>>();
 const EMPTY_USAGE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
@@ -1044,7 +1034,7 @@ function bookAgentTurnProfile(config: AgentSessionConfig, registry: BookTurnRegi
   };
 }
 
-/** No agent, transcript, queue or model execution: original book policy for the durable host. */
+/** Prepare the book tools, prompt and event handlers for the host. */
 export async function prepareBookAgentTurn(config: AgentSessionConfig, options: {
   state?: BookAgentTurnState;
   onCompacted?: BookHistoryCompressionOptions["onCompacted"];
@@ -1054,10 +1044,7 @@ export async function prepareBookAgentTurn(config: AgentSessionConfig, options: 
   return bookAgentTurnProfile(config, await prepareBookTurnRegistry(config), options);
 }
 
-/**
- * Run a book/play compatibility turn on the same native durable executor.
- * Domain profiles own business behavior; committed Pi tasks own execution.
- */
+/** Run a general, book or play turn through the native Pi executor. */
 export async function runAgentSession(
   config: AgentSessionConfig,
   userMessage: string,
@@ -1077,7 +1064,7 @@ export async function runAgentSession(
     let owned: Agent | undefined;
     try {
       return await runRuntimeSession(async () => {
-        prepared = await prepareDurableBookSession(config, userMessage, initialMessages);
+        prepared = await prepareBookSession(config, userMessage, initialMessages);
         const onReady = prepared.onReady;
         return { ...prepared, onReady: async agent => { owned = agent; await onReady?.(agent); } };
       });
@@ -1097,7 +1084,7 @@ export async function runAgentSession(
   });
 }
 
-async function prepareDurableBookSession(
+async function prepareBookSession(
   config: AgentSessionConfig,
   userMessage: string,
   initialMessages?: Array<{ role: string; content: string }>,
@@ -1107,25 +1094,20 @@ async function prepareDurableBookSession(
   const { sessionId, language, projectRoot, bookId, sessionKind, requestId, model } = registry;
   const controller = new AbortController();
   const scope = JSON.stringify(["book", config.ownerUserId ?? currentUserId() ?? projectRoot, sessionId]);
-  const storage = await PostgresDurableStorage.open(requirePool(), scope);
-  const existing = await storage.conversation(ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT);
-  // Only import the old transcript once. New turns read native history directly.
+  const stateStore = new PostgresRuntimeStateStore(requirePool());
+  type BookState = { compaction: GeneralContextCompaction | null; historical?: { messages: AgentMessage[]; importedThrough: number } };
+  let bookContext = await stateStore.read<BookState>(scope);
   const events = await readTranscriptEvents(projectRoot, sessionId);
-  const runtime = existing ? await createSession(storage).snapshot(SkoobRuntimeDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT) : undefined;
-  const importedThrough = Number(runtime?.references.legacyThroughSeq ?? -1);
-  const legacy = events.filter(event => event.type !== "message" || !event.piDurable);
-  const restored = existing
-    ? restoreAgentMessagesFromTranscriptEvents(legacy.filter(event => event.seq > importedThrough), sessionKind)
-    : await restoreAgentMessagesFromTranscript(projectRoot, sessionId, sessionKind);
-  const initialAgentMessages = restored.length ? appendRestoredHistoryBoundary(adaptRestoredAgentMessagesForModel(restored, model), language)
-    : !existing && initialMessages?.length ? plainToAgentMessages(initialMessages) : [];
+  const saved = bookContext?.historical;
+  const appended = restoreBookRuntimeHistory(events, sessionKind, model, language, saved?.importedThrough);
+  const restored = saved ? [...saved.messages, ...appended] : appended;
+  const initialAgentMessages = restored.length ? restored : initialMessages?.length ? plainToAgentMessages(initialMessages) : [];
   const turnState = { requestId, messageSeqs: new WeakMap<object, number>() };
-  let conversation: Conversation | undefined;
-  const bookContext = existing ? await createSession(storage).snapshot(BookContextDoc, ROOT_CONVERSATION_ID, BACKGROUND_CONTEXT) : undefined;
   const profile = bookAgentTurnProfile(config, registry, {
     initialCompaction: bookContext?.compaction ?? undefined,
     commitCompaction: async record => {
-      await conversation!.commit(async tx => { (await tx.doc(BookContextDoc, conversation!.id)).compaction = record; }, BACKGROUND_CONTEXT);
+      bookContext = { ...bookContext, compaction: record };
+      await stateStore.write(scope, bookContext);
     },
     onCompacted: async ({ summary, lastSummarizedMessage }) => {
       const coveredThroughSeq = turnState.messageSeqs.get(lastSummarizedMessage);
@@ -1134,6 +1116,9 @@ async function prepareDurableBookSession(
         sessionId, requestId, seq, timestamp: Date.now(), coveredThroughSeq, summary }));
     },
   });
+  // A new native Agent inserts a fresh system message on each open. Keep the
+  // persisted book transcript as the stable input for its compaction digest.
+  const restoredSystemMessages = new Set(initialAgentMessages.filter(message => message.role === "system"));
   const runtimeOptions: AgentOptions = {
     initialState: { model, systemPrompt: profile.systemPrompt, tools: profile.tools, messages: initialAgentMessages },
     finishTurn: ({ message }) => {
@@ -1141,7 +1126,11 @@ async function prepareDurableBookSession(
       profile.state.budget.completed++;
       if (message.stopReason === "length") return { action: "continue" };
     },
-    transformContext: profile.transformContext, convertToLlm: profile.convertToLlm,
+    transformContext: async (messages, signal) => {
+      const transcript = messages.filter(message => message.role !== "system" || restoredSystemMessages.has(message));
+      return preserveSystemMessages(messages, await profile.transformContext?.(transcript, signal) ?? transcript);
+    },
+    convertToLlm: profile.convertToLlm,
     streamFn: profile.streamFn, getApiKey: profile.getApiKey,
   };
   const attachmentBlock = buildAttachmentUserBlock(config.attachments, language);
@@ -1187,7 +1176,7 @@ async function prepareDurableBookSession(
       uuid,
       parentUuid: isToolResult && lastAssistantUuid ? lastAssistantUuid : parentUuid,
       seq,
-      role, piDurable: true,
+      role, piNative: true,
       timestamp: messageTimestamp(event.message),
       piTurnIndex,
       ...(toolCallId ? { toolCallId } : {}),
@@ -1220,8 +1209,6 @@ async function prepareDurableBookSession(
 
   return {
     options: runtimeOptions,
-    durable: { runId: requestId, signal: controller.signal, replayHistoryEvents: false, historyRevision: events.at(-1)?.seq ?? -1,
-      openStorage: async () => storage, onConversation: ready => { conversation = ready; }, references: { sessionId, ...(bookId ? { bookId } : {}) } },
     input: { role: "user", content: [{ type: "text", text: promptMessage }, ...promptImages], timestamp: Date.now(),
       generalMessageId: requestId, ...(config.capabilityContext ? { bookCapabilityContext: config.capabilityContext } : {}) } as AgentMessage,
     signal: controller.signal,

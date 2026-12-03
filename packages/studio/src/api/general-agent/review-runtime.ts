@@ -25,7 +25,7 @@ export async function runChapterReview(input: ReviewInvocation): Promise<ReviewR
   input.signal?.throwIfAborted();
   if (input.signal) await waitForRuntimeOperation(input.assertActive, input.signal);
   else await input.assertActive();
-  const directory = join(input.root, "omp-reviews", hash([input.ownerId, input.sessionId, input.runId, input.callId]));
+  const directory = join(input.root, "chapter-reviews", hash([input.ownerId, input.sessionId, input.runId, input.callId]));
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const requestHash = hash([input.identity, input.model, input.prompt]);
   try {
@@ -35,7 +35,7 @@ export async function runChapterReview(input: ReviewInvocation): Promise<ReviewR
     const original = JSON.parse(await readFile(join(directory, "request.json"), "utf8"));
     if (original.requestHash !== requestHash) throw new GeneralAgentError("IDEMPOTENCY_CONFLICT", "同一审校任务不能更换输入或模型", 409);
     try { return JSON.parse(await readFile(join(directory, "result.json"), "utf8")) as ReviewResult; }
-    catch { throw new GeneralAgentError("OMP_RESULT_UNCERTAIN", "已有审校记录尚无最终回执，不能自动重复调用模型；请检查保留的子任务记录", 409); }
+    catch { throw new GeneralAgentError("REVIEW_RESULT_UNCERTAIN", "已有审校记录尚无最终回执，不能自动重复调用模型；请检查保留的子任务记录", 409); }
   }
 
   let result: ReviewResult | undefined;

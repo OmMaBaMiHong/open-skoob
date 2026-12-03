@@ -15,27 +15,28 @@ const spec = (ownerId: string): DelegatedTaskSpec => ({
   inputDigest: "a".repeat(64), modelBindingId: "chosen-service/model-v1", outputContract: "research-v1", budgetRef: "parent-budget",
 });
 
-async function deliveredGeneral(childOwner?: string) {
+async function deliveredGeneral(childOwner?: string, providerCallId = "delegate-call") {
   const pool = requirePool(); const parentStore = new GeneralAgentStore(pool); const store = new AgentSubtaskStore(pool);
   const owner = randomUUID(); const { sessionId } = await parentStore.createSession(owner, randomUUID());
   const { runId } = await parentStore.submitMessage(owner, { sessionId, messageId: randomUUID(), parts: [{ type: "text", text: "核对资料" }],
     model: { service: "chosen", model: "model" }, selectedSkillAssetIds: [], selectedAgentAssetIds: [], capabilityRefs: [], creationStrategy: "fast" });
   const lease = (await parentStore.claimRun(runId, "parent-worker", 60_000))!;
   await parentStore.consumeInputs(lease);
-  const input = spec(childOwner ?? owner); input.parent = { kind: "general", sessionId, runId, stepKey: "delegate-call" };
+  const stepKey = GeneralAgentStore.toolStepKey(providerCallId);
+  const input = spec(childOwner ?? owner); input.parent = { kind: "general", sessionId, runId, stepKey };
   await store.create(input.context.ownerId, input); const child = (await store.claim(input.context.ownerId, input.taskId, "child-worker"))!;
   await store.complete(child, { status: "completed", finishReason: "stop", value: "已核对原文", usage: [] });
-  const call = await parentStore.prepareTool(lease, { stepKey: "delegate-call", tool: "delegate_task", input: { objective: "核对" }, sideEffect: true, replaySafe: false });
+  const call = await parentStore.prepareTool(lease, { stepKey, tool: "delegate_task", input: { objective: "核对" }, sideEffect: true, replaySafe: false });
   await parentStore.startTool(lease, call.id);
-  await parentStore.recordExternalTask(lease, { stepKey: "delegate-call", kind: "agent_subtask", externalId: input.taskId, resourceId: input.taskId, metadata: { inputDigest: input.inputDigest } });
+  await parentStore.recordExternalTask(lease, { stepKey, kind: "agent_subtask", externalId: input.taskId, resourceId: input.taskId, metadata: { inputDigest: input.inputDigest } });
   const waiting = generalTextResult({ status: "waiting_external", taskId: input.taskId });
   await parentStore.finishTool(lease, call.id, { status: "succeeded", receipt: waiting });
-  await parentStore.saveRunCheckpoint(lease, { messages: [{ role: "toolResult", toolCallId: "delegate-call", toolName: "delegate_task", ...waiting, isError: false, timestamp: 1 }] });
+  await parentStore.saveRunCheckpoint(lease, { messages: [{ role: "toolResult", toolCallId: providerCallId, toolName: "delegate_task", ...waiting, isError: false, timestamp: 1 }] });
   await parentStore.pauseRun(lease, "waiting_external", "核对中");
   const run = (await parentStore.readSnapshot(owner, sessionId)).runs[0]!;
   const receipt = generalTextResult({ status: "completed", taskId: input.taskId, value: "已核对原文", usage: [] });
-  await parentStore.reconcileExternalTask(owner, runId, run.revision, "delegate-call", { state: "succeeded", summary: "已完成", receipt });
-  return { pool, store, input, owner, sessionId, runId, callId: call.id };
+  await parentStore.reconcileExternalTask(owner, runId, run.revision, stepKey, { state: "succeeded", summary: "已完成", receipt });
+  return { pool, store, input, owner, sessionId, runId, stepKey, callId: call.id };
 }
 
 async function deliveredBook(overrides: { owner?: string; sessionOwner?: string; requestId?: string; toolCallId?: string; inputDigest?: string; status?: string } = {}) {
@@ -73,14 +74,17 @@ describe("repairing the committed parent receipt / acknowledgement gap", () => {
     if (mode === "matching") expect((await restarted.read(f.owner, f.input.taskId)).consumerRef).toBe(`book-chat:${f.sessionId}:new-message:new-call`);
   });
 
-  it("repairs General consumption from its committed checkpoint and original tool receipt after store recreation", async () => {
-    const f = await deliveredGeneral();
+  it.each([false, true])("repairs General consumption from its original checkpoint and tool receipt after restart (signed call=%s)", async signed => {
+    const providerCallId = signed ? `gemini_fn:${"signature".repeat(700)}|fc_01234567` : "delegate-call";
+    const f = await deliveredGeneral(undefined, providerCallId);
+    const { rows } = await f.pool.query("SELECT checkpoint->'messages'->0 AS message FROM agent_run WHERE slug=$1", [f.runId]);
+    expect(rows[0].message).toMatchObject({ toolCallId: providerCallId, details: { taskId: f.input.taskId, status: "completed" } });
     expect((await f.store.read(f.owner, f.input.taskId)).deliveryStage).toBe("validated");
     const restored = new AgentSubtaskStore(f.pool);
     await restored.reconcileConsumption();
-    expect(await restored.read(f.owner, f.input.taskId)).toMatchObject({ deliveryStage: "consumed", consumerRef: `general:${f.runId}:delegate-call`, attempt: 1 });
+    expect(await restored.read(f.owner, f.input.taskId)).toMatchObject({ deliveryStage: "consumed", consumerRef: `general:${f.runId}:${f.stepKey}`, attempt: 1 });
     await restored.reconcileConsumption();
-    expect((await restored.read(f.owner, f.input.taskId)).consumerRef).toBe(`general:${f.runId}:delegate-call`);
+    expect((await restored.read(f.owner, f.input.taskId)).consumerRef).toBe(`general:${f.runId}:${f.stepKey}`);
   });
 
   it("does not consume a child through another owner's General parent", async () => {
@@ -144,18 +148,21 @@ async function deliveredCreation(status: "completed" | "awaiting_review" | "conf
     ...(status === "completed" ? [] : [{ type: status === "confirmed" ? "step.confirmed" as const : "step.awaiting-review" as const, data: { stepId } }]),
   ]);
   await pool.query("UPDATE workflow_streams SET owner_user_id=$2 WHERE workflow_id=$1", [workflowId, owner]);
-  const before = (await pool.query("SELECT snapshot_json,status,version FROM workflow_streams WHERE workflow_id=$1", [workflowId])).rows[0];
+  const before = {
+    stream: (await pool.query("SELECT mode,status,current_step_id,version FROM workflow_streams WHERE workflow_id=$1", [workflowId])).rows[0],
+    step: (await pool.query("SELECT step_id,type,status,attempt,output_json FROM workflow_steps WHERE workflow_id=$1 AND step_id=$2", [workflowId, stepId])).rows[0],
+  };
   return { pool, store, owner, input, workflowId, stepId, before };
 }
 
 describe("creation consumption from the original chapter output", () => {
   it("does not consume evidence from an uncommitted parent output", async () => {
     const f = await deliveredCreation();
-    await f.pool.query("UPDATE workflow_streams SET snapshot_json=jsonb_set(snapshot_json,'{steps,0,output}','null') WHERE workflow_id=$1", [f.workflowId]);
+    await f.pool.query("UPDATE workflow_steps SET output_json=NULL WHERE workflow_id=$1 AND step_id=$2", [f.workflowId, f.stepId]);
     const writer = await f.pool.connect();
     try {
       await writer.query("BEGIN");
-      await writer.query("UPDATE workflow_streams SET snapshot_json=$2::jsonb WHERE workflow_id=$1", [f.workflowId, JSON.stringify(f.before.snapshot_json)]);
+      await writer.query("UPDATE workflow_steps SET output_json=$3::jsonb WHERE workflow_id=$1 AND step_id=$2", [f.workflowId, f.stepId, JSON.stringify(f.before.step.output_json)]);
       await f.store.reconcileConsumption();
       expect((await f.store.read(f.owner, f.input.taskId)).deliveryStage).toBe("validated");
       await writer.query("COMMIT");
@@ -169,25 +176,31 @@ describe("creation consumption from the original chapter output", () => {
     await restored.reconcileConsumption(); await restored.reconcileConsumption();
     expect(await restored.read(f.owner, f.input.taskId)).toMatchObject({ status: "completed", deliveryStage: "consumed", attempt: 1,
       consumerRef: `creation:${f.workflowId}:${f.stepId}:2` });
-    expect((await f.pool.query("SELECT snapshot_json,status,version FROM workflow_streams WHERE workflow_id=$1", [f.workflowId])).rows[0]).toEqual(f.before);
+    expect({
+      stream: (await f.pool.query("SELECT mode,status,current_step_id,version FROM workflow_streams WHERE workflow_id=$1", [f.workflowId])).rows[0],
+      step: (await f.pool.query("SELECT step_id,type,status,attempt,output_json FROM workflow_steps WHERE workflow_id=$1 AND step_id=$2", [f.workflowId, f.stepId])).rows[0],
+    }).toEqual(f.before);
   });
 
-  it.each(["owner", "book", "workflow", "step", "attempt", "digest", "input", "task", "parentExecution", "cancelled", "workflow-cancelled", "no-output", "uncommitted-step"])("refuses creation evidence with mismatched %s", async reason => {
+  it.each(["owner", "book", "mode", "step", "attempt", "digest", "input", "task", "parentExecution", "cancelled", "workflow-cancelled", "no-output", "uncommitted-step"])("refuses creation evidence with mismatched %s", async reason => {
     const f = await deliveredCreation();
-    const change = (path: string[], value: unknown) => f.pool.query("UPDATE workflow_streams SET snapshot_json=jsonb_set(snapshot_json,$2::text[],$3::jsonb) WHERE workflow_id=$1", [f.workflowId, path, JSON.stringify(value)]);
+    const changeOutput = (path: string[], value: unknown) => f.pool.query(
+      "UPDATE workflow_steps SET output_json=jsonb_set(output_json,$3::text[],$4::jsonb) WHERE workflow_id=$1 AND step_id=$2",
+      [f.workflowId, f.stepId, path, JSON.stringify(value)],
+    );
     if (reason === "owner") await f.pool.query("UPDATE workflow_streams SET owner_user_id=$2 WHERE workflow_id=$1", [f.workflowId, randomUUID()]);
     if (reason === "book") await f.pool.query("UPDATE workflow_streams SET book_id=$2 WHERE workflow_id=$1", [f.workflowId, randomUUID()]);
-    if (reason === "workflow") await change(["workflowId"], randomUUID());
-    if (reason === "step") await change(["steps", "0", "id"], "other-step");
-    if (reason === "attempt") await change(["steps", "0", "attempt"], 3);
-    if (reason === "digest") await change(["steps", "0", "output", "reviewEvidenceRefs", "0", "sourceDigest"], "d".repeat(64));
-    if (reason === "input") await change(["steps", "0", "output", "reviewEvidenceRefs", "0", "inputDigest"], "d".repeat(64));
-    if (reason === "task") await change(["steps", "0", "output", "reviewEvidenceRefs", "0", "taskId"], randomUUID());
-    if (reason === "parentExecution") await change(["steps", "0", "output", "reviewEvidenceRefs", "0", "parentExecution", "attempt"], 3);
+    if (reason === "mode") await f.pool.query("UPDATE workflow_streams SET mode='script' WHERE workflow_id=$1", [f.workflowId]);
+    if (reason === "step") await f.pool.query("UPDATE workflow_steps SET step_id='other-step' WHERE workflow_id=$1 AND step_id=$2", [f.workflowId, f.stepId]);
+    if (reason === "attempt") await f.pool.query("UPDATE workflow_steps SET attempt=3 WHERE workflow_id=$1 AND step_id=$2", [f.workflowId, f.stepId]);
+    if (reason === "digest") await changeOutput(["reviewEvidenceRefs", "0", "sourceDigest"], "d".repeat(64));
+    if (reason === "input") await changeOutput(["reviewEvidenceRefs", "0", "inputDigest"], "d".repeat(64));
+    if (reason === "task") await changeOutput(["reviewEvidenceRefs", "0", "taskId"], randomUUID());
+    if (reason === "parentExecution") await changeOutput(["reviewEvidenceRefs", "0", "parentExecution", "attempt"], 3);
     if (reason === "cancelled") await f.pool.query("UPDATE agent_subtasks SET cancel_requested=true WHERE slug=$1", [f.input.taskId]);
     if (reason === "workflow-cancelled") await f.pool.query("UPDATE workflow_streams SET status='cancelled' WHERE workflow_id=$1", [f.workflowId]);
-    if (reason === "no-output") await change(["steps", "0", "output"], null);
-    if (reason === "uncommitted-step") await change(["steps", "0", "status"], "running");
+    if (reason === "no-output") await f.pool.query("UPDATE workflow_steps SET output_json=NULL WHERE workflow_id=$1 AND step_id=$2", [f.workflowId, f.stepId]);
+    if (reason === "uncommitted-step") await f.pool.query("UPDATE workflow_steps SET status='running' WHERE workflow_id=$1 AND step_id=$2", [f.workflowId, f.stepId]);
     await f.store.reconcileConsumption();
     expect((await f.store.read(f.owner, f.input.taskId)).deliveryStage).toBe("validated");
   });
@@ -231,6 +244,12 @@ describe("durable Skoob child tasks", () => {
     const store = new AgentSubtaskStore(requirePool()); const owner = randomUUID(); const input = spec(owner);
     await store.create(owner, input); const lease = (await store.claim(owner, input.taskId, "worker"))!;
     expect(await store.prepareTool(lease, "call-1", "read_evidence", { ref: "chapter-1" })).toEqual({ status: "prepared" });
+    await expect(store.prepareTool(lease, "call-1", "read_evidence", { ref: "chapter-1" }, true)).rejects.toThrow("TOOL_RESULT_UNCERTAIN");
+    await store.prepareTool(lease, "safe-read", "read_evidence", { ref: "chapter-2" }, true);
+    expect(await store.prepareTool(lease, "safe-read", "read_evidence", { ref: "chapter-2" }, true)).toEqual({ status: "prepared" });
+    const failed = { content: [{ type: "text", text: "原文不可用" }], isError: true };
+    await store.finishTool(lease, "safe-read", failed);
+    expect(await store.prepareTool(lease, "safe-read", "read_evidence", { ref: "chapter-2" }, true)).toEqual({ status: "completed", result: failed });
     await store.finishTool(lease, "call-1", { content: [{ type: "text", text: "原文" }] });
     expect(await store.prepareTool(lease, "call-1", "read_evidence", { ref: "chapter-1" })).toMatchObject({ status: "completed", result: { content: [{ text: "原文" }] } });
     await expect(store.prepareTool(lease, "call-1", "read_evidence", { ref: "chapter-2" })).rejects.toThrow("IDEMPOTENCY_CONFLICT");

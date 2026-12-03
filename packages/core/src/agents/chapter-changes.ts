@@ -1,13 +1,21 @@
 import { z } from "zod";
 import { retrieveNarrativeMemory } from "@skoob/memory/narrative-retrieval";
+import { recallBookMemory } from "@skoob/memory/book-recall";
+import { AgentMemoryStore } from "@skoob/memory/storage/agent-memory-store";
 import { AgentCardSchema, normalizeAgentRecord, type AgentProfileChange } from "./agent-sync.js";
 import { RuntimeStateDeltaSchema, CurrentStateStateSchema, HooksStateSchema, ChapterSummariesStateSchema, type RuntimeStateDelta } from "../models/runtime-state.js";
 import { getBookPersistence } from "../state/book-persistence.js";
+import { MemoryDB, memoryLocation } from "../state/memory-db.js";
+import { queryStrict, requirePool } from "../db/pool.js";
+import { getMemoryRuntimePorts } from "../utils/memory-retrieval.js";
 import { closeModelJsonObject, parseModelJson } from "../utils/model-json.js";
 import { parseCurrentStateFacts, parsePendingHooksMarkdown, parseChapterSummariesMarkdown } from "../utils/story-markdown.js";
 import { splitChapterAgentCards } from "../utils/length-metrics.js";
 
-const ProfileFields = AgentCardSchema.pick({ name:true,kind:true,type:true,tier:true,plot_weight:true,flow_tags:true,persona:true,bio:true,appearance:true,goal:true,conflict:true,abilities:true,relationships:true,growth:true }).partial();
+const ProfileFields = AgentCardSchema.pick({
+  name:true,kind:true,type:true,tier:true,plot_weight:true,flow_tags:true,
+  persona:true,bio:true,appearance:true,goal:true,conflict:true,abilities:true,relationships:true,growth:true,
+}).partial();
 const record = (value: unknown): Record<string, unknown> | undefined => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 export interface ChapterChanges {
   readonly present: boolean;
@@ -179,27 +187,197 @@ export function parseChapterChanges(raw: string, options: { chapterNumber: numbe
   return { present:true, runtimeStateDelta, profileChanges, profileWarnings, ...(relationsProvided?{relations}:{}), warnings };
 }
 
-/** Reuse Composer's narrative selector with authority files only, never a paid derived-memory decision. */
-export async function prepareChapterChangeContext(options: { bookId:string;chapterNumber:number;goal:string;profiles:ReadonlyArray<Record<string,unknown>> }) {
+/**
+ * Reuse Composer's unified narrative selector + MemoryDB temporal projection + hybrid derived-memory
+ * recall (using memoryIndex without triggering surprise paid LLM decision calls).
+ */
+export async function prepareChapterChangeContext(options: {
+  bookId: string;
+  chapterNumber: number;
+  goal: string;
+  profiles: ReadonlyArray<Record<string, unknown>>;
+  bookDir?: string;
+}) {
   const persistence = getBookPersistence();
-  const paths = ["story/state/current_state.json","story/state/hooks.json","story/state/chapter_summaries.json","story/current_state.md","story/pending_hooks.md","story/chapter_summaries.md"];
-  const unavailable:string[]=[];
-  const entries = await Promise.all(paths.map(async path => {
-    try {return [path,await persistence.readFile(options.bookId,path)] as const;}
-    catch {unavailable.push(path);return [path,null] as const;}
-  }));
-  const files = Object.fromEntries(entries);
-  const json = <S extends z.ZodTypeAny>(path:string,schema:S):z.output<S>|undefined => { try { return schema.parse(JSON.parse(files[path] ?? "")); } catch { return undefined; } };
-  const facts = json("story/state/current_state.json",CurrentStateStateSchema)?.facts ?? parseCurrentStateFacts(files["story/current_state.md"] ?? "",Math.max(0,options.chapterNumber-1));
-  const hooks = json("story/state/hooks.json",HooksStateSchema)?.hooks ?? parsePendingHooksMarkdown(files["story/pending_hooks.md"] ?? "");
-  const summaries = json("story/state/chapter_summaries.json",ChapterSummariesStateSchema)?.rows ?? parseChapterSummariesMarkdown(files["story/chapter_summaries.md"] ?? "");
-  const selection = await retrieveNarrativeMemory({bookDir:`books/${options.bookId}`,chapterNumber:options.chapterNumber,goal:options.goal,mustKeep:options.profiles.flatMap(profile => typeof profile.name === "string" ? [profile.name] : [])}, {
-    load:async()=>({facts,hooks,summaries,volumeSummariesMarkdown:""}),openProjection:async()=>null,projectionLocation:()=>"",
+  const unavailable: string[] = [];
+  const readOptional = async (path: string) => {
+    try { return await persistence.readFile(options.bookId, path); }
+    catch { unavailable.push(path); return null; }
+  };
+  // Read structured JSON truth files + volume summaries in parallel; only fetch legacy Markdown fallbacks when missing/invalid.
+  const [stateJsonRaw, hooksJsonRaw, summariesJsonRaw, volumeSummariesRaw] = await Promise.all([
+    readOptional("story/state/current_state.json"),
+    readOptional("story/state/hooks.json"),
+    readOptional("story/state/chapter_summaries.json"),
+    readOptional("story/volume_summaries.md"),
+  ]);
+  const files: Record<string, string | null> = {
+    "story/state/current_state.json": stateJsonRaw,
+    "story/state/hooks.json": hooksJsonRaw,
+    "story/state/chapter_summaries.json": summariesJsonRaw,
+    ...(volumeSummariesRaw ? { "story/volume_summaries.md": volumeSummariesRaw } : {}),
+  };
+  const parseJson = <S extends z.ZodTypeAny>(raw: string | null, schema: S): z.output<S> | undefined => {
+    if (!raw) return undefined;
+    try { return schema.parse(JSON.parse(raw)); } catch { return undefined; }
+  };
+  const parsedState = parseJson(stateJsonRaw, CurrentStateStateSchema);
+  const parsedHooks = parseJson(hooksJsonRaw, HooksStateSchema);
+  const parsedSummaries = parseJson(summariesJsonRaw, ChapterSummariesStateSchema);
+  const [stateMdRaw, hooksMdRaw, summariesMdRaw] = await Promise.all([
+    parsedState ? Promise.resolve(null) : readOptional("story/current_state.md"),
+    parsedHooks ? Promise.resolve(null) : readOptional("story/pending_hooks.md"),
+    parsedSummaries ? Promise.resolve(null) : readOptional("story/chapter_summaries.md"),
+  ]);
+  if (!parsedState) files["story/current_state.md"] = stateMdRaw;
+  if (!parsedHooks) files["story/pending_hooks.md"] = hooksMdRaw;
+  if (!parsedSummaries) files["story/chapter_summaries.md"] = summariesMdRaw;
+  const facts = parsedState?.facts ?? parseCurrentStateFacts(stateMdRaw ?? "", Math.max(0, options.chapterNumber - 1));
+  const hooks = parsedHooks?.hooks ?? parsePendingHooksMarkdown(hooksMdRaw ?? "");
+  const summaries = parsedSummaries?.rows ?? parseChapterSummariesMarkdown(summariesMdRaw ?? "");
+  const bookDir = options.bookDir || `books/${options.bookId}`;
+  const mustKeep = options.profiles.flatMap(profile => typeof profile.name === "string" ? [profile.name] : []);
+  const selection = await retrieveNarrativeMemory(
+    { bookDir, chapterNumber: options.chapterNumber, goal: options.goal, mustKeep },
+    {
+      load: async () => ({ facts, hooks, summaries, volumeSummariesMarkdown: volumeSummariesRaw ?? "" }),
+      projectionLocation: () => memoryLocation(bookDir),
+      openProjection: async () => {
+        try {
+          requirePool();
+          return new MemoryDB(bookDir);
+        } catch {
+          return null;
+        }
+      },
+      recallDerived: async () => {
+        try {
+          const pool = requirePool();
+          const rows = await queryStrict<{ owner_user_id: string | null }>(
+            "SELECT owner_user_id FROM book WHERE slug=$1",
+            [options.bookId],
+          );
+          const ownerId = rows[0]?.owner_user_id;
+          if (!ownerId) return [];
+          const { memoryIndex } = getMemoryRuntimePorts();
+          const store = new AgentMemoryStore(pool);
+          const scope = { ownerId, domain: "book" as const, domainId: options.bookId, branchKey: "main" };
+          const req = { chapterNumber: options.chapterNumber, goal: options.goal, mustKeep };
+          // Soft 1500ms budget for remote vector hybrid search so slow embedding never stalls chapter TTFT;
+          // fall back cleanly to local PG keyword recall on timeout.
+          const timedIndex = memoryIndex
+            ? {
+                ...memoryIndex,
+                search: async (...args: Parameters<typeof memoryIndex.search>) => {
+                  let timer: ReturnType<typeof setTimeout> | undefined;
+                  try {
+                    return await Promise.race([
+                      memoryIndex.search(...args),
+                      new Promise<never>((_, reject) => {
+                        timer = setTimeout(() => reject(new Error("MEMORY_INDEX_SOFT_TIMEOUT")), 1500);
+                        timer.unref?.();
+                      }),
+                    ]);
+                  } finally {
+                    if (timer) clearTimeout(timer);
+                  }
+                },
+              }
+            : null;
+          return await recallBookMemory(store, scope, req, { index: timedIndex, decisionPort: null });
+        } catch {
+          return [];
+        }
+      },
+    },
+  );
+  const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+  const compactField = (value: unknown, max: number): string | undefined => {
+    if (typeof value !== "string") return undefined;
+    const normalized = value.replace(/\s+/gu, " ").trim();
+    return normalized ? clip(normalized, max) : undefined;
+  };
+  const INLINE_PROFILE_ANCHOR_LIMIT = 8;
+  const profileReferences = options.profiles.map((profile, idx) => {
+    const realm = compactField(profile.currentRealm, 60);
+    const memory = compactField(profile.memory, 180);
+    const base = {
+      name: profile.name,
+      ref: typeof (profile.uid ?? profile.agent_uid) === "string" ? `profile:${profile.uid ?? profile.agent_uid}` : `new:${profile.name}`,
+      ...(realm ? { currentRealm: realm } : {}),
+      ...(memory ? { memoryBrief: memory } : {}),
+    };
+    if (idx >= INLINE_PROFILE_ANCHOR_LIMIT) return base;
+    // Inline compact creative anchors for appearing cast so routine chapters draft in 1 LLM turn
+    // without extra thinking round-trips just to fetch character persona/abilities/relationships.
+    const persona = compactField(profile.persona, 80);
+    const goal = compactField(profile.goal, 70);
+    const abilities = compactField(profile.abilities, 90);
+    const conflict = compactField(profile.conflict, 70);
+    const relationships = compactField(profile.relationships, 90);
+    const roleInCycle = compactField(profile.roleInCycle, 70);
+    return {
+      ...base,
+      ...(typeof profile.type === "string" && profile.type.trim() ? { type: profile.type.trim() } : {}),
+      ...(persona ? { persona } : {}),
+      ...(goal ? { goal } : {}),
+      ...(abilities ? { abilities } : {}),
+      ...(conflict ? { conflict } : {}),
+      ...(relationships ? { relationships } : {}),
+      ...(roleInCycle ? { roleInCycle } : {}),
+    };
   });
-  return {files,hookIds:selection.hooks.map(hook=>hook.hookId),prompt:JSON.stringify({currentState:selection.facts,pendingHooks:selection.hooks,recentSummaries:selection.summaries,
-    ...(unavailable.length?{unavailableSources:unavailable}:{}),
-    // Full cards are already in the writer's character slice; do not send them twice.
-    profileReferences:options.profiles.map(profile=>({name:profile.name,ref:typeof (profile.uid??profile.agent_uid)==="string"?`profile:${profile.uid??profile.agent_uid}`:`new:${profile.name}`}))})};
+  const compactSummaries: Array<{ chapter: number; title: string; events: string; stateChanges: string }> = [];
+  let summaryChars = 0;
+  for (const summary of selection.summaries.slice(-3)) {
+    const entry = {
+      chapter: summary.chapter,
+      title: clip(summary.title, 60),
+      events: clip(summary.events, 180),
+      stateChanges: clip(summary.stateChanges, 120),
+    };
+    const size = entry.title.length + entry.events.length + entry.stateChanges.length;
+    if (compactSummaries.length > 0 && summaryChars + size > 900) break;
+    compactSummaries.push(entry);
+    summaryChars += size;
+  }
+  const historicalVolumes = selection.volumeSummaries
+    .filter(item => item.scope === "historical")
+    .slice(-2)
+    .map(item => ({ heading: clip(item.heading, 60), summary: clip(item.content, 200) }));
+  const derivedMemories: Array<{ key: string; brief: string }> = [];
+  let derivedChars = 0;
+  for (const item of selection.derived ?? []) {
+    const brief = clip(item.brief.replace(/\s+/gu, " ").trim(), 240);
+    if (!brief) continue;
+    if (derivedMemories.length > 0 && derivedChars + brief.length > 1000) break;
+    derivedMemories.push({ key: item.logicalKey, brief });
+    derivedChars += brief.length;
+  }
+  const leanPayload: Record<string, unknown> = {
+    ...(selection.facts.length ? { currentState: selection.facts } : {}),
+    ...(selection.hooks.length ? { pendingHooks: selection.hooks.map(hook => ({ hookId: hook.hookId, type: hook.type, status: hook.status, expectedPayoff: hook.expectedPayoff, notes: hook.notes })) } : {}),
+    ...(compactSummaries.length ? { recentSummaries: compactSummaries } : {}),
+    ...(historicalVolumes.length ? { volumeArc: historicalVolumes } : {}),
+    ...(derivedMemories.length ? { derivedMemories } : {}),
+    ...(profileReferences.length ? { profileReferences } : {}),
+  };
+  const leanPrompt = Object.keys(leanPayload).length ? JSON.stringify(leanPayload) : "";
+  return {
+    files,
+    hookIds: selection.hooks.map(hook => hook.hookId),
+    leanPrompt,
+    prompt: JSON.stringify({
+      currentState: selection.facts,
+      pendingHooks: selection.hooks,
+      recentSummaries: selection.summaries,
+      ...(selection.volumeSummaries.length ? { volumeSummaries: selection.volumeSummaries } : {}),
+      ...(derivedMemories.length ? { derivedMemories } : {}),
+      ...(unavailable.length ? { unavailableSources: unavailable } : {}),
+      // Full cards are already in the writer's character slice; do not send them twice.
+      profileReferences,
+    }),
+  };
 }
 
 /**

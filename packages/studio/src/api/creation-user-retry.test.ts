@@ -3,6 +3,7 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { expect, it, vi } from "vitest";
 import { GeneralAgentError } from "../../../core/src/db/general-agent-events.js";
+import { projectBookInteraction } from "./creation-pending-effects.js";
 
 // Exercise the real book action method without booting unrelated server services.
 const source = ts.createSourceFile("server.ts", await readFile(new URL("./server.ts", import.meta.url), "utf8"), ts.ScriptTarget.ES2022, true);
@@ -16,14 +17,16 @@ const code = ts.transpileModule(`({${method.getText(source)}}).execute`, { compi
 
 function bookAction(stepType: "chapter_write" | "outline", status: "paused" | "failed") {
   const stepId = stepType === "chapter_write" ? "chapter_write-13" : stepType;
-  const resume = vi.fn(async () => ({ status: "running" }));
-  const restartFailedChapter = vi.fn(async () => ({ status: "running" }));
+  const receipt = { workflowId: "workflow", version: 87, currentStepId: stepId, status: "running",
+    steps: [{ id: stepId, type: stepType, status: "running" }] };
+  const resume = vi.fn(async () => receipt);
+  const restartFailedChapter = vi.fn(async () => receipt);
   const withExecutionModel = vi.fn((_owner: string, _model: unknown, run: () => unknown) => run());
   const execute = runInNewContext(code, {
     canWriteBook: async () => true, runAsUser: (_id: string, run: () => unknown) => run(),
     writersRoomOf: undefined,
     bookWorkspaceRuntime: undefined, currentIdentity: () => ({ userId: "owner" }), assertBookExecutionWritable: async () => {},
-    GeneralAgentError,
+    GeneralAgentError, projectBookInteraction,
     retryCreationPendingEffects: async () => undefined,
     validateCreationModelSelection: async () => {}, withExecutionModel,
     creationLoopRuntime: { service: { status: async () => ({ status, version: 86, currentStepId: stepId, steps: [
@@ -32,12 +35,13 @@ function bookAction(stepType: "chapter_write" | "outline", status: "paused" | "f
   });
   const target = { workflowId: "workflow", stepId, version: 86 };
   return { resume, restartFailedChapter, withExecutionModel,
-    submit: (kind: "retry" | "resume", model?: { service: string; model: string }) => execute("owner", { kind, binding: { id: "book" }, target, model }) };
+    submit: (kind: "retry" | "resume", model?: { service: string; model: string }) => execute("owner", { kind, binding: { kind: "book", id: "book" }, target, model }) };
 }
 
 it.each([undefined, { service: "another-provider", model: "another-model" }])("regenerates the failed chapter when its author retries with model %j", async model => {
   const action = bookAction("chapter_write", "failed");
-  await expect(action.submit("retry", model)).resolves.toMatchObject({ status: "running" });
+  await expect(action.submit("retry", model)).resolves.toMatchObject({ status: "running",
+    target: { workflowId: "workflow", version: 87, stepId: "chapter_write-13" } });
   expect(action.restartFailedChapter).toHaveBeenCalledExactlyOnceWith("book", "workflow", "chapter_write-13", 86);
   expect(action.resume).not.toHaveBeenCalled();
   if (model) expect(action.withExecutionModel).toHaveBeenCalledWith("owner", model, expect.any(Function));

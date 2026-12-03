@@ -58,6 +58,7 @@ function fakeExecution(artifacts: ArtifactStore) {
     },
     input: {
       bookId: "book-1",
+      chapterPlanStepId: "chapter_plan-1",
       chapterNumber: 1,
       strategy: "fast",
       approvalPolicy: "manual",
@@ -83,7 +84,7 @@ describe("createChapterWriteHandler", () => {
     const writeChapter = vi.fn(async () => ({ content: "已保存正文", profileChanges: [], usage: { tokens: 0, costUsd: 0 } }));
     const confirmedOutputs = { ...execution.confirmedOutputs, "chapter_plan-1": { ...execution.confirmedOutputs["chapter_plan-1"], agents: [{ name: "主角" }] } };
     await createChapterWriteHandler({ writeChapter }).chapter_write({ ...execution, confirmedOutputs, context: { ...execution.context, attempt: 2 } });
-    expect(writeChapter.mock.calls[0]?.[0].character).toMatchObject({ roles: [{ uid: "a_main", persona: "本章新事实" }] });
+    expect(await writeChapter.mock.calls[0]?.[0].readCharacters()).toMatchObject({ roles: [{ uid: "a_main", persona: "本章新事实" }] });
   });
   it("writes from confirmed materials after pre-chapter simulation fails", async () => {
     const artifacts = await makeArtifactStore();
@@ -181,34 +182,36 @@ describe("createChapterWriteHandler", () => {
     await createChapterWriteHandler(port).chapter_write(execution);
     expect(port.writeChapter).toHaveBeenCalledWith(expect.objectContaining({cyclePlan:expect.objectContaining({active_chapter:active})}));
   });
-  it("重写接续章节时使用该章保存的章纲", async () => {
-    const artifacts = await makeArtifactStore();
-    const execution = fakeExecution(artifacts);
-    const { "chapter_plan-1": _plan, ...confirmedOutputs } = execution.confirmedOutputs;
-    const priorChapterPlan = { chapter_num: 2, title: "旧章标题", purpose: "承接第一章" };
-    const port = fakePort();
-    await createChapterWriteHandler(port).chapter_write({
-      ...execution,
-      context: { ...execution.context, stepId: "chapter_write-2" },
-      input: { ...execution.input, chapterNumber: 2, priorChapterPlan },
-      confirmedOutputs,
+  it.each([true, false])("下一章保存所属规划步骤 ID，同一循环或换循环 (%s)", async (sameCycle) => {
+    const execution = fakeExecution(await makeArtifactStore());
+    const plan = execution.confirmedOutputs["chapter_plan-1"];
+    if (sameCycle) plan.chapters.push({ chapter_num: 2, title: "第二章", purpose: "推进" });
+    const result = await createChapterWriteHandler(fakePort()).chapter_write({
+      ...execution, input: { ...execution.input, targetChapters: 3, chapterPlanStepId: "chapter_plan-1" },
     });
-    expect(port.writeChapter).toHaveBeenCalledWith(expect.objectContaining({
-      cyclePlan: expect.objectContaining({ active_chapter: priorChapterPlan }),
-    }));
+    const steps = result.continuation?.steps ?? [];
+    expect(steps.map(step => step.id)).toEqual(sameCycle ? ["chapter_write-2"] : ["chapter_plan-2", "chapter_write-2"]);
+    expect(steps.at(-1)?.input.chapterPlanStepId).toBe(sameCycle ? "chapter_plan-1" : "chapter_plan-2");
+  });
+  it("keeps the confirmed cycle boundary when the chapter listing is partial", async () => {
+    const execution = fakeExecution(await makeArtifactStore());
+    const plan = { ...execution.confirmedOutputs["chapter_plan-1"], chapter_range: "1-14" };
+    const output = await createChapterWriteHandler(fakePort()).chapter_write({ ...execution,
+      input: { ...execution.input, targetChapters: 30 },
+      confirmedOutputs: { ...execution.confirmedOutputs, "chapter_plan-1": plan },
+    });
+    expect(output.continuation?.steps.map(step => [step.id,step.input.chapterPlanStepId])).toEqual([["chapter_write-2","chapter_plan-1"]]);
   });
 
-  it("接续章纲编号不匹配时拒绝生成，不借用其他章的章纲", async () => {
-    const artifacts = await makeArtifactStore();
-    const execution = fakeExecution(artifacts);
-    const { "chapter_plan-1": _plan, ...confirmedOutputs } = execution.confirmedOutputs;
+  it("resolves an adopted chapter through its explicit plan reference", async () => {
+    const execution = fakeExecution(await makeArtifactStore());
     const port = fakePort();
-    await expect(createChapterWriteHandler(port).chapter_write({
-      ...execution,
-      input: { ...execution.input, chapterNumber: 2, priorChapterPlan: { chapter_num: 1 } },
-      confirmedOutputs,
-    })).rejects.toThrow(/output is invalid/);
-    expect(port.writeChapter).not.toHaveBeenCalled();
+    const approved = {chapter_num:2,title:"第二章",purpose:"承接第一章"};
+    await createChapterWriteHandler(port).chapter_write({ ...execution,
+      input: {...execution.input, chapterNumber:2, chapterPlanStepId:"chapter_plan-2"},
+      confirmedOutputs:{...execution.confirmedOutputs, "chapter_plan-2":{ chapters:[approved] }},
+    });
+    expect(port.writeChapter).toHaveBeenCalledWith(expect.objectContaining({cyclePlan:expect.objectContaining({active_chapter:approved})}));
   });
 
   beforeEach(() => unregisterAgentSync());

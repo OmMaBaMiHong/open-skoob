@@ -2,7 +2,7 @@ import { LibraryBatchDelete, LibraryWorkSelection } from "./LibraryBatchDelete";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Archive, BookOpen, ChevronRight, Gift, Globe, Loader2, MoreHorizontal, Pause, Plus, RotateCcw, Search, Share2, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
+import { Archive, BookOpen, ChevronRight, Download, Gift, Globe, Loader2, MoreHorizontal, Pause, Plus, RotateCcw, Search, Share2, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
 import { fetchJson, pauseDeconstruction, replayDeconstructionProfiles, type DeconstructionSummary, type LibrarySource } from "../lib/api";
 import { Button, buttonClass } from "./ui/Button";
 import { IconButton } from "./ui/IconButton";
@@ -10,6 +10,7 @@ import { LibraryResultsToolbar } from "./LibraryResultsToolbar";
 import { LibraryWorkRow } from "./LibraryWorkRow";
 import { CloudLibraryWorkMenu } from "./LibraryWorkMenu";
 import { DeconstructionBookCreationDialog } from "./DeconstructionBookCreationDialog";
+import { LibraryDownloadDialog } from "./LibraryDownloadDialog";
 import type { LibraryDirectoryCard } from "../lib/library-directory";
 import "./DeconstructionRecordList.css";
 import type { PublicationState } from "./DeconstructionPublicSwitch";
@@ -70,6 +71,7 @@ export function useDeconstructionLibrary({ embedded = false, refresh = 0, filter
   const [confirmation, setConfirmation] = useState<{ row: DeconstructionRecord; action: Action; offer?: PublicationOffer } | null>(null);
   const [creation, setCreation] = useState<{ book: DeconstructionRecord; cloudOrigin?: string } | null>(null);
   const [shareRow, setShareRow] = useState<DeconstructionRecord | null>(null);
+  const [downloadRow, setDownloadRow] = useState<DeconstructionRecord | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
   const generation = useRef(0);
@@ -218,8 +220,10 @@ export function useDeconstructionLibrary({ embedded = false, refresh = 0, filter
   const dialogs = <>
     {menu && <RecordMenu key={menu.row.slug} row={menu.row} anchor={menu.anchor} onClose={() => setMenu(null)} onChoose={choose}
       onCreate={() => { menu.anchor.focus(); setMenu(null); setCreation({ book: menu.row }); }}
+      onDownload={() => { setMenu(null); setDownloadRow(menu.row); }}
       onView={() => { setMenu(null); navigate(`/deconstruction/${encodeURIComponent(menu.row.slug)}`); }} />}
     {creation && <DeconstructionBookCreationDialog {...creation} onClose={() => setCreation(null)} />}
+    {downloadRow && <LibraryDownloadDialog kind="deconstruction" id={downloadRow.slug} title={downloadRow.title} onClose={() => setDownloadRow(null)} />}
     {shareRow && <Suspense fallback={<p role="status">正在读取分享…</p>}><DeconShareDialog slug={shareRow.slug} title={shareRow.title} open onClose={() => setShareRow(null)} /></Suspense>}
     {confirmation && <RecordConfirmation {...confirmation} busy={busy} error={actionError} returnFocus={returnFocus.current} onClose={() => { if (!busy) { setConfirmation(null); setActionError(""); } }} onConfirm={() => void perform(confirmation.row, confirmation.action)} />}
   </>;
@@ -254,10 +258,10 @@ export function DeconstructionRecordList({ embedded = false, librarySource, ...o
   </section>;
 }
 
-function RecordMenu({ row: record, anchor, onClose, onChoose, onCreate, onView }: {
+function RecordMenu({ row: record, anchor, onClose, onChoose, onCreate, onDownload, onView }: {
   row: DeconstructionRecord; anchor: HTMLButtonElement; onClose: () => void;
   onChoose: (row: DeconstructionRecord, action: Action, offer?: PublicationOffer) => void;
-  onCreate: () => void; onView: () => void;
+  onCreate: () => void; onDownload: () => void; onView: () => void;
 }) {
   const [row, setRow] = useState<DeconstructionRecord | null>(null);
   const [error, setError] = useState(false);
@@ -274,6 +278,7 @@ function RecordMenu({ row: record, anchor, onClose, onChoose, onCreate, onView }
     return () => { active = false; };
   }, [record, attempt]);
   const canPublish = Boolean(row && completed(row) && row.canPublish && !row.public && !row.deletedAt && !row.deleting);
+  const hasOutput = Boolean(row && (completed(row) || (row.scopeChapters ?? 0) > 0));
   useEffect(() => {
     if (!canPublish) return;
     const controller = new AbortController();
@@ -307,11 +312,15 @@ function RecordMenu({ row: record, anchor, onClose, onChoose, onCreate, onView }
   }}>
     {!row ? <div role="status">{error ? <>无法读取操作信息。<Button onClick={() => setAttempt(n => n + 1)}>重试</Button></> : "正在读取操作信息…"}</div> : <>
     <div className="dcr-menu-label">{completed(row) ? "已完成成果" : "管理这次任务"}</div>
-    {row.deleting ? !completed(row) && <Button variant="ghost" className="dcr-danger" role="menuitem" onClick={() => onChoose(row, "delete")}><Trash2 size={16} />重试永久删除</Button> : row.deletedAt ? <Button variant="ghost" role="menuitem" onClick={() => onChoose(row, "restore")}><RotateCcw size={16} />恢复到列表</Button> : running(row) ? <Button variant="ghost" role="menuitem" onClick={() => onChoose(row, "stop")}><Pause size={16} />停止任务</Button> : <>
+    {row.deleting ? !completed(row) && <Button variant="ghost" className="dcr-danger" role="menuitem" onClick={() => onChoose(row, "delete")}><Trash2 size={16} />重试永久删除</Button> : row.deletedAt ? <Button variant="ghost" role="menuitem" onClick={() => onChoose(row, "restore")}><RotateCcw size={16} />恢复到列表</Button> : running(row) ? <>
+      <Button variant="ghost" role="menuitem" onClick={() => onChoose(row, "stop")}><Pause size={16} />停止任务</Button>
+      {hasOutput && <Button variant="ghost" role="menuitem" onClick={onDownload}><Download size={16} />下载</Button>}
+    </> : <>
       {completed(row) && <>
         <Button variant="ghost" role="menuitem" onClick={onCreate}><Sparkles size={16} />用这本书创作</Button>
         <Button variant="ghost" role="menuitem" onClick={onView}><BookOpen size={16} />查看成果</Button>
       </>}
+      {hasOutput && <Button variant="ghost" role="menuitem" onClick={onDownload}><Download size={16} />下载</Button>}
       {canPublish && <Button variant="ghost" className={availableReward ? "dcr-menu-reward" : undefined} role="menuitem" onClick={() => onChoose(row, "publication", offer)}>
         {availableReward ? <Gift size={16} /> : <Globe size={16} />}{availableReward ? <>公开领取奖励 <strong>¥{availableReward.amountYuan}</strong></> : "公开拆书成果"}
       </Button>}

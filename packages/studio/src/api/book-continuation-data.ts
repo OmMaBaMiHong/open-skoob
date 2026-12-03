@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { MEMORY_TRANSFER_TABLES, MEMORY_TRANSFER_ROW_KEYS, exportBookMemoryTransfer, importBookMemoryTransfer,
   memoryTransferObjects, assertMemoryTransferObjects, prepareMemoryTransferImport, type MemoryTransferTable } from "@skoob/memory";
 import { z } from "zod";
-import { projectWorkflow, type PersistedWorkflowEvent } from "@skoob/core";
+import { projectWorkflow, syncWorkflowProjectionFromEvents, type PersistedWorkflowEvent } from "@skoob/core";
 import {
   bookPrefix, listObjectKeys, readSourceObjectBytes, putSourceObject,
   queryStrict, requirePool, saveBook, readBook, agentUid, withBookTransferImport, listCachedSourceObjects,
@@ -21,6 +21,10 @@ export const TABLES = ["book_chapter", "workflow_streams", "workflow_events", "w
   "agent_root_budgets", "agent_budget_reservations", "agent_subtasks", "agent_subtask_events", "agent_memory_session_logicals", "agent_memory_session_bindings", "agent_memory_session_checkpoints"] as const;
 export type Table = typeof TABLES[number];
 type DomainTable = Exclude<Table, MemoryTransferTable>;
+const WORKFLOW_TRANSFER_COLUMNS: Partial<Record<DomainTable, string>> = {
+  workflow_streams: "id, workflow_id, version, owner_user_id, status, book_id, execution_fence, execution_host, next_run_at",
+  workflow_events: "id, event_id, workflow_id, sequence, type, occurred_at, data_json, causation_id, correlation_id",
+};
 export const ROW_KEYS: Record<Table, readonly string[]> = {
   book_chapter:["book_id","number"], workflow_streams:["workflow_id"], workflow_events:["event_id"], workflow_artifact:["workflow_id","step_id","artifact_id"],
   ...GENERAL_TRANSFER_KEYS,
@@ -60,7 +64,7 @@ export async function exportContinuation(bookId: string, ownerId: string, transf
   backup.book.config=book.config;
   memorySourceVersion=(await db.query("SELECT memory_source_version FROM book WHERE slug=$1",[bookId])).rows[0].memory_source_version;
   const collect = async (table: DomainTable, where: string, params: unknown[]) => {
-    tables[table] = (await db.query<Record<string,unknown>>(`SELECT * FROM ${table} WHERE ${where}`, params)).rows;
+    tables[table] = (await db.query<Record<string,unknown>>(`SELECT ${WORKFLOW_TRANSFER_COLUMNS[table] ?? "*"} FROM ${table} WHERE ${where}`, params)).rows;
     return tables[table];
   };
   for (const t of ["book_chapter", "workflow_streams", "agent_session", "chat_session", "tianyan_run", "agent_book"] as const) await collect(t, "book_id=$1", [bookId]);
@@ -177,10 +181,6 @@ export async function importContinuation(bundle: Continuation, localBookId: stri
   const tables = rebasePaths(remap(bundle.tables, sourceBookId, localBookId, graphFrom, graphTo)) as Continuation["tables"];
   if(runtime?.projectRoot)for(const table of GENERAL_TRANSFER_TABLES)tables[table]=rebaseGeneralFiles(tables[table],runtime.projectRoot,directories) as Record<string,unknown>[];
   for(const row of tables.agent_interaction_binding)if(row.resource_kind==="book"&&row.resource_id===sourceBookId)row.resource_id=localBookId;
-  for(const row of tables.agent_durable_commit) {
-    const writes=remap(JSON.parse(String(row.writes)),sourceBookId,localBookId,graphFrom,graphTo);
-    row.writes=JSON.stringify(runtime?.projectRoot?rebaseGeneralFiles(writes,runtime.projectRoot,directories):writes);
-  }
   for(const row of tables.agent_input) {
     const payload=row.payload as Record<string,unknown>, binding=payload.binding as {kind?:string;id?:string}|undefined;
     if(binding?.kind==="book"&&binding.id===sourceBookId)binding.id=localBookId;
@@ -196,12 +196,16 @@ export async function importContinuation(bundle: Continuation, localBookId: stri
     : typeof value==="string"&&["uid","agentUid","agent_uid","sender_ref","agent_ref"].includes(key)?agentUids.get(value)??value:value;
   for(const table of TABLES)tables[table]=tables[table].map(row=>rebaseAgents(row) as Record<string,unknown>);
   prepareMemoryTransferImport(tables,ownerId);
-  for (const event of tables.workflow_events) event.data_json = JSON.stringify(rebasePaths(remap(JSON.parse(String(event.data_json)), sourceBookId, localBookId, graphFrom, graphTo)));
+  for (const event of tables.workflow_events) {
+    delete event.step_id;
+    event.data_json = JSON.stringify(rebasePaths(remap(JSON.parse(String(event.data_json)), sourceBookId, localBookId, graphFrom, graphTo)));
+  }
   for (const stream of tables.workflow_streams) {
     stream.execution_fence = "cached";
     stream.owner_user_id = ownerId;
-    const history=tables.workflow_events.filter(e=>e.workflow_id===stream.workflow_id).sort((a,b)=>Number(a.sequence)-Number(b.sequence));
-    stream.snapshot_json=projectWorkflow(history.map(e=>({id:e.event_id,workflowId:e.workflow_id,sequence:e.sequence,type:e.type,occurredAt:e.occurred_at,data:JSON.parse(String(e.data_json)),causationId:e.causation_id,correlationId:e.correlation_id})) as PersistedWorkflowEvent[]);
+    for (const key of ["snapshot_json", "mode", "created_at", "current_step_id", "usage_json", "auto_resume_count", "projection_version"]) {
+      delete stream[key];
+    }
   }
   for (const row of tables.studio_task_snapshots) {
     const snapshot=row.snapshot as {execution?:Record<string,unknown>};
@@ -258,10 +262,11 @@ export async function importContinuation(bundle: Continuation, localBookId: stri
   try {
     await db.query("BEGIN");
     await importBookMemoryTransfer(db,tables,ownerId,{merge,removed,existingKeys});
-    const chatIds = new Map<string,unknown>(); const agentIds = new Map<string,unknown>(); const budgetIds = new Map<string,unknown>(); const runtimeIds = new Map<string,unknown>();
+    const chatIds = new Map<string,unknown>(); const agentIds = new Map<string,unknown>(); const budgetIds = new Map<string,unknown>();
     const agentParents:Array<{id:unknown;parent:unknown}>=[];
     const order: DomainTable[] = ["workflow_streams", "workflow_events", "workflow_artifact", "book_chapter", "agent_session", ...GENERAL_TRANSFER_TABLES, "agent_session_event", "studio_task_snapshots", "tianyan_run", "chat_session", "chat_message", "chat_participant", "chat_read_state", "agent", "agent_book", "agent_root_budgets", "agent_budget_reservations", "agent_subtasks", "agent_subtask_events", "agent_memory_session_logicals", "agent_memory_session_bindings", "agent_memory_session_checkpoints"];
     for (const table of order) {
+      const returnedColumns = WORKFLOW_TRANSFER_COLUMNS[table] ?? "*";
       const metadata = (await db.query<{ column_name: string; data_type: string; is_identity: string; column_default: string | null }>(
         "SELECT column_name,data_type,is_identity,column_default FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=$1 ORDER BY ordinal_position", [table])).rows;
       const rows = table === "agent_subtasks" ? [...tables[table]].sort((a,b) => Number(a.depth ?? 0)-Number(b.depth ?? 0)) : tables[table];
@@ -277,7 +282,6 @@ export async function importContinuation(bundle: Continuation, localBookId: stri
           row.parent_id=null;
         }
         if (["chat_message", "chat_participant", "chat_read_state"].includes(table)) row.session_id = chatIds.get(String(row.session_id));
-        if (table === "agent_durable_commit") row.runtime_id = runtimeIds.get(String(row.runtime_id));
         if (table === "agent_budget_reservations") row.root_id = budgetIds.get(String(row.root_id));
         if (table === "agent_book") row.agent_id = agentIds.get(String(row.agent_id));
         if(Object.keys(row).some(key=>!metadata.some(c=>c.column_name===key))) throw new Error("TRANSFER_SCHEMA_MISMATCH");
@@ -288,7 +292,7 @@ export async function importContinuation(bundle: Continuation, localBookId: stri
         const names = columns.map(c => `"${c}"`).join(",");
         const keys=ROW_KEYS[table];
         const where=keys.map((key,i)=>`"${key}" IS NOT DISTINCT FROM $${i+1}`).join(" AND ");
-        const previous=merge ? (await db.query(`SELECT * FROM ${table} WHERE ${where}`,keys.map(key=>row[key]))).rows[0] : null;
+        const previous=merge ? (await db.query(`SELECT ${returnedColumns} FROM ${table} WHERE ${where}`,keys.map(key=>row[key]))).rows[0] : null;
         let stored:Record<string,unknown>;
         if(previous) {
           if(existingKeys && !existingKeys[table]?.has(canonical(ROW_KEYS[table].map(key=>source[key]))))throw new Error("WORKSPACE_ID_COLLISION");
@@ -298,19 +302,35 @@ export async function importContinuation(bundle: Continuation, localBookId: stri
             stored=previous;
           } else {
             const changes=columns.filter(key=>!keys.includes(key));
-            stored=changes.length ? (await db.query(`UPDATE ${table} SET (${changes.map(c=>`"${c}"`).join(",")})=(SELECT ${changes.map(c=>`"${c}"`).join(",")} FROM jsonb_populate_record(NULL::${table},$1::jsonb)) WHERE ${keys.map((key,i)=>`"${key}" IS NOT DISTINCT FROM $${i+2}`).join(" AND ")} RETURNING *`,[JSON.stringify(row),...keys.map(key=>row[key])])).rows[0] : previous;
+            stored=changes.length ? (await db.query(`UPDATE ${table} SET (${changes.map(c=>`"${c}"`).join(",")})=(SELECT ${changes.map(c=>`"${c}"`).join(",")} FROM jsonb_populate_record(NULL::${table},$1::jsonb)) WHERE ${keys.map((key,i)=>`"${key}" IS NOT DISTINCT FROM $${i+2}`).join(" AND ")} RETURNING ${returnedColumns}`,[JSON.stringify(row),...keys.map(key=>row[key])])).rows[0] : previous;
           }
-        } else stored=(await db.query(`INSERT INTO ${table} (${names}) SELECT ${names} FROM jsonb_populate_record(NULL::${table},$1::jsonb) RETURNING *`, [JSON.stringify(row)])).rows[0];
+        } else stored=(await db.query(`INSERT INTO ${table} (${names}) SELECT ${names} FROM jsonb_populate_record(NULL::${table},$1::jsonb) RETURNING ${returnedColumns}`, [JSON.stringify(row)])).rows[0];
         const result={rows:[stored]};
-        if (table === "agent_durable_runtime") runtimeIds.set(String(source.id),result.rows[0].id);
         if (table === "chat_session") chatIds.set(String(source.id), result.rows[0].id);
         if (table === "agent_root_budgets") budgetIds.set(String(source.id),result.rows[0].id);
         if (table === "agent") { agentIds.set(String(source.id), result.rows[0].id);if(source.parent_id)agentParents.push({id:result.rows[0].id,parent:source.parent_id}); }
       }
     }
     for(const table of [...order].reverse())for(const row of removed[table] ?? []) {
+      if(table==="workflow_streams")await db.query("DELETE FROM workflow_steps WHERE workflow_id IS NOT DISTINCT FROM $1",[row.workflow_id]);
       const keys=Object.hasOwn(row,"id")?["id"]:ROW_KEYS[table];
       await db.query(`DELETE FROM ${table} WHERE ${keys.map((key,i)=>`"${key}" IS NOT DISTINCT FROM $${i+1}`).join(" AND ")}`,keys.map(key=>row[key]));
+    }
+    for (const stream of tables.workflow_streams) {
+      const history = tables.workflow_events
+        .filter((e) => e.workflow_id === stream.workflow_id)
+        .sort((a, b) => Number(a.sequence) - Number(b.sequence))
+        .map((e) => ({
+          id: String(e.event_id),
+          workflowId: String(e.workflow_id),
+          sequence: Number(e.sequence),
+          type: e.type as PersistedWorkflowEvent["type"],
+          occurredAt: String(e.occurred_at),
+          data: JSON.parse(String(e.data_json)) as Readonly<Record<string, unknown>>,
+          causationId: (e.causation_id as string | null) ?? null,
+          correlationId: (e.correlation_id as string | null) ?? null,
+        }));
+      await syncWorkflowProjectionFromEvents(db, String(stream.workflow_id), history);
     }
     for(const ref of agentParents)if(agentIds.has(String(ref.parent)))await db.query("UPDATE agent SET parent_id=$2 WHERE id=$1",[ref.id,agentIds.get(String(ref.parent))]);
     if(bundle.coverKey)await db.query("UPDATE book SET cover_key=$2 WHERE slug=$1",[localBookId,bundle.coverKey.startsWith(prefix)?bookPrefix(localBookId)+bundle.coverKey.slice(prefix.length):bundle.coverKey]);

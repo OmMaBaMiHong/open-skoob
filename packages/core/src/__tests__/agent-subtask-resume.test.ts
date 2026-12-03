@@ -218,7 +218,7 @@ describe("explicit same-parent resume on PG", () => {
     if (scenario === "cancelled") await tasks.cancelSubtree(f.ownerId, f.task.id, "原父任务取消");
     if (scenario === "completed") await pool.query("UPDATE agent_subtasks SET status='completed' WHERE slug=$1", [f.task.id]);
     if (scenario === "input") f.task.spec.inputDigest = subtaskDigest("different");
-    if (scenario === "checkpoint") reference = `omp-pg:${randomUUID()}`;
+    if (scenario === "checkpoint") reference = `session-pg:${randomUUID()}`;
     if (scenario === "epoch") f.task.epoch++;
     if (scenario === "expired") await pool.query("UPDATE agent_root_budgets SET created_at=clock_timestamp()-interval '1 hour' WHERE slug=$1", [f.root.id]);
     if (scenario === "unknown-tool") await pool.query("UPDATE agent_subtask_events SET payload=payload||'{\"status\":\"prepared\"}'::jsonb WHERE task_id=$1 AND kind='tool'", [f.task.id]);
@@ -231,7 +231,7 @@ describe("explicit same-parent resume on PG", () => {
     const f = await fixture();
     const lease = await tasks.claimResume(f.task, f.checkpoint.reference, "resumed-worker");
     await expect(sessions.tryBind(lease, "changed-scope", f.checkpoint.reference)).rejects.toThrow("SESSION_RESUME_CHECKPOINT_MISMATCH");
-    await expect(sessions.tryBind(lease, "same-logical-session", `omp-pg:${randomUUID()}`)).rejects.toThrow("SESSION_RESUME_CHECKPOINT_MISMATCH");
+    await expect(sessions.tryBind(lease, "same-logical-session", `session-pg:${randomUUID()}`)).rejects.toThrow("SESSION_RESUME_CHECKPOINT_MISMATCH");
   });
 
   it("does not let an old recovery observation overwrite a later epoch", async () => {

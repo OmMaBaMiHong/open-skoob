@@ -153,7 +153,10 @@ describeDb("个人智能体进收口器", () => {
     expect(readAgentMemoryDigest(final.profileExtra)?.runIds).toEqual(["book-a:same-run", "book-b:same-run"]);
     expect(final.name).toBe("改名后");
     expect(final.persona).toBe(avatar.persona);
-    expect(final.profileExtra.evolution).toMatchObject({ stage: 3 });
+    expect(final.profileExtra.evolvedProfile).toMatchObject({ persona: "模型补充", abilities: "推理" });
+    // Both simulations contribute experience. This avatar has no accepted task capability assessments.
+    expect(final.profileExtra.evolution).toMatchObject({ stage: 1 });
+    expect(final.profileExtra.evolution).toEqual(avatar.profileExtra.evolution);
     expect((await new UserMemory(pg.pool, "1").freeze()).entries).toHaveLength(2);
   });
 

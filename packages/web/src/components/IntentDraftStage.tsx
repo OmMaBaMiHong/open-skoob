@@ -35,6 +35,7 @@ import { EMPTY_SUMMON, type Summoned } from "../types/composer";
 import { isPromptRef, type PromptRef } from "../lib/prompt-library";
 import { Button, buttonClass } from "./ui/Button";
 import { intentOptions, type IntentOption } from "../lib/intent-options";
+import { mergeIntentThinking, type IntentThinking } from "../lib/chapter-thinking";
 
 export type { DraftPhase } from "./IntentDraftContent";
 
@@ -117,12 +118,14 @@ export const IntentDraftStage = forwardRef<IntentDraftHandle, IntentDraftProps>(
   sourceCount = 0, onChooseOption, externalConversation, onRetryMessage, onUseReferences, restoredSessionId, referenceSelection, selectedReferences, onToggleReference, onPrepareReferences, onGenerateReferences,
 }, ref) {
   const [liveText, setLiveText] = useState("");
+  const [thinking, setThinking] = useState<IntentThinking | null>(null);
   const [recommendations, setRecommendations] = useState<unknown>(null);
   const [structuredPreview, setStructuredPreview] = useState(false);
   const structuredPreviewRef = useRef(false);
   const [progress, setProgress] = useState(EMPTY_PROGRESS);
   const [phase, setPhase] = useState<DraftPhase>("idle");
   const [previewJob, setPreviewJob] = useState<string | null>(null);
+  const [restoredPreviewSession, setRestoredPreviewSession] = useState<string | null>(null);
   const [options, setOptions] = useState<IntentOption[]>([]);
   const [card, setCard] = useState<ActionCard | null>(null);
   const [title, setTitle] = useState("");
@@ -173,6 +176,9 @@ export const IntentDraftStage = forwardRef<IntentDraftHandle, IntentDraftProps>(
       } else if (latestRun?.status === "failed") {
         setError(latestRun.summary || "生成意图卡失败");
         setPhaseBoth("error");
+      } else if (latestRun?.status === "running") {
+        setRestoredPreviewSession(restoredSessionId);
+        setPhaseBoth("drafting");
       } else if (text) setPhaseBoth("clarifying");
     })().catch(cause => {
       if (!controller.signal.aborted) { setError(cause instanceof Error ? cause.message : "意图卡恢复失败"); setPhaseBoth("error"); }
@@ -181,7 +187,8 @@ export const IntentDraftStage = forwardRef<IntentDraftHandle, IntentDraftProps>(
   }, [restoredSessionId, setPhaseBoth]);
 
   const draft = useCallback(async (input: WorkbenchMessageInput, canonical?: AgentMessageInput) => {
-      lastInputRef.current = input; lastRunId.current = null;
+      lastInputRef.current = input;
+      setRestoredPreviewSession(null);
       const mode = input.intentDraftMode ?? choiceMode.current;
       const sources = novelSourceIds(input.summoned);
       const referenceBookIds = input.summoned.caps.filter(cap => cap.ref.kind === "book-team").map(cap => cap.ref.id);
@@ -197,6 +204,7 @@ export const IntentDraftStage = forwardRef<IntentDraftHandle, IntentDraftProps>(
       const promptRefs = input.summoned.caps.map(cap => cap.ref).filter(isPromptRef).map(ref => ({ kind: ref.kind, id: ref.id }));
       setProgress({ items: [], active: true });
       setLiveText("");
+      setThinking(null);
       setStructuredPreview(false);
       structuredPreviewRef.current = false;
       setPhaseBoth("drafting");
@@ -292,7 +300,8 @@ export const IntentDraftStage = forwardRef<IntentDraftHandle, IntentDraftProps>(
   const sseBookIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!previewJob && phase !== "creating") return;
+    const resumePreview = phase === "drafting" && restoredPreviewSession && restoredPreviewSession === restoredSessionId;
+    if (!previewJob && phase !== "creating" && !resumePreview) return;
     const es = new AgentEventSource((e: AgentEvent) => {
       if (e.type === "agent:job" && previewJob && (e.data as { jobId?: string } | null)?.jobId === previewJob) {
         // The existing job waiter now reads the durable receipt. Release its
@@ -302,6 +311,11 @@ export const IntentDraftStage = forwardRef<IntentDraftHandle, IntentDraftProps>(
       }
       setProgress(previous => reduceAgentProgress(previous, e, sessionRef.current));
       const streamed = e.data as {sessionId?: string;text?: string;structured?: boolean};
+      if (e.type === "intent:thinking" && streamed.sessionId === sessionRef.current) {
+        const chunk = e.data as Record<string, unknown>;
+        if (chunk.runId !== lastRunId.current) setThinking(previous => mergeIntentThinking(previous, chunk));
+        return;
+      }
       if (streamed.sessionId === sessionRef.current && (e.type === "draft:delta" || e.type === "intent:delta") && streamed.text) {
         const changed = structuredPreviewRef.current !== !!streamed.structured;
         structuredPreviewRef.current = !!streamed.structured;
@@ -313,15 +327,21 @@ export const IntentDraftStage = forwardRef<IntentDraftHandle, IntentDraftProps>(
       if (!sessionRef.current || data?.sessionId !== sessionRef.current) return;
       const id = data.bookId;
       if (typeof id === "string" && id) sseBookIdRef.current = id;
-    }, undefined, { pauseWhenHidden: true });
+    }, undefined, { sessionId: sessionRef.current, pauseWhenHidden: true });
     es.connect();
     return () => es.disconnect();
-  }, [phase, previewJob]);
+  }, [phase, previewJob, restoredPreviewSession, restoredSessionId]);
 
   // Editing/removing an expert chip changes the materials, so the next action updates the intent.
   const referenceKey = selectedReferences?.filter(item => item.ref.kind === "book-team").map(item => item.ref.id).sort().join("\n");
+  // Closing the picker starts generation asynchronously. The previous card can
+  // still be visible for a render and must not reopen the selection mid-submit.
+  const checkedReferences = useRef({ card, referenceKey });
   useEffect(() => {
-    if (!referenceSelection && phase === "ready" && fusion && referenceKey !== undefined && card
+    const previous = checkedReferences.current;
+    checkedReferences.current = { card, referenceKey };
+    if ((previous.card !== card || previous.referenceKey !== referenceKey)
+      && !referenceSelection && phase === "ready" && fusion && referenceKey !== undefined && card
       && referenceKey !== [...(card.createBook.referenceBookIds ?? [])].sort().join("\n")) onPrepareReferences?.();
   }, [phase, fusion, referenceSelection, referenceKey, card, onPrepareReferences]);
 
@@ -415,7 +435,7 @@ export const IntentDraftStage = forwardRef<IntentDraftHandle, IntentDraftProps>(
   const busy = phase === "creating";
 
   return (
-    <IntentDraftContent phase={phase} text={liveText} structuredPreview={structuredPreview} progress={progress}
+    <IntentDraftContent phase={phase} text={liveText} thinking={thinking?.parts.map(part => part.text).join("\n")} structuredPreview={structuredPreview} progress={progress}
       modeLabel={requestedMode ? INTENT_MODE_LABELS[requestedMode] : undefined} options={actions}
       optionsLabel={options.length ? "选择一个，继续完善方案" : "也可以先看一版方案"}
       onChooseOption={onChooseOption ? option => {

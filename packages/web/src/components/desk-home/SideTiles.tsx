@@ -1,3 +1,4 @@
+import { Button, buttonClass } from "../ui/Button";
 /** 脑洞轨道两侧的两块：左边狗头军师（创作顾问），右边天王分身。同属天王分身，分别提供快捷提问与原型浏览。 */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
@@ -41,7 +42,7 @@ export function AdvisorTile({ bookTitle, onAsk }: { bookTitle: string | null; on
     </div>
     {skill?.description && <p className="dh-advisor-desc">{skill.description.replace(/^用户(想|需要)/, "擅长")}</p>}
     <div className="dh-topics">{topics.slice(0, 4).map(t => <button type="button" key={t} onClick={e => { ripple(e); ask(t); }}>{t}</button>)}</div>
-    <footer className="dh-foot"><button type="button" className="dh-btn" disabled={!skill} onClick={e => { ripple(e); ask(); }}>问它<ArrowRight size={12} /></button></footer>
+    <footer className="dh-foot"><Button surface="desk" disabled={!skill} onClick={e => { ripple(e); ask(); }}>问它<ArrowRight size={12} /></Button></footer>
   </div>;
 }
 
@@ -60,10 +61,10 @@ export function PersonaTile() {
       <span className="dh-persona-img"><SafeCover src={p.coverUrl ? apiUrl(p.coverUrl) : null} title={p.name} /></span>
       <span className="dh-persona-tx"><b>{p.name}</b><small>{p.role}{p.tags?.length ? ` · ${p.tags.slice(0, 2).join(" · ")}` : ""}</small></span>
     </Link> : <p className="dh-empty">正在读取模板…</p>}
-    <footer className="dh-foot"><span className="dh-dots">{items.slice(0, 6).map((it, k) => <i key={it.id} className={k === i % 6 ? "is-on" : ""} onClick={() => setI(k)} />)}</span><Link to={href} className="dh-btn">挑一个<ArrowRight size={12} /></Link></footer>
+    <footer className="dh-foot"><span className="dh-dots">{items.slice(0, 6).map((it, k) => <i key={it.id} className={k === i % 6 ? "is-on" : ""} onClick={() => setI(k)} />)}</span><Link to={href} className={buttonClass({ surface: "desk" })}>挑一个<ArrowRight size={12} /></Link></footer>
   </div>;
 }
 
 function DogMark() {
-  return <svg className="dh-dog" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="35" r="23" fill="#F6C99A" /><path d="M12 24 20 7l8 14Z" fill="#B7794A" /><path d="M52 24 44 7l-8 14Z" fill="#B7794A" /><circle cx="24" cy="33" r="3.2" fill="#2B2018" /><circle cx="40" cy="33" r="3.2" fill="#2B2018" /><ellipse cx="32" cy="42" rx="5" ry="3.6" fill="#2B2018" /><path d="M26 48q6 5 12 0" stroke="#2B2018" strokeWidth="2" fill="none" strokeLinecap="round" /><path d="M10 19h44l-4-8H14Z" fill="#23201D" /><rect x="28" y="7" width="8" height="5" rx="1" fill="#EE5A1E" /></svg>;
+  return <svg className="dh-dog" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="35" r="23" fill="var(--desk-mascot-fur)" /><path d="M12 24 20 7l8 14Z" fill="var(--desk-mascot-ear)" /><path d="M52 24 44 7l-8 14Z" fill="var(--desk-mascot-ear)" /><circle cx="24" cy="33" r="3.2" fill="var(--desk-mascot-ink)" /><circle cx="40" cy="33" r="3.2" fill="var(--desk-mascot-ink)" /><ellipse cx="32" cy="42" rx="5" ry="3.6" fill="var(--desk-mascot-ink)" /><path d="M26 48q6 5 12 0" stroke="var(--desk-mascot-ink)" strokeWidth="2" fill="none" strokeLinecap="round" /><path d="M10 19h44l-4-8H14Z" fill="var(--desk-mascot-cap)" /><rect x="28" y="7" width="8" height="5" rx="1" fill="var(--desk-mascot-crest)" /></svg>;
 }

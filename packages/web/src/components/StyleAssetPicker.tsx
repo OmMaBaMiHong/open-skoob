@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Feather, Loader2 } from "lucide-react";
-import { fetchBook, fetchStyleAssets, setBookStyleAssets, type StyleAssetItem } from "../lib/api";
+import { fetchWorkbenchAssets, fetchStyleAssets, setBookStyleAssets, type StyleAssetItem } from "../lib/api";
 import { STYLE_ASSETS_CHANGED_EVENT } from "./Composer";
 
 const PENDING_STYLE_KEY = "skoob.pending-style-assets";
@@ -30,8 +30,8 @@ export function StyleAssetPicker({ bookId }: { readonly bookId: string }) {
 
   const reload = useCallback(() => {
     void fetchStyleAssets().then(list => setStyles(list)).catch(() => undefined);
-    void fetchBook(bookId).then(detail => {
-      const ids = (detail.book as { styleAssetIds?: unknown }).styleAssetIds;
+    void fetchWorkbenchAssets(bookId).then(detail => {
+      const ids = detail.styleAssetIds;
       if (Array.isArray(ids)) setSelected(ids.filter((id): id is string => typeof id === "string"));
     }).catch(() => undefined);
   }, [bookId]);

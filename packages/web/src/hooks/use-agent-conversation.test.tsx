@@ -7,12 +7,12 @@ import { emptyGeneralAgentState, receiveGeneralEvent } from "../lib/general-agen
 import { workflowInteraction, type PublicEvent } from "../lib/general-agent-contracts";
 import { executeAgentInteraction, fetchAgentInteraction, openAgentInteraction, openDeconstructionConversation } from "../lib/general-agent-api";
 import {ApiError} from "../lib/api";
-import { writeThinkingChoice } from "../lib/model-choice";
+import { readModelChoice, writeModelChoice, writeThinkingChoice } from "../lib/model-choice";
 
 const fixture = vi.hoisted(() => ({ state: null as ReturnType<typeof emptyGeneralAgentState> | null, refresh: vi.fn(), cancel: vi.fn(), reconnect: vi.fn() }));
 vi.mock("./use-general-agent", () => ({ useGeneralAgent: () => ({ state:fixture.state,connection:"connected",error:null,refresh:fixture.refresh,cancel:fixture.cancel,reconnect:fixture.reconnect }) }));
 vi.mock("../lib/general-agent-api", () => ({ openAgentInteraction:vi.fn(),openDeconstructionConversation:vi.fn(),fetchAgentInteraction:vi.fn(),executeAgentInteraction:vi.fn() }));
-vi.mock("../lib/api", () => ({ fetchRequestModel:async()=>({service:"chosen",id:"chosen-model"}), ApiError:class extends Error {status:number;code?:string;constructor(status:number,message:string,code?:string){super(message);this.status=status;this.code=code;}} }));
+vi.mock("../lib/api", () => ({ fetchRequestModel:async()=>readModelChoice() ?? {service:"chosen",id:"chosen-model"}, ApiError:class extends Error {status:number;code?:string;constructor(status:number,message:string,code?:string){super(message);this.status=status;this.code=code;}} }));
 let current!:ReturnType<typeof useAgentConversation>,host:HTMLDivElement,root:ReturnType<typeof createRoot>;
 const binding={kind:"book" as const,id:"2"};
 const snapshot=()=>workflowInteraction(binding,{workflowId:"book-2",version:7,status:"paused",currentStepId:"source_analysis-3"},"来源分析");
@@ -27,7 +27,7 @@ beforeEach(()=>{
   vi.mocked(openAgentInteraction).mockResolvedValue({sessionId:"persisted"});vi.mocked(fetchAgentInteraction).mockResolvedValue(snapshot());
   host=document.createElement("div");document.body.append(host);root=createRoot(host);
 });
-afterEach(async()=>{await act(async()=>root.unmount());host.remove();writeThinkingChoice(null);vi.unstubAllGlobals();});
+afterEach(async()=>{await act(async()=>root.unmount());host.remove();writeThinkingChoice(null);writeModelChoice(null);vi.unstubAllGlobals();});
 const render=(revision=1)=>act(async()=>root.render(<View revision={revision}/>));
 it.each([true,false])("passes the visible thinking=%s into a workflow recovery command",async thinking=>{
  writeThinkingChoice(thinking);await render();vi.mocked(executeAgentInteraction).mockResolvedValue(snapshot());
@@ -125,7 +125,73 @@ it("preserves a book's model on ordinary resume and carries the explicit model o
  await act(async()=>current.action("retry",undefined,{service:"selected-gateway",model:"new-model"}));
  expect(vi.mocked(executeAgentInteraction).mock.calls[1]?.[0]).toMatchObject({binding:book,kind:"retry",model:{service:"selected-gateway",model:"new-model"},target:{workflowId:"original-loop",stepId:"chapter_write-3",version:5}});
 });
-it("allows a newly selected model after an authoritative rejection but preserves the old choice for an unknown receipt",async()=>{
+const retryBook = { kind: "book" as const, id: "book" };
+function RetryBook({ revision }: { revision: number }) {
+  current = useAgentConversation({ session: { kind: "binding", binding: retryBook }, interactionKey: revision });
+  return <output>{current.error ?? current.interaction?.snapshot.status}</output>;
+}
+const renderRetryBook = (revision: number) => act(async () => root.render(<RetryBook revision={revision} />));
+
+it("reconciles a lost retry response when the same workflow advances", async () => {
+  const workflow = { workflowId: "original-loop", version: 4, currentStepId: "chapter_write-3" };
+  vi.mocked(fetchAgentInteraction).mockResolvedValue(workflowInteraction(retryBook, { ...workflow, status: "failed" }, "第三章"));
+  await renderRetryBook(1);
+  vi.mocked(executeAgentInteraction).mockRejectedValueOnce(new ApiError(503, "服务暂时不可用"));
+  await act(async () => current.action("retry"));
+  expect(host.textContent).toBe("服务暂时不可用");
+  vi.mocked(fetchAgentInteraction).mockResolvedValue(workflowInteraction(retryBook, { ...workflow, version: 5, status: "running" }, "第三章"));
+  await renderRetryBook(2);
+  expect(host.textContent).toBe("running");
+  expect(executeAgentInteraction).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the persisted progress when its snapshot arrives before the retry transport error", async () => {
+  const original = { workflowId: "loop", version: 3, currentStepId: "chapter" };
+  vi.mocked(fetchAgentInteraction).mockResolvedValue(workflowInteraction(retryBook, { ...original, status: "failed" }, "正文"));
+  await renderRetryBook(1);
+  let loseResponse!: (reason: Error) => void;
+  vi.mocked(executeAgentInteraction).mockImplementationOnce(() => new Promise((_, reject) => { loseResponse = reject; }));
+  let pending!: Promise<boolean>;
+  await act(async () => { pending = current.action("retry"); });
+  vi.mocked(fetchAgentInteraction).mockResolvedValue(workflowInteraction(retryBook, { ...original, status: "running", version: 4 }, "正文"));
+  await renderRetryBook(2);
+  await act(async () => { loseResponse(new TypeError("连接中断")); await pending; });
+  expect(current.error).toBeNull();
+  expect(current.interaction?.snapshot.status).toBe("running");
+  expect(executeAgentInteraction).toHaveBeenCalledTimes(1);
+});
+
+it("retains a separate conversation read error when an uncertain book command is superseded", async () => {
+  const target = { workflowId: "loop", version: 1, currentStepId: "chapter" };
+  vi.mocked(fetchAgentInteraction).mockResolvedValue(workflowInteraction(retryBook, { ...target, status: "failed" }, "正文"));
+  await renderRetryBook(1);
+  vi.mocked(executeAgentInteraction).mockRejectedValueOnce(new TypeError("连接中断"));
+  await act(async () => current.action("retry"));
+  fixture.refresh.mockRejectedValueOnce(new ApiError(403, "会话访问被拒绝"));
+  await act(async () => current.refresh());
+  vi.mocked(fetchAgentInteraction).mockResolvedValue(workflowInteraction(retryBook, { ...target, version: 2, status: "running" }, "正文"));
+  await renderRetryBook(2);
+  expect(current.error).toBe("会话访问被拒绝");
+  expect(executeAgentInteraction).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  { http: 409, status: "running", workflowId: "loop", version: 2 },
+  { http: 503, status: "running", workflowId: "another-loop", version: 2 },
+  { http: 503, status: "failed", workflowId: "loop", version: 2 },
+])("keeps the retry error for HTTP $http and a later $status snapshot of $workflowId", async ({ http, status, workflowId, version }) => {
+  const target = { workflowId: "loop", version: 1, currentStepId: "chapter" };
+  vi.mocked(fetchAgentInteraction).mockResolvedValue(workflowInteraction(retryBook, { ...target, status: "failed" }, "正文"));
+  await renderRetryBook(1);
+  vi.mocked(executeAgentInteraction).mockRejectedValueOnce(new ApiError(http, "原请求失败"));
+  await act(async () => current.action("retry"));
+  vi.mocked(fetchAgentInteraction).mockResolvedValue(workflowInteraction(retryBook, { ...target, workflowId, version, status }, "正文"));
+  await renderRetryBook(2);
+  expect(current.error).toBe("原请求失败");
+  expect(executeAgentInteraction).toHaveBeenCalledTimes(1);
+});
+
+it("rechecks an uncertain book retry before submitting the newly selected model",async()=>{
  const book={kind:"book" as const,id:"book"},failed=workflowInteraction(book,{workflowId:"original-loop",version:4,status:"failed",currentStepId:"chapter_write-3"},"第三章");
  vi.mocked(fetchAgentInteraction).mockResolvedValue(failed);
  function Book(){current=useAgentConversation({session:{kind:"binding",binding:book}});return null;}
@@ -138,7 +204,33 @@ it("allows a newly selected model after an authoritative rejection but preserves
  expect(second.model?.model).toBe("B");expect(second.requestId).not.toBe(first.requestId);
  vi.mocked(executeAgentInteraction).mockResolvedValueOnce(failed);
  await act(async()=>current.action("retry",undefined,{service:"chosen",model:"C"}));
- expect(vi.mocked(executeAgentInteraction).mock.calls[2]![0]).toEqual(second);
+ const third=vi.mocked(executeAgentInteraction).mock.calls[2]![0];
+ expect(third.model?.model).toBe("C");expect(third.requestId).not.toBe(second.requestId);
+ vi.mocked(executeAgentInteraction).mockRejectedValueOnce(new TypeError("回执丢失"));
+ await act(async()=>current.action("retry",undefined,{service:"chosen",model:"C"}));
+ const uncertain=vi.mocked(executeAgentInteraction).mock.calls[3]![0];
+ vi.mocked(executeAgentInteraction).mockRejectedValueOnce(new TypeError("回执丢失"));
+ await act(async()=>current.action("retry",undefined,{service:"chosen",model:"C"}));
+ expect(vi.mocked(executeAgentInteraction).mock.calls[4]![0]).toEqual(uncertain);
+ vi.mocked(fetchAgentInteraction).mockResolvedValueOnce({...failed,target:{...failed.target!,version:5}});
+ await act(async()=>current.action("retry",undefined,{service:"chosen",model:"D"}));
+ expect(executeAgentInteraction).toHaveBeenCalledTimes(5);
+});
+it("submits the newly selected window model when retrying a book action with modelSelection='current'",async()=>{
+ const book={kind:"book" as const,id:"book"};
+ const rawFailed=workflowInteraction(book,{workflowId:"original-loop",version:4,status:"failed",currentStepId:"chapter_write-3"},"第三章");
+ const failed={...rawFailed,actions:rawFailed.actions.map(action=>({...action,modelSelection:"current" as const}))};
+ vi.mocked(fetchAgentInteraction).mockResolvedValue(failed);
+ function Book(){current=useAgentConversation({session:{kind:"binding",binding:book}});return null;}
+ await act(async()=>root.render(<Book/>));
+ writeModelChoice({service:"gaotk",serviceLabel:"中转站",id:"gemini-3.8-flash",name:"gemini-3.8-flash"});
+ vi.mocked(executeAgentInteraction).mockRejectedValueOnce(new TypeError("网络结果未知"));
+ await act(async()=>current.action("retry"));
+ expect(vi.mocked(executeAgentInteraction).mock.calls[0]?.[0].model).toEqual({service:"gaotk",model:"gemini-3.8-flash"});
+ writeModelChoice({service:"gaotk",serviceLabel:"中转站",id:"deepseek-v4.1-flash",name:"deepseek-v4.1-flash"});
+ vi.mocked(executeAgentInteraction).mockResolvedValueOnce(failed);
+ await act(async()=>current.action("retry"));
+ expect(vi.mocked(executeAgentInteraction).mock.calls[1]?.[0].model).toEqual({service:"gaotk",model:"deepseek-v4.1-flash"});
 });
 it("uses the current model only when the domain action declares that policy",async()=>{
  vi.mocked(fetchAgentInteraction).mockResolvedValue({...snapshot(),actions:[{kind:"resume",label:"继续生成",modelSelection:"current"}]});

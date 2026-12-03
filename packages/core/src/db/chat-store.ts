@@ -314,6 +314,16 @@ interface SummaryRow extends SessionRow {
   members: Array<{ ref: string; speeches: number }> | null;
 }
 
+/** The stage's simulation feed uses session coordinates and message cursors. */
+export async function listBookRoundSessions(bookId: string, stage: string) {
+  const rows = await queryStrict<Pick<SessionRow, "uid" | "stage" | "chapter" | "run_id" | "created_at" | "next_seq">>(
+    `SELECT uid, stage, chapter, run_id, created_at, next_seq FROM chat_session
+     WHERE book_id=$1 AND kind='round' AND stage=$2 ORDER BY created_at`, [bookId, stage],
+  );
+  return rows.map(row => ({ kind: "round" as const, uid: row.uid, stage: row.stage, chapter: row.chapter,
+    runId: row.run_id, createdAt: iso(row.created_at), lastSeq: Number(row.next_seq ?? 1) - 1 }));
+}
+
 /**
  * 一本书的全部群聊 + 成员 + 最后一句 + 未读。
  *

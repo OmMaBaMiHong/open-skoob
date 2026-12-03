@@ -53,6 +53,7 @@ export interface GatewaySubscription {
   readonly plan: string | null;
   readonly groupId: number | null;
   readonly status: string;
+  readonly startsAt?: string;
   readonly expiresAt: string | null;
 }
 
@@ -235,6 +236,7 @@ export async function listActiveSubscriptions(auth: GatewayAuth): Promise<Readon
     plan: (row.group as { name?: string } | null)?.name ?? null,
     groupId: typeof row.group_id === "number" ? row.group_id : null,
     status: typeof row.status === "string" ? row.status : "active",
+    ...(typeof row.starts_at === "string" && Number.isFinite(Date.parse(row.starts_at)) ? { startsAt: row.starts_at } : {}),
     expiresAt: typeof row.expires_at === "string" ? row.expires_at : null,
   }));
 }

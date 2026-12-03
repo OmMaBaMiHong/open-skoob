@@ -1,3 +1,4 @@
+import { buttonClass } from "../ui/Button";
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { ArrowRight, BookOpenText, PenLine } from "lucide-react";
@@ -56,8 +57,8 @@ export function WritingNow({ book, others, loading = false }: { book: Book | nul
         : previewBookId !== book.id ? <button type="button" className="dh-paper" onClick={() => setPreviewBookId(book.id)}>查看这本书的最新进度与正文</button>
         : <div className="dh-paper">{prose ? <>{prose.slice(Math.max(0, shown - 110), shown)}<span className="dh-cur" /></> : <span className="dh-muted">{book.chaptersWritten ? "正在读取最新一章…" : "还没有正文，从大纲开始。"}</span>}</div>}
       <div className="dh-actions">
-        <Link to={href} className="dh-btn is-primary" onClick={e => ripple(e)}><PenLine size={14} />{short ? "查看短篇" : book.chaptersWritten ? `继续写第 ${book.chaptersWritten + 1} 章` : "继续创作"}</Link>
-        <Link to={detailHref} className="dh-btn"><BookOpenText size={14} />作品详情</Link>
+        <Link to={href} className={buttonClass({ surface: "deskPrimary" })} onClick={e => ripple(e)}><PenLine size={14} />{short ? "查看短篇" : book.chaptersWritten ? `继续写第 ${book.chaptersWritten + 1} 章` : "继续创作"}</Link>
+        <Link to={detailHref} className={buttonClass({ surface: "desk" })}><BookOpenText size={14} />作品详情</Link>
         {others.length > 0 && <Link to={uiShellHref("/library", search)} className="dh-others">还有 {others.length} 本<ArrowRight size={12} /></Link>}
       </div>
     </div>

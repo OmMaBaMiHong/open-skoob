@@ -60,6 +60,36 @@ beforeEach(() => { mocks.stream.mockReset(); mocks.complete.mockReset(); });
 afterEach(() => { setCostRecorder(undefined); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("typed provider output boundaries", () => {
+  it.each(["chat", "responses", "anthropic", "pi"] as const)("persists asynchronous formal-output deltas in stream order on %s", async protocol => {
+    const first = "第一段正文。", second = "第二段正文。";
+    if (protocol === "pi") {
+      const message = piMessage([{ type: "text", text: first + second }]);
+      mocks.stream.mockReturnValue(piStream(message, [
+        { type: "text_delta", delta: first, contentIndex: 0, partial: piMessage([{ type: "text", text: first }]) },
+        { type: "text_delta", delta: second, contentIndex: 0, partial: message },
+      ]));
+    } else vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sse(protocol === "chat" ? [
+      { choices: [{ delta: { content: first } }] },
+      { choices: [{ delta: { content: second }, finish_reason: "stop" }] }, "[DONE]",
+    ] : protocol === "responses" ? [
+      { type: "response.output_text.delta", delta: first },
+      { type: "response.output_text.delta", delta: second },
+      { type: "response.completed", response: { status: "completed" } },
+    ] : [
+      { type: "content_block_delta", delta: { type: "text_delta", text: first } },
+      { type: "content_block_delta", delta: { type: "text_delta", text: second } },
+      { type: "message_stop" },
+    ])));
+    const stored: string[] = [];
+    const response = await chatCompletion(client(true, protocol === "pi" ? undefined : protocol), MODEL.id,
+      [{ role: "user", content: "生成" }], { retry: false, onTextDelta: async text => {
+        if (text === first) await new Promise(resolve => setTimeout(resolve, 10));
+        stored.push(text);
+      } });
+    expect(response.content).toBe(first + second);
+    expect(stored).toEqual([first, second]);
+  });
+
   it.each(["chat", "responses", "anthropic", "pi"] as const)("preserves buffered formal output but rejects a pause during durable flushing on %s", async protocol => {
     if (protocol === "pi") {
       const message = piMessage([{ type: "text", text: ANSWER }]);

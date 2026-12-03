@@ -58,6 +58,23 @@ const command = (kind: AgentInteractionCommand["kind"] = "resume"): AgentInterac
 beforeEach(() => { vi.clearAllMocks();workflow = { workflowId: "book-2", version: 8, status: "paused", currentStepId: "source_analysis-3" }; });
 
 describe("shared business interaction routes", () => {
+  it("returns the committed interaction snapshot when a second state read would fail", async () => {
+    const accepted = workflowInteraction(binding, { ...workflow, version: workflow.version + 1, status: "running" }, "来源分析");
+    const readOnce = vi.fn<typeof read>().mockResolvedValueOnce(workflowInteraction(binding, workflow, "来源分析"))
+      .mockRejectedValue(new Error("state read unavailable"));
+    const executeOnce = vi.fn(async () => accepted);
+    const routes = createGeneralAgentRoutes({
+      store: {} as GeneralAgentStore, attachments: {} as GeneralAttachmentService, notify,
+      identify: async () => ({ userId: "owner" }),
+      interactions: { book: { read: readOnce, execute: executeOnce } },
+    });
+    const response = await routes.request(base + "/actions", { method: "POST", headers, body: JSON.stringify(command()) });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(accepted);
+    expect(executeOnce).toHaveBeenCalledTimes(1);
+    expect(readOnce).toHaveBeenCalledTimes(1);
+  });
+
   it.each([false, true])("passes explicit thinking=%s through the strict command contract and domain ALS", async thinking => {
     let observed: boolean | undefined;
     execute.mockImplementationOnce(async () => { observed = requestThinkingOverride(); });

@@ -1,4 +1,4 @@
-import { notifyModelConfigChanged, readModelChoice, chatRequestParams } from "./model-choice";
+import { notifyModelConfigChanged, readModelChoice, chatRequestParams, modelChoiceParams } from "./model-choice";
 /**
  * API 客户端 —— 对接后端 /api/v1 接口。
  *
@@ -278,6 +278,11 @@ export interface RoomState {
 
 export async function fetchRoomState(bookId: string): Promise<RoomState> {
   return fetchJson(`/books/${encodeURIComponent(bookId)}/room`);
+}
+
+export async function fetchWorkbenchRoom(bookId: string): Promise<RoomState | null> {
+  const state = await fetchJson<RoomState | { enabled: false }>(`/books/${encodeURIComponent(bookId)}/room?view=workbench`);
+  return state.enabled ? state : null;
 }
 
 export async function postRoomProposal(bookId: string, content: string): Promise<void> {
@@ -804,6 +809,7 @@ export type AgentEventType =
   | "theater:speaking-end"
   /** 这本书此刻有谁在看（进场/离场时推）。 */
   | "theater:spectators"
+  | "room:gate"
   /**
    * 仿真跑完一轮、已写进 PG。**只是个信号，不带内容** —— 收到就按 session
    * uid 去增量拉。带内容就等于真相源又多了一份在消息通道里。
@@ -812,6 +818,8 @@ export type AgentEventType =
   | "stream:resync"
   | "agent:job"
   | "creation-loop:activity"
+  | "chapter:thinking"
+  | "intent:thinking"
   | "creation-loop:text"
   | "creation-loop:catalog"
   | "intent:delta"
@@ -819,7 +827,7 @@ export type AgentEventType =
 
 /** 需要显式 addEventListener 的具名事件（SSE 具名事件不走 onmessage）。 */
 export const AGENT_EVENT_TYPES: ReadonlyArray<AgentEventType> = [
-  "craft:active", "intent:delta", "creation-loop:text", "creation-loop:activity", "creation-loop:catalog", "agent:start", "agent:complete", "agent:aborted", "agent:error",
+  "craft:active", "intent:delta", "chapter:thinking", "intent:thinking", "creation-loop:text", "creation-loop:activity", "creation-loop:catalog", "agent:start", "agent:complete", "agent:aborted", "agent:error",
   "session:title", "session:message", "task:snapshot", "chat:round", "stream:resync", "agent:job",
   "draft:start", "draft:delta", "draft:complete", "draft:error",
   "thinking:start", "thinking:delta", "thinking:end", "llm:progress", "log",
@@ -830,11 +838,12 @@ export const AGENT_EVENT_TYPES: ReadonlyArray<AgentEventType> = [
   "write:start", "write:complete", "write:error",
   "audit:start", "audit:complete", "audit:error",
   "revise:start", "revise:complete", "revise:error",
-  "theater:message", "theater:speaking", "theater:delta", "theater:speaking-end",
+  "theater:message", "room:gate", "theater:speaking", "theater:delta", "theater:speaking-end",
   "theater:spectators",
 ];
 
 export interface AgentEvent {
+  readonly sequence?: number;
   readonly type: AgentEventType;
   readonly data: unknown;
 }
@@ -959,11 +968,11 @@ export class AgentEventSource {
         try {
           const id = (e as MessageEvent).lastEventId
           // 无 id 的实时帧也会继承浏览器的 lastEventId；仅持久化事件参与重放去重。
-          const durable = evt === "chat:round" || evt === "creation-loop:advanced"
+          const durable = evt === "chat:round" || evt === "creation-loop:advanced" || (evt === "creation-loop:catalog" && !!this.watchBookId)
           if (durable && id && this.lastEventId !== null && Number(id) <= Number(this.lastEventId)) return
           const data = JSON.parse((e as MessageEvent).data)
           if (evt === "agent:job" && typeof data?.jobId === "string") agentJobWaiters.get(data.jobId)?.()
-          this.onEvent({ type: evt, data })
+          this.onEvent({ type: evt, data, ...(id && (durable || evt === "stream:resync") ? { sequence: Number(id) } : {}) })
           if (id && (durable || evt === "stream:resync")) this.lastEventId = id
         } catch {
           // ignore
@@ -1081,12 +1090,19 @@ export async function fetchBook(bookId: string): Promise<BookDetailResponse> {
   return fetchJson<BookDetailResponse>(`/books/${encodeURIComponent(bookId)}`);
 }
 
+export function fetchWorkbenchAssets(bookId: string): Promise<{
+  styleAssetIds: readonly string[];
+  sourceInheritance?: BookConfig["sourceInheritance"];
+}> {
+  return fetchJson(`/books/${encodeURIComponent(bookId)}?view=workbench-assets`);
+}
+
 /** 重新继承母本（文风/例证/终局卡）：只重写自动生成的文件，作者手写的不动。 */
 export async function regenerateSourceInheritance(bookId: string): Promise<unknown> {
   return fetchJson(`/books/${encodeURIComponent(bookId)}/source-inheritance/regenerate`, { method: "POST", body: "{}" });
 }
 
-export async function fetchChapterCatalog(bookId: string): Promise<{ chapters: ReadonlyArray<ChapterSummary> }> {
+export async function fetchChapterCatalog(bookId: string): Promise<{ chapters: ReadonlyArray<ChapterSummary>; cursor?: number }> {
   return fetchJson(`/books/${encodeURIComponent(bookId)}/chapters`);
 }
 
@@ -1162,8 +1178,13 @@ export async function regenerateLoopStep(params: {
   readonly loopId: string;
   readonly stepId: string;
   readonly feedback?: string;
+  readonly service?: string;
+  readonly model?: string;
   readonly thinking?: boolean;
 }): Promise<WorkflowSnapshot | null> {
+  const explicitModel = params.service && params.model
+    ? { service: params.service, model: params.model }
+    : modelChoiceParams();
   const data = await fetchJson<{ snapshot: WorkflowSnapshot | null }>(
     `/books/${encodeURIComponent(params.bookId)}/creation-loop/regenerate`,
     {
@@ -1171,7 +1192,8 @@ export async function regenerateLoopStep(params: {
       body: JSON.stringify({
         loopId: params.loopId,
         stepId: params.stepId,
-        thinking: params.thinking ?? chatRequestParams().thinking,
+        ...explicitModel,
+        ...(params.thinking === undefined ? {} : { thinking: params.thinking }),
         ...(params.feedback ? { feedback: params.feedback } : {}),
       }),
     },
@@ -1192,7 +1214,7 @@ export async function resumeLoop(
 ): Promise<WorkflowSnapshot | null> {
   const data = await fetchJson<{ snapshot: WorkflowSnapshot | null }>(
     `/books/${encodeURIComponent(bookId)}/creation-loop/resume`,
-    { method: "POST", body: JSON.stringify({ loopId, ...(options ?? {}), thinking: options?.thinking ?? chatRequestParams().thinking }) },
+    { method: "POST", body: JSON.stringify({ loopId, ...(options ?? {}) }) },
   );
   return data.snapshot ?? null;
 }
@@ -1216,8 +1238,39 @@ export async function resumeLoop(
 export async function fetchAutoRun(bookId: string): Promise<boolean> {
   const d = await fetchJson<{ autoRun?: boolean }>(
     `/books/${encodeURIComponent(bookId)}/creation-loop/auto-run`,
-  ).catch(() => ({ autoRun: false }));
-  return d.autoRun === true;
+  ).catch(() => ({ autoRun: true }));
+  return d.autoRun !== false;
+}
+
+export type ChapterCatalogMode = "cycle" | "full";
+
+export async function fetchBookCreationThinking(bookId: string, signal?: AbortSignal): Promise<boolean | null> {
+  const { thinking } = await fetchJson<{ thinking: boolean | null }>(
+    `/books/${encodeURIComponent(bookId)}/creation-loop/thinking`, { cache: "no-store", signal },
+  );
+  return thinking;
+}
+
+export async function saveBookCreationThinking(bookId: string, thinking: boolean): Promise<boolean> {
+  const saved = await fetchJson<{ thinking: boolean }>(`/books/${encodeURIComponent(bookId)}/creation-loop/thinking`, {
+    method: "PUT", body: JSON.stringify({ thinking }),
+  });
+  return saved.thinking;
+}
+
+export async function fetchChapterCatalogMode(bookId: string, signal?: AbortSignal): Promise<ChapterCatalogMode> {
+  const data = await fetchJson<{ mode: ChapterCatalogMode }>(
+    `/books/${encodeURIComponent(bookId)}/creation-loop/catalog-mode`, { cache: "no-store", signal },
+  );
+  return data.mode;
+}
+
+export async function saveChapterCatalogMode(bookId: string, mode: ChapterCatalogMode): Promise<ChapterCatalogMode> {
+  const data = await fetchJson<{ mode: ChapterCatalogMode }>(
+    `/books/${encodeURIComponent(bookId)}/creation-loop/catalog-mode`,
+    { method: "PUT", body: JSON.stringify({ mode }) },
+  );
+  return data.mode;
 }
 
 export async function setAutoRun(params: {
@@ -1926,6 +1979,8 @@ export async function importGatewayKey(keyId: string): Promise<void> {
     method: "POST",
     body: JSON.stringify({ keyId, serviceKey: "gaotk" }),
   });
+  invalidateServiceModels("gaotk");
+  notifyModelConfigChanged(false, "gaotk");
 }
 
 /** 某服务商的 key 状态。**没有明文**——后端不提供把 key 读回来的接口。 */
@@ -1959,10 +2014,12 @@ export async function saveServiceSecret(service: string, apiKey: string): Promis
   });
   const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
   if (!res.ok || json.ok === false) throw new Error(json.error || `保存失败 ${res.status}`);
+  invalidateServiceModels(service);
 }
 
 export interface ServiceTestResult {
   readonly ok: boolean;
+  readonly catalogSynced?: boolean;
   readonly error?: string;
   readonly modelCount?: number;
   readonly models?: ReadonlyArray<ModelInfo>;
@@ -2007,10 +2064,21 @@ export interface ModelInfo {
   readonly contextWindow?: number;
 }
 
+export function invalidateImageModels(): void {
+  const path = "/services/image-models";
+  invalidateApiCacheKey(cacheScopeFor(path), path, true);
+}
+
+export function invalidateServiceModels(service: string): void {
+  const path = `/services/${encodeURIComponent(service)}/models`;
+  invalidateApiCacheKey(cacheScopeFor(path), path, true);
+  invalidateImageModels();
+}
+
 /**
  * 列某服务可用模型。目录在前端永久缓存（2026-10-07 老板定案：更新只走显式
  * 动作——登录/设置页刷新/保存/全局默认），refresh=true 穿透前后端缓存强制
- * 重探，拿到新目录后失效常驻键，让其他页面下次读取时冷拉到新数据。
+ * 重探，拿到新目录后失效该服务的常驻键及其 Key 查询变体。
  */
 export async function fetchServiceModels(
   service: string,
@@ -2022,13 +2090,15 @@ export async function fetchServiceModels(
   if (gatewayKeyId !== undefined) query.set("gatewayKeyId", gatewayKeyId);
   const encoded = encodeURIComponent(service);
   const path = `/services/${encoded}/models${query.size ? `?${query}` : ""}`;
+  const scope = cacheScopeFor(path);
   const data = await fetchJson<{ models: ReadonlyArray<ModelInfo> }>(path);
-  if (refresh) invalidateApiCacheKey(cacheScopeFor(`/services/${encoded}/models`), `/services/${encoded}/models`);
+  if (refresh && scope === cacheScopeFor(path)) invalidateServiceModels(service);
   return data.models;
 }
 
 export async function deleteService(service: string): Promise<void> {
   await fetchJson(`/services/${encodeURIComponent(service)}`, { method: "DELETE" });
+  invalidateServiceModels(service);
   notifyModelConfigChanged();
 }
 
@@ -2136,9 +2206,18 @@ export interface ModelGroup {
   readonly label: string;
   readonly models: ReadonlyArray<ModelInfo>;
 }
-export async function fetchAllModelGroups(): Promise<ReadonlyArray<ModelGroup>> {
-  const d = await fetchJson<{ groups: ReadonlyArray<ModelGroup> }>("/services/models");
+export async function fetchAllModelGroups(refresh = false): Promise<ReadonlyArray<ModelGroup>> {
+  const d = await fetchJson<{ groups: ReadonlyArray<ModelGroup> }>(refresh ? "/services/models?refresh=1" : "/services/models");
   return d.groups;
+}
+
+export async function fetchImageModelGroups(refresh = false, onErrors?: (errors: Record<string, string>) => void): Promise<ReadonlyArray<ModelGroup>> {
+  const path = refresh ? "/services/image-models?refresh=1" : "/services/image-models";
+  const scope = cacheScopeFor("/services/image-models");
+  const d = await fetchJson<{ groups: ReadonlyArray<ModelGroup>; errors?: Record<string, string> }>(path);
+  onErrors?.(d.errors ?? {});
+  if (refresh && scope === cacheScopeFor("/services/image-models")) invalidateImageModels();
+  return d.groups ?? [];
 }
 
 export async function fetchModelOverrides(): Promise<Readonly<Record<string, ModelOverrideValue>>> {
@@ -2153,6 +2232,7 @@ export async function saveModelOverrides(
     method: "PUT",
     body: JSON.stringify({ overrides }),
   });
+  notifyModelConfigChanged(false);
 }
 
 /** 用户默认模型（独立端点，与 /services/config 共用数据库用户配置）。 */
@@ -2771,7 +2851,7 @@ export interface GraphAgent {
   readonly agentType: string;
   /** 剧情权重 10-100。 */
   readonly plotWeight: number;
-  /** 流派标签（气运之子、宿敌、门派掌门…）。 */
+  /** 智能体标签，包括人物的身份、性格、行事风格和原型。 */
   readonly flowTags: ReadonlyArray<string>;
   readonly persona: string;
   readonly bio: string;
@@ -4125,6 +4205,12 @@ export async function fetchChatSessions(bookId: string, userId = ""): Promise<Re
   return d.sessions ?? [];
 }
 
+export type RoundSessionSummary = Pick<ChatSessionDto, "uid" | "kind" | "stage" | "createdAt" | "chapter" | "runId" | "lastSeq">;
+
+export function fetchRoundSessionsWithCursor(bookId: string, stage: string): Promise<{ sessions: readonly RoundSessionSummary[]; cursor?: number }> {
+  return fetchJson(`/books/${encodeURIComponent(bookId)}/theater/sessions?cursor=1&roundStage=${encodeURIComponent(stage)}`);
+}
+
 /** `afterSeq` 用于增量拉：直播只取新的那几条。 */
 export async function fetchChatMessages(
   bookId: string,
@@ -4316,6 +4402,12 @@ export async function adoptLegacyBook(bookId: string, model?: { service: string;
 export async function cancelQueuedAgentJob(jobId: string): Promise<boolean> {
   const result = await fetchJson<{ cancelled: boolean }>(`/agent/jobs/${encodeURIComponent(jobId)}/cancel`, { method: "POST" });
   return result.cancelled;
+}
+
+export function fetchStepPreviewText(bookId: string, stepId: string) {
+  return fetchJson<{preview: import("./creation-preview").CreationPreview | null}>(
+    `/books/${encodeURIComponent(bookId)}/creation-preview?stepId=${encodeURIComponent(stepId)}&textOnly=1`,
+  );
 }
 
 export function fetchCreationPreview(bookId: string, stepId?: string): Promise<{activity: import("./creation-activity").CreationActivity | null; preview: import("./creation-preview").CreationPreview | null; outline: import("./creation-preview").OutlinePreview | null}> {

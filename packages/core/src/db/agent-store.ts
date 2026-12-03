@@ -109,8 +109,10 @@ export interface AgentListFilter {
   readonly kind?: AgentKind;
   readonly agentType?: string;
   readonly status?: AgentStatus;
-  /** 名字/简介模糊搜。 */
+  /** 名字、档案或标签的搜索词。 */
   readonly q?: string;
+  /** 目录将同一个搜索词解析为剧情身份后，额外匹配的类型。 */
+  readonly qAgentTypes?: ReadonlyArray<string>;
   readonly limit?: number;
   readonly offset?: number;
 }
@@ -439,7 +441,14 @@ function agentListWhere(filter: AgentListFilter) {
   if (filter.agentType) add("a.agent_type = ?", filter.agentType);
   if (filter.status) add("a.status = ?", filter.status);
   if (filter.q?.trim()) {
-    add("(a.name ILIKE ? OR a.bio ILIKE ? OR a.persona ILIKE ? OR a.origin ILIKE ?)", `%${filter.q.trim()}%`, `%${filter.q.trim()}%`, `%${filter.q.trim()}%`, `%${filter.q.trim()}%`);
+    const query = `%${filter.q.trim()}%`;
+    const textMatch = "a.name ILIKE ? OR a.bio ILIKE ? OR a.persona ILIKE ? OR a.origin ILIKE ? OR array_to_string(a.flow_tags, ' ') ILIKE ?";
+    const terms = [query, query, query, query, query];
+    if (filter.qAgentTypes?.length) {
+      add(`(${textMatch} OR a.agent_type = ANY(?::text[]))`, ...terms, filter.qAgentTypes);
+    } else {
+      add(`(${textMatch})`, ...terms);
+    }
   }
   if (filter.bookId) {
     add("EXISTS (SELECT 1 FROM agent_book ab WHERE ab.agent_id = a.id AND ab.book_id = ?)", filter.bookId);
@@ -479,13 +488,19 @@ export async function listBookCast(
   bookId: string,
   role?: AgentBookRole,
   card = false,
-  page?: { readonly limit: number; readonly offset: number; readonly q?: string; readonly kind?: string },
+  page?: Pick<AgentListFilter, "q" | "qAgentTypes" | "kind"> & { readonly limit: number; readonly offset: number },
 ): Promise<ReadonlyArray<AgentRecord>> {
   const params: unknown[] = role ? [bookId, role] : [bookId];
   const filters: string[] = [];
   if (page?.q?.trim()) {
     params.push(`%${page.q.trim()}%`);
-    filters.push(`AND (a.name ILIKE $${params.length} OR a.bio ILIKE $${params.length} OR a.persona ILIKE $${params.length})`);
+    const term = `$${params.length}`;
+    let match = `a.name ILIKE ${term} OR a.bio ILIKE ${term} OR a.persona ILIKE ${term} OR array_to_string(a.flow_tags, ' ') ILIKE ${term}`;
+    if (page.qAgentTypes?.length) {
+      params.push(page.qAgentTypes);
+      match += ` OR a.agent_type = ANY($${params.length}::text[])`;
+    }
+    filters.push(`AND (${match})`);
   }
   if (page?.kind) { params.push(normalizeAgentKind(page.kind)); filters.push(`AND a.kind=$${params.length}`); }
   const rows = await queryStrict<AgentRow>(

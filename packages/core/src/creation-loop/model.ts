@@ -41,6 +41,7 @@ export interface CreationLoopStartInput {
     readonly id: string;
     readonly output: Readonly<Record<string, unknown>>;
     readonly sourceFiles: ReadonlyArray<string>;
+    readonly chapterOutline?: { readonly memo: string; readonly path: string };
     readonly requiresReview?: boolean;
   }>;
   readonly continuationContext?: string;
@@ -109,6 +110,13 @@ export const CREATION_LOOP_STEP_TYPES: ReadonlyArray<CreationLoopStepType> = [
   "chapter_write",
 ];
 
+const ADOPTED_CHAPTER_OUTLINES_ID = "adopted-chapter-outlines";
+
+export function chapterWriterStep(input: Readonly<Record<string, unknown>>, chapter: number, planId: string, requiresReview: boolean): WorkflowStepPlan {
+  return { id: `chapter_write-${chapter}`, type: "chapter_write", version: 1,
+    input: { ...input, chapterNumber: chapter, chapterPlanStepId: planId }, requiresReview };
+}
+
 export function buildCreationLoopPlan(input: CreationLoopStartInput): WorkflowPlan {
   if (!Number.isInteger(input.targetChapters) || input.targetChapters <= 0) {
     throw new Error("Creation Loop targetChapters must be a positive integer.");
@@ -172,10 +180,20 @@ export function buildCreationLoopPlan(input: CreationLoopStartInput): WorkflowPl
   // 卷与循环(chapter_plan)是循环卷级一次规划,只出现一次;
   // 正文(chapter_write)只预生成第 1 章,后续章由 chapter_write 完成后的
   // continuation 动态追加(插到 anchor 前),避免 500 章 × 2 个 step 刷屏。
-  for (const step of earlierChapters) {
-    steps.push({ id: step.id, type: "chapter_write", version: 1,
-      input: { ...sharedInput, chapterNumber: Number(step.id.split("-")[1]), restoredStep: step },
-      requiresReview: step.requiresReview === true });
+  if (earlierChapters.length) {
+    const outlines = earlierChapters.map((chapter, i) => ({
+      chapter_num: i + 1, title: chapter.output.title, ...(chapter.chapterOutline ? { memo: chapter.chapterOutline.memo } : {}),
+    }));
+    const importedPlan = { id: ADOPTED_CHAPTER_OUTLINES_ID,
+      output: { chapters: outlines, active_chapter: outlines[0] },
+      sourceFiles: earlierChapters.flatMap(chapter => chapter.chapterOutline ? [chapter.chapterOutline.path] : chapter.sourceFiles),
+    };
+    steps.push({ id: importedPlan.id, type: "chapter_plan", version: 1,
+      input: { ...sharedInput, chapterNumber: 1, restoredStep: importedPlan }, requiresReview: false });
+    for (const { chapterOutline: _outline, ...step } of earlierChapters) {
+      steps.push(chapterWriterStep({ ...sharedInput, restoredStep: step }, Number(step.id.split("-")[1]),
+        importedPlan.id, step.requiresReview === true));
+    }
   }
   if (nextChapter <= input.targetChapters) steps.push({
     id: `chapter_plan-${nextChapter}`,
@@ -184,13 +202,9 @@ export function buildCreationLoopPlan(input: CreationLoopStartInput): WorkflowPl
     input: { ...sharedInput, chapterNumber: nextChapter, ...(input.continuationContext ? { continuationContext: input.continuationContext } : {}) },
     requiresReview,
   });
-  if (nextChapter <= input.targetChapters) steps.push({
-    id: `chapter_write-${nextChapter}`,
-    type: "chapter_write",
-    version: 1,
-    input: { ...sharedInput, chapterNumber: nextChapter },
-    requiresReview,
-  });
+  if (nextChapter <= input.targetChapters) steps.push(
+    chapterWriterStep(sharedInput, nextChapter, `chapter_plan-${nextChapter}`, requiresReview),
+  );
   // 章节追加锚点:terminal 步骤,每章写完的 continuation 把下一章插到它之前。
   steps.push({
     id: "anchor",

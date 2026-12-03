@@ -6,7 +6,7 @@ import { LibraryPage } from "./LibraryPage";
 
 const fixture = vi.hoisted(() => ({
   rows: [] as Record<string, unknown>[], cloudBooks: [] as Record<string, unknown>[],
-  remove: vi.fn(), records: vi.fn(), publication: vi.fn(),
+  download: vi.fn(), remove: vi.fn(), records: vi.fn(), publication: vi.fn(),
 }));
 vi.mock("../lib/api", async original => ({
   ...await original<object>(), fetchBookDirectory: async (source: string) => source === "cloud"
@@ -15,6 +15,7 @@ vi.mock("../lib/api", async original => ({
   fetchJson: (...args: unknown[]) => fixture.records(...args),
   fetchLibraryWorkPublication: (...args: unknown[]) => fixture.publication(...args),
 }));
+vi.mock("../lib/download", () => ({ downloadLibraryFile: (...args: unknown[]) => fixture.download(...args) }));
 vi.mock("../i18n", () => ({ useI18n: () => ({ t: (key: string) => key }) }));
 vi.mock("../components/BookShareDialog", () => ({ BookShareDialog: () => null }));
 vi.mock("../components/CoCreateDialog", () => ({ CoCreateDialog: () => null }));
@@ -22,6 +23,7 @@ let host: HTMLDivElement, root: Root;
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
+  fixture.download.mockReset().mockResolvedValue(undefined);
   fixture.rows = [{ id: "own", title: "我的测试作品", status: "paused", role: "owner" }, { id: "other", title: "保留作品", status: "paused", role: "spectator" }];
   fixture.cloudBooks = [];
   fixture.remove.mockReset(); fixture.remove.mockResolvedValue({ pending: false });
@@ -39,6 +41,20 @@ async function open() { await click("我的测试作品更多操作"); await cli
 it("separates long and short works",async()=>{
  fixture.rows.push({id:"8",kind:"short",title:"短篇成品",status:"succeeded",targetChapters:3});
  await render("/library?kind=short");expect(host.textContent).toContain("短篇成品");expect(host.textContent).not.toContain("我的测试作品");
+});
+it.each([
+  { kind: "long", format: "Markdown", route: "/books/", extension: "md" },
+  { kind: "short", format: "EPUB", route: "/shorts/", extension: "epub" },
+])("downloads the selected format from the local $kind work menu", async ({ kind, format, route, extension }) => {
+  fixture.rows = [{ id: "71", kind, title: "春风", chaptersWritten: 2, status: "succeeded", role: "owner" }];
+  await render(`/library?kind=${kind}`);
+  await click("春风更多操作");
+  await click("下载");
+  const dialog = document.querySelector<HTMLDialogElement>('dialog[aria-label="下载《春风》"]');
+  expect(dialog?.open).toBe(true);
+  await click(format);
+  expect(fixture.download).toHaveBeenCalledWith(expect.stringContaining(`${route}71/export?format=${extension}`), `春风.${extension}`);
+  expect(document.querySelector('dialog[aria-label="下载《春风》"]')).toBeNull();
 });
 it("mixes novels, short stories and deconstructions into one grid by update time", async () => {
   fixture.rows[0].updatedAt = "2026-11-21T06:00:00Z";

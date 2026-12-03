@@ -11,6 +11,7 @@
  * 调研依据：docs/research/2026-10-06-client-cloud-sync-research.md（出站 only、单写者、事件轻产出重）。
  */
 import { readPreference, requirePool, type BookExecutionTransfer } from "@skoob/core/db";
+import type { BookPersistence } from "@skoob/core";
 import { isLocalRuntime } from "./local-runtime.js";
 import { cloudOrigin } from "./local-cloud-proxy.js";
 
@@ -82,12 +83,14 @@ function buildStepSummary(snapshot: NonNullable<LoopSnapshotPayload["snapshot"]>
   return `已完成 ${done.length} 步（${doneText || "尚无"}）${currentText}`;
 }
 
-/** 取 snapshot 里新确认、且本次会话还没上行过的章节（指纹去重；重传也只是幂等覆盖）。 */
-function collectConfirmedChapters(
+/** 取 snapshot 里新确认、且本次会话还没上行过的章节（指纹去重；已瘦身的确认步按需从章节真相源取正文）。 */
+async function collectConfirmedChapters(
+  bookId: string,
   snapshot: NonNullable<LoopSnapshotPayload["snapshot"]>,
   syncedKeys: Set<string>,
-): ReadonlyArray<ClientSyncChapter> {
+): Promise<ReadonlyArray<ClientSyncChapter>> {
   const chapters: ClientSyncChapter[] = [];
+  let chapterIndex: Promise<Awaited<ReturnType<BookPersistence["listChapters"]>>> | undefined;
   for (const step of snapshot.steps ?? []) {
     if (step.type !== "chapter_write" || step.status !== "confirmed") continue;
     const match = /^chapter_write-(\d+)$/.exec(step.id);
@@ -95,15 +98,35 @@ function collectConfirmedChapters(
     const key = `${step.id}:${step.attempt}`;
     if (syncedKeys.has(key)) continue;
     const output = step.output ?? {};
-    const content = typeof output.content === "string" && output.content.trim() ? output.content : "";
-    if (!content) continue;
+    const chapterNo = Number(match[1]);
+    let content = typeof output.content === "string" && output.content.trim() ? output.content : "";
+    let fallbackTitle: string | undefined;
+    let fallbackWords: number | undefined;
+    if (!content) {
+      try {
+        const { getBookPersistence } = await import("@skoob/core");
+        const persistence = getBookPersistence();
+        const list = await (chapterIndex ??= persistence.listChapters(bookId));
+        const found = list.find((ch) => ch.meta.number === chapterNo && ch.objectPath);
+        if (found?.objectPath) {
+          content = (await persistence.readFile(bookId, found.objectPath)) ?? "";
+          fallbackTitle = found.meta.title;
+          fallbackWords = found.meta.wordCount;
+        }
+      } catch {
+        // 未挂载 persistence 时跳过本轮补读
+      }
+    }
+    if (!content.trim()) continue;
     syncedKeys.add(key);
-    const title = typeof output.title === "string" && output.title.trim() ? output.title.trim() : `第${match[1]}章`;
+    const title = typeof output.title === "string" && output.title.trim()
+      ? output.title.trim()
+      : fallbackTitle?.trim() || `第${match[1]}章`;
     chapters.push({
-      chapterNo: Number(match[1]),
+      chapterNo,
       title,
       content,
-      words: typeof output.wordCount === "number" ? output.wordCount : content.length,
+      words: typeof output.wordCount === "number" ? output.wordCount : fallbackWords ?? content.length,
     });
   }
   return chapters;
@@ -132,24 +155,25 @@ const lastStepSignature = new Map<string, string>();
 let linkWorkspace: ((localBookId:string,cloudBookId:string,userId:string,token:string)=>Promise<void>) | undefined;
 export function setClientWorkspaceLinker(linker:typeof linkWorkspace):void {linkWorkspace=linker;}
 const uploads = new Map<string,Promise<void>>();
-export function reportLoopEventToCloud(payload: LoopSnapshotPayload): Promise<void> {
+type ReadSyncDirectory = (loopId: string) => Promise<LoopSnapshotPayload["snapshot"]>;
+export function reportLoopEventToCloud(payload: LoopSnapshotPayload, readDirectory?: ReadSyncDirectory): Promise<void> {
   const key=payload.loopId ?? payload.bookId ?? "";
-  const pending=(uploads.get(key) ?? Promise.resolve()).then(()=>uploadLoopEvent(payload));
+  const pending=(uploads.get(key) ?? Promise.resolve()).then(()=>uploadLoopEvent(payload, readDirectory));
   uploads.set(key,pending);
   void pending.finally(()=>{if(uploads.get(key)===pending)uploads.delete(key);}).catch(()=>undefined);
   return pending;
 }
-async function uploadLoopEvent(payload: LoopSnapshotPayload): Promise<void> {
+async function uploadLoopEvent(payload: LoopSnapshotPayload, readDirectory?: ReadSyncDirectory): Promise<void> {
   try {
     if (!isLocalRuntime()) return;
     const bookId = payload.bookId;
-    const snapshot = payload.snapshot;
-    if (!bookId || !snapshot?.steps?.length) return;
+    let snapshot = payload.snapshot;
+    if (!bookId || !snapshot || (!readDirectory && !snapshot.steps?.length)) return;
 
-    const signature = `${snapshot.version ?? ""}:` + snapshot.steps.map(step => `${step.id}:${step.status}:${step.attempt}`).join("|");
     const syncKey = payload.loopId ?? bookId;
-    if (lastStepSignature.get(syncKey) === signature) return;
-
+    const signatureOf = (state: NonNullable<typeof snapshot>) => state.version !== undefined ? String(state.version)
+      : (state.steps ?? []).map(step => `${step.id}:${step.status}:${step.attempt}`).join("|");
+    if (lastStepSignature.get(syncKey) === signatureOf(snapshot)) return;
     const { ownerId, title, transfer } = await resolveOwnerAndTitle(bookId);
     if (!ownerId) return;
     if (!(await isCloudSyncEnabled(ownerId))) return;
@@ -157,8 +181,12 @@ async function uploadLoopEvent(payload: LoopSnapshotPayload): Promise<void> {
     const uploadToken = pref.uploadToken ?? "";
     if (!uploadToken) return;
 
+    if (readDirectory && payload.loopId) snapshot = await readDirectory(payload.loopId);
+    if (!snapshot?.steps?.length) return;
+    const signature = signatureOf(snapshot);
+    if (lastStepSignature.get(syncKey) === signature) return;
     const chapterSet = new Set(syncedChapterKeys.get(syncKey));
-    const chapters = transfer?.direction === "incoming" ? [] : collectConfirmedChapters(snapshot, chapterSet);
+    const chapters = transfer?.direction === "incoming" ? [] : await collectConfirmedChapters(bookId, snapshot, chapterSet);
     const lastStep = [...snapshot.steps].reverse().find(step => step.status === "confirmed" || step.status === "awaiting_review");
 
     if(transfer?.direction!=="incoming")await requirePool().query("UPDATE book SET cloud_sync_pending=$2::jsonb WHERE slug=$1",[bookId,JSON.stringify({loopId:payload.loopId,version:snapshot.version??null})]);

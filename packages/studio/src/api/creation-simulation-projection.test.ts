@@ -33,7 +33,7 @@ it("saves the confirmed actor and target UIDs to the book from configuration", a
   await callbacks.graphRecorder({ graphId: "foreign-book", agentName: "同名", agentUid: "a", targets: ["目标"], actionType: "speak", content: "正文", round: 2 });
   expect(graph.recordAgentActivity).toHaveBeenCalledWith(expect.objectContaining({ graphId: "own-book", agentUid: "a", targetUids: ["b"] }));
   expect(graph.enhanceAgentProfile).toHaveBeenCalledWith("own-book", expect.objectContaining({ uid: "a" }));
-  expect(graph.appendAgentMemory).toHaveBeenCalledWith("own-book", expect.objectContaining({ uid: "a" }));
+  expect(graph.appendAgentMemory).not.toHaveBeenCalled();
 });
 
 it("stops all later graph and memory writes when pause arrives during the first write", async () => {

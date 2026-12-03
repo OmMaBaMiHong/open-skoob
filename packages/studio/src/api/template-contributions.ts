@@ -7,8 +7,9 @@ import { ApiError } from "./errors.js";
 import { DECONSTRUCTION_OWNER_SQL } from "./deconstruction-access.js";
 import { templateCloudOrigin } from "./cloud-templates.js";
 import { ContributionBundleSchema, CONTRIBUTION_FIELDS, CONTRIBUTION_RELATIONS, contributionFields, contributionProperties, type ContributionBundle } from "./template-contribution-bundle.js";
-import { exportContributionReference, publishContributionReference } from "./template-contribution-reference.js";
+import { CLOUD_MOTHER_LOCAL_PREFIX, exportContributionReference, publishContributionReference } from "./template-contribution-reference.js";
 import { z } from "zod";
+import { assertGraphAccessForUser, graphAccessGate } from "./resource-access.js";
 export interface ContributionGraph {
   executeRead<T>(cypher: string, params?: Record<string, unknown>): Promise<T[]>;
   executeWrite(cypher: string, params?: Record<string, unknown>): Promise<unknown>;
@@ -35,6 +36,50 @@ export async function contributionGraphId(slug: string): Promise<string> {
   if (!slug.startsWith("contributed-")) return slug;
   const [row] = await queryStrict<{ graph_id: string }>("SELECT graph_id FROM book_catalog WHERE slug=$1 AND template_only", [slug]);
   return row?.graph_id ?? slug;
+}
+
+type TemplateBook = { title: string; author: string | null; short_description: string; tags: string[]; graph_id: string; template_only: boolean };
+
+/** Downloads are private to the account and pinned to the edition selected at installation. */
+export function createCloudMotherInstaller(options: { graph: () => Promise<ContributionGraph>; root: string }) {
+  const lookup=async (owner:string,origin:string,slug:string)=>{
+    const [row]=await queryStrict<{local_slug:string;local_skill_id:string}>(`SELECT local_slug,local_skill_id
+      FROM cloud_mother_install WHERE owner_user_id=$1 AND cloud_origin=$2 AND cloud_slug=$3`,[owner,origin,slug]);
+    return row ? { slug:row.local_slug,skillId:row.local_skill_id } : null;
+  };
+  return {
+    lookup,
+    async install(owner:string,origin:string,slug:string,raw:unknown) {
+      const bundle=ContributionBundleSchema.parse(raw);
+      const {reference}=bundle;
+      if(bundle.sourceId!==slug || !reference) throw new ApiError(409,"INVALID_TEMPLATE_BUNDLE","下载包与所选母本或发布版本不一致。");
+      const installed=await lookup(owner,origin,slug);
+      if(installed) return installed;
+      const localSlug=`${CLOUD_MOTHER_LOCAL_PREFIX}${digest(JSON.stringify([owner,origin,slug,reference.skill.id,reference.skill.indexRevision])).slice(0,36)}`;
+      const graph=await options.graph(),pool=getPool();
+      if(!pool) throw new ApiError(503,"STORAGE_UNAVAILABLE","本地母本库暂不可用。");
+      const localSkillId=await publishContributionReference({root:options.root,owner,slug:localSlug,graphId:localSlug,title:bundle.book.title,reference});
+      const client=await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[JSON.stringify([owner,origin,slug])]);
+        const [prior]=(await client.query<{local_slug:string;local_skill_id:string}>(`SELECT local_slug,local_skill_id
+          FROM cloud_mother_install WHERE owner_user_id=$1 AND cloud_origin=$2 AND cloud_slug=$3`,[owner,origin,slug])).rows;
+        if(prior) {
+          await client.query("COMMIT");
+          return {slug:prior.local_slug,skillId:prior.local_skill_id};
+        }
+        await importGraph(graph,bundle,localSlug);
+        await client.query(`INSERT INTO cloud_mother_install(owner_user_id,cloud_origin,cloud_slug,cloud_skill_id,index_revision,local_slug,local_skill_id)
+          VALUES($1,$2,$3,$4,$5,$6,$7)`,[owner,origin,slug,reference.skill.id,reference.skill.indexRevision,localSlug,localSkillId]);
+        await client.query("COMMIT");
+        return {slug:localSlug,skillId:localSkillId};
+      } catch(error) {
+        await client.query("ROLLBACK").catch(()=>undefined);
+        throw error;
+      } finally { client.release(); }
+    },
+  };
 }
 
 export function createTemplateContributionRoutes(options: { graph: () => Promise<ContributionGraph>; root: string }) {
@@ -106,8 +151,7 @@ export function createTemplateContributionRoutes(options: { graph: () => Promise
   });
 
   async function exportBundle(slug: string, owner: string): Promise<ContributionBundle | null> {
-    type Book = { title: string; author: string | null; short_description: string; tags: string[]; graph_id: string; template_only: boolean };
-    const [deconstructed] = await queryStrict<Book>(
+    const [deconstructed] = await queryStrict<TemplateBook>(
       `SELECT bc.* FROM book_catalog bc WHERE bc.slug=$2 AND (${deconstructionCompletedSql("bc")}) AND (${DECONSTRUCTION_OWNER_SQL})`, [owner, slug]);
     const written = deconstructed ? undefined : (await queryStrict<{ title: string }>(
       "SELECT title FROM book WHERE slug=$1 AND owner_user_id=$2 AND status='completed'", [slug, owner],
@@ -116,26 +160,62 @@ export function createTemplateContributionRoutes(options: { graph: () => Promise
     const book = deconstructed ?? (writtenLocator && written ? {
       title: written.title, author: null, short_description: "", tags: [], graph_id: writtenLocator.graphId, template_only: false,
     } : undefined);
-    if (!book) return null;
+    return book ? exportGraphBundle(slug, book, written ? "book" : "source") : null;
+  }
+
+  async function exportGraphBundle(slug: string, book: TemplateBook, kind: "book" | "source", referenceSourceId = digest(JSON.stringify([options.root, slug]))) {
     const graph = await options.graph();
     const graphId = book.graph_id || slug;
-    const reference = await exportContributionReference(slug, graphId, written ? "book" : "source", book.template_only);
+    const reference = await exportContributionReference(slug, graphId, kind, book.template_only);
     const rows = await graph.executeRead<{ key: string; labels: string[]; properties: Record<string, unknown> }>(
-      "MATCH (n {graph_id:$graphId}) RETURN elementId(n) AS key,labels(n) AS labels,properties(n) AS properties ORDER BY elementId(n)", { graphId });
+      `MATCH (root:Graph {graph_id:$graphId})
+       OPTIONAL MATCH (root)-[:HAS_ENTITY|HAS_CHAPTER|HAS_VOLUME|HAS_ARC|HAS_CYCLE|HAS_OUTLINE|HAS_FORESHADOW|HAS_GOLDEN_THREE|HAS_TYPE|HAS_RELTYPE|HAS_WRITING_OBSERVATION]->(asset {graph_id:$graphId})
+       WITH root,collect(DISTINCT asset) AS assets
+       UNWIND [root]+assets AS n
+       RETURN elementId(n) AS key,labels(n) AS labels,properties(n) AS properties ORDER BY key`, { graphId });
     const nodes = rows.flatMap(row => {
       const label = row.labels.find(l => Object.hasOwn(CONTRIBUTION_FIELDS, l)) as keyof typeof CONTRIBUTION_FIELDS | undefined;
       return label ? [{ key: row.key, label, properties: contributionFields(label, row.properties) }] : [];
     });
     const ids = new Set(nodes.map(n => n.key));
     const edges = (await graph.executeRead<ContributionBundle['edges'][number]>(
-      "MATCH (a {graph_id:$graphId})-[r]->(b {graph_id:$graphId}) RETURN elementId(a) AS from,elementId(b) AS to,type(r) AS type,properties(r) AS properties ORDER BY elementId(a),type(r),elementId(b)", { graphId }))
-      .filter(e => ids.has(e.from) && ids.has(e.to) && (CONTRIBUTION_RELATIONS as readonly string[]).includes(e.type))
+      `UNWIND $nodeIds AS key
+       MATCH (a)-[r]->(b {graph_id:$graphId}) WHERE elementId(a)=key AND type(r) IN $types
+       RETURN elementId(a) AS from,elementId(b) AS to,type(r) AS type,properties(r) AS properties ORDER BY from,type,to`,
+      { graphId,nodeIds:[...ids],types:CONTRIBUTION_RELATIONS }))
+      .filter(e => ids.has(e.from) && ids.has(e.to))
       .map(e => ({ ...e, properties: contributionProperties(["summary", "description", "evidence", "chapters", "weight"], e.properties) }));
-    const bundle = ContributionBundleSchema.safeParse({ schemaVersion: reference ? 2 : 1, sourceId: digest(JSON.stringify([options.root, slug])),
-      ...(reference ? { reference } : {}), book: { title: book.title, author: book.author || "", summary: book.short_description || "", tags: book.tags }, nodes, edges });
+    const bundle = ContributionBundleSchema.safeParse({ schemaVersion: reference ? 2 : 1, sourceId: referenceSourceId,
+      ...(reference ? { reference } : {}), book: { title: book.title, author: book.author || "", summary: book.short_description || "", tags: book.tags ?? [] }, nodes, edges });
     if (!bundle.success) throw new ApiError(409, "INVALID_TEMPLATE_BUNDLE", bundle.error.issues[0]?.message ?? "母本成果无法打包");
     return bundle.data;
   }
+  app.get("/api/v1/tianwang/books/:slug/mother-package", async c => {
+    const {userId}=await identityOf(c),slug=c.req.param("slug");
+    if(!userId) return c.json({error:{code:"LOGIN_REQUIRED",message:"请先登录以下载已授权的母本。"}},401);
+    const access=await graphAccessGate(c,slug,true);
+    if(access) return access;
+    type CatalogEntry = TemplateBook & { slug: string };
+    const [catalog]=await queryStrict<CatalogEntry>(`SELECT slug,title,author,short_description,tags,graph_id,template_only
+      FROM book_catalog bc WHERE (slug=$1 OR graph_id=$1) AND (${deconstructionCompletedSql("bc")})
+      ORDER BY (slug=$1) DESC LIMIT 1`,[slug]);
+    const [written]=catalog ? [] : await queryStrict<CatalogEntry>(`SELECT a.slug,a.title,a.author,a.summary AS short_description,a.tags,
+      a.graph_id,false AS template_only FROM asset a WHERE a.type='book' AND (a.slug=$1 OR a.graph_id=$1)
+      ORDER BY (a.slug=$1) DESC LIMIT 1`,[slug]);
+    const book=catalog ?? written;
+    if(!book) return c.json({error:{code:"RESOURCE_NOT_FOUND",message:"已选母本没有可下载的拆书成果。"}},404);
+    const graphId=book.graph_id || book.slug;
+    await assertGraphAccessForUser(graphId,userId,true);
+    const sourceLocator = book.template_only ? null : await readNovelLocator("source",book.slug);
+    const kind = book.template_only || sourceLocator?.graphId === graphId ? "source" : "book";
+    const current=await exportGraphBundle(book.slug,book,kind,slug);
+    if(!current.reference) throw new ApiError(409,"SKILL_UNAVAILABLE","已选母本缺少已发布的 Skill 或索引。");
+    const after=await exportContributionReference(book.slug,graphId,kind,book.template_only);
+    if(!after || after.skill.id!==current.reference.skill.id || after.skill.indexRevision!==current.reference.skill.indexRevision)
+      throw new ApiError(409,"SOURCE_CHANGED","母本发布版本已变化，请重新下载。");
+    c.header("Cache-Control","private, no-store");
+    return c.json(current);
+  });
   app.get("/api/v1/deconstructions/:slug/template-bundle", async c => {
     const { userId } = await identityOf(c);
     const bundle = userId ? await exportBundle(c.req.param("slug"), userId) : null;

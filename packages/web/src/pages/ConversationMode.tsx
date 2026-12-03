@@ -139,7 +139,7 @@ export function ConversationMode({
   const theater = useSimulationTheater(bookId ?? "", sessionId, event => eventHandlerRef.current(event), userAgent);
   const { snapshot, loopId, bookStrategy, loopChecked, refreshLoop } = theater;
   // 全自动不设会员门（用户裁决 2026-10-20）：工作台与剧场同轨，人人可开。
-  const [autoRun, setAutoRun] = useState(false);
+  const [autoRun, setAutoRun] = useState(true);
   const [autoRunBusy, setAutoRunBusy] = useState(false);
   useEffect(() => {
     if (!bookId) return;

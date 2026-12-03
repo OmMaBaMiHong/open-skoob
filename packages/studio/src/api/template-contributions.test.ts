@@ -2,7 +2,7 @@ import { beforeAll, afterAll, expect, it, vi } from "vitest";
 import { buildBookLocator, loadProjectConfig } from "@skoob/core";
 import { __setS3ForTest, queryStrict, readCapabilityFile, saveNovelLocator, upsertCapability } from "@skoob/core/db";
 import { createPgCatalogSchema, type PgCatalogSchema } from "./test-helpers/pg-store.js";
-import { createTemplateContributionRoutes } from "./template-contributions.js";
+import { createCloudMotherInstaller,createTemplateContributionRoutes } from "./template-contributions.js";
 import { graphAccessGate } from "./resource-access.js";
 import { registerDeconstructionPublicationRoutes } from "./deconstruction-publication.js";
 import { configureNovelSources, findPublishedNovelSources, novelSkillService, renderSourceReference, resolveNovelSourceSkillId } from "./novel-source-service.js";
@@ -163,6 +163,24 @@ it("publishes a contribution's existing Skill and index version so the source ca
   expect(await findPublishedNovelSources("bob", { bookId: first.slug })).toEqual([
     expect.objectContaining({ skillId: first.skillId, graphId: first.graphId, indexRevision }),
   ]);
+  const graphReader = {
+    executeRead: async <T,>(cypher:string):Promise<T[]> => (cypher.includes("labels(n)")
+      ? data.nodes.map(node=>({...node,labels:[node.label]})) : data.edges) as T[],
+    executeWrite:graph.executeWrite,
+  };
+  const packageAPI=createTemplateContributionRoutes({root:"/test",graph:async()=>graphReader});
+  const download=await packageAPI.request(`/api/v1/tianwang/books/${first.slug}/mother-package`,{headers:headers("alice")});
+  expect(download.status,await download.clone().text()).toBe(200);
+  const downloaded=await download.json();
+  expect(downloaded).toMatchObject({sourceId:first.slug,reference:{skill:{indexRevision}}});
+  const installer=createCloudMotherInstaller({root:"/test",graph:async()=>graphReader});
+  const installed=await installer.install("alice","https://skoob.cc",first.slug,downloaded);
+  expect(await installer.install("alice","https://skoob.cc",first.slug,downloaded)).toEqual(installed);
+  expect(await installer.lookup("bob","https://skoob.cc",first.slug)).toBeNull();
+  expect(await resolveNovelSourceSkillId(installed.slug)).toBe(installed.skillId);
+  expect((await app.request(`/preview/${installed.slug}`,{headers:headers("alice")})).status).toBe(200);
+  expect((await app.request(`/preview/${installed.slug}`,{headers:headers("bob")})).status).toBe(404);
+  expect((await packageAPI.request(`/api/v1/tianwang/books/${installed.slug}/mother-package`,{headers:headers("alice")})).status).toBe(404);
   expect(await readContributionLocator(first.skillId)).toMatchObject({ graphId: first.graphId, indexRevision, referenceOnly: true });
   expect(JSON.parse((await readCapabilityFile(first.skillId, "contribution-reference.json"))!))
     .toMatchObject({ reference: { skill: { id: sourceSkillId }, chapters: [1] } });

@@ -1,17 +1,7 @@
 import { expect, it } from "vitest";
 import { Hono } from "hono";
-import { executionModel, withExecutionModel, executionModelRequest, interruptedExecutionModel } from "./execution-model.js";
+import { executionModel, withExecutionModel, executionModelRequest } from "./execution-model.js";
 import { BackgroundQueue } from "./background-queue.js";
-
-it("recovers the interrupted choice through automatic resume without reusing it for new author actions", () => {
-  const choice = { ownerId: "owner", service: "custom:flash", model: "flash" };
-  const started = { type: "step.started", data: { stepId: "chapter_write-1", executionModel: choice } } as const;
-  const events = [started, { type: "step.failed", data: { stepId: "chapter_write-1" } }] as const;
-  expect(interruptedExecutionModel([...events, { type: "workflow.resumed", data: { source: "automatic" } }])).toEqual(choice);
-  expect(interruptedExecutionModel([...events, { type: "workflow.resumed", data: { source: "user" } }])).toBeUndefined();
-  expect(interruptedExecutionModel([...events, { type: "step.confirmed", data: { stepId: "chapter_write-1" } }])).toBeUndefined();
-  expect(interruptedExecutionModel([...events, { type: "step.started", data: { stepId: "chapter_write-2" } }])).toBeUndefined();
-});
 
 it("isolates concurrent windows and owners without retaining the previous override", async () => {
   const queue = new BackgroundQueue(1);

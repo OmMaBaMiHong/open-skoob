@@ -24,18 +24,33 @@ const SIZE: Record<ButtonSize, string> = {
   lg: "size-lg",
 };
 
-type CommonProps = {
+// These approved surfaces have their own geometry, including full-size media tiles.
+const SURFACE = {
+  composerTool: "cp-btn",
+  desk: "dh-btn",
+  deskPrimary: "dh-btn is-primary",
+  deskGlass: "dh-btn is-glass",
+  templatePrimary: "td-button td-button-primary",
+  templateSecondary: "td-button td-button-secondary",
+  templateQuiet: "td-button td-button-quiet",
+} as const;
+type StandardAppearance = {
+  surface?: never;
   variant?: ButtonVariant;
   size?: ButtonSize;
   /** 胶囊形（标签、分段类动作）。 */
   pill?: boolean;
-  children?: ReactNode;
 };
+type SurfaceAppearance = { surface: keyof typeof SURFACE; variant?: never; size?: never; pill?: never };
+type Appearance = StandardAppearance | SurfaceAppearance;
+type CommonProps = Appearance & { children?: ReactNode };
 
 type ButtonProps = CommonProps & ButtonHTMLAttributes<HTMLButtonElement>;
 type ButtonLinkProps = CommonProps & AnchorHTMLAttributes<HTMLAnchorElement> & { href: string };
 
-function classes({ variant = "secondary", size = "md", pill }: CommonProps, extra?: string) {
+function classes(appearance: Appearance, extra?: string) {
+  if (appearance.surface) return [SURFACE[appearance.surface], extra].filter(Boolean).join(" ");
+  const { variant = "secondary", size = "md", pill } = appearance;
   return [BASE, VARIANT[variant], SIZE[size], ...(pill ? ["is-pill"] : []), extra]
     .filter(Boolean)
     .join(" ");
@@ -45,21 +60,21 @@ function classes({ variant = "secondary", size = "md", pill }: CommonProps, extr
  * 给 react-router 的 Link / NavLink 这类自渲染元素套统一按钮外观——
  * 直接用 <Button> 会丢 SPA 跳转，用 <a href> 会整页刷新，这里只借类名。
  */
-export function buttonClass(opts: { variant?: ButtonVariant; size?: ButtonSize; pill?: boolean } = {}, extra?: string) {
+export function buttonClass(opts: Appearance = {}, extra?: string) {
   return classes(opts, extra);
 }
 
-export function Button({ variant, size, pill, className, type, ...rest }: ButtonProps) {
+export function Button({ variant, size, pill, surface, className, type, ...rest }: ButtonProps) {
   return (
     <button
       type={type ?? "button"}
-      className={classes({ variant, size, pill }, className)}
+      className={classes(surface ? { surface } : { variant, size, pill }, className)}
       {...rest}
     />
   );
 }
 
 /** 同规格的链接按钮：跳转用 <a>，动作语义和悬停态与 Button 完全一致。 */
-export function ButtonLink({ variant, size, pill, className, ...rest }: ButtonLinkProps) {
-  return <a className={classes({ variant, size, pill }, className)} {...rest} />;
+export function ButtonLink({ variant, size, pill, surface, className, ...rest }: ButtonLinkProps) {
+  return <a className={classes(surface ? { surface } : { variant, size, pill }, className)} {...rest} />;
 }

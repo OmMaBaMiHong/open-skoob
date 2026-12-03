@@ -41,6 +41,7 @@
 .ch-home.create-home--web .create-workspace .cw-card .cp-placeholder { left:24px; top:26px; right:145px; font-size:18px; }
 .ch-home.create-home--web .create-workspace .cw-card .cp-foot { border-top:1px solid #a99a8c14; min-height:68px; padding:10px 15px; gap:10px; }
 .ch-home.create-home--web .create-workspace .cw-card .cp-model { min-width:150px; max-width:190px; padding:8px 12px; font-size:13px; }
+.ch-home.create-home--web .create-workspace .cw-card .cp-model.has-dual-model { min-width:0; max-width:340px; padding:6px 10px; }
 .ch-home.create-home--web .create-workspace .cw-card .cp-actions { gap:3px; }
 .ch-home.create-home--web .create-workspace .cw-card .cp-labeled-tool { font-size:13px; gap:5px; padding:7px 5px; }
 .ch-home.create-home--web .create-workspace .cw-card .cp-actions .cp-add { padding:7px 5px; font-size:13px; }

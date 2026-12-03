@@ -1,8 +1,11 @@
 import { SkillLoader } from "../db/skill-loader.js";
-import { requirePool } from "../db/pool.js";
+import { queryStrict, requirePool } from "../db/pool.js";
 import { currentUserId } from "../llm/credential-port.js";
 import { readFileSync } from "node:fs";
 import { Type } from "@earendil-works/pi-ai";
+import { recallBookMemory } from "@skoob/memory/book-recall";
+import { AgentMemoryStore } from "@skoob/memory/storage/agent-memory-store";
+import { getMemoryRuntimePorts } from "../utils/memory-retrieval.js";
 import { runChapterWritingSession } from "./chapter-writing-session.js";
 import { promptContextFromInput } from "../creation-loop/prompt-library.js";
 import { readBookRealmLadders } from "../realm/store.js";
@@ -11,8 +14,8 @@ import { sourceReferenceBase, sourceReferenceOrSkip } from "../creation-loop/sou
 import { generateVolumeCyclePlan } from "../creation-loop/volume-cycle-plan.js";
 import { settleCreationChapter } from "./creation-settlement.js";
 import { prepareChapterChangeContext, parseChapterChanges, chapterChangesProtocol, inspectChapterChangesSyntax } from "./chapter-changes.js";
-import { getChapterRecapSpec, getSettlementSummarySpec, getStepSkillProtocol, renderSkill, SKILL_FILE_NAMES, SKILLS_ROOT } from "../creation-loop/skill-assembly.js";
-import { ensureCreationChapterOutline } from "./creation-chapter-detail.js";
+import { getStepSkillProtocol, getSettlementSummarySpec, renderSkill, SKILL_FILE_NAMES, SKILLS_ROOT } from "../creation-loop/skill-assembly.js";
+import { getAgentSync } from "../creation-loop/agent-sync-registry.js";
 import { mergeWorkflowUsage } from "../workflow/usage.js";
 import { getPlatformConfig } from "../db/platform-config-store.js";
 
@@ -46,8 +49,7 @@ import { withLlmCallScope, captureLlmCallIds } from "../llm/call-log.js";
  *
  * 与 creation-foundation 共用 AgentContext，领域工具沿用既有服务。
  */
-import { assertWithinContextWindow, chatCompletion, estimateTextTokens, type LLMResponse } from "../llm/provider.js";
-import { CONTEXT_ROLL_SHARE } from "../llm/context-overflow.js";
+import { chatCompletion } from "../llm/provider.js";
 import { getBookPersistence } from "../state/book-persistence.js";
 import { workflowUsageFromLLMUsage } from "../llm/usage-cost.js";
 import type { CyclePlanPort, CyclePlanOutput } from "../creation-loop/cycle-plan-adapter.js";
@@ -60,9 +62,7 @@ import { analyzeFingerprint } from "@skoob/tiangong";
 import { reviewEvidenceRefs, type ReviewEvidencePort, type ReviewEvidenceReport } from "./review-evidence.js";
 import { join } from "node:path";
 // 书内文件走门面：底下是 PG + 对象存储。
-import { bookFs, createBookFs, splitPath } from "../state/book-fs.js";
 import { collectWritingStyleSources } from "../utils/writing-style-context.js";
-import { ComposerAgent, composeGovernedChapter, contextBudgetFromClient, type ChapterContextRetriever, type ComposeChapterOutput } from "./composer.js";
 import type { TianwangChapterRetriever } from "@skoob/engine-contracts";
 import type { TianwangIndexIO } from "@skoob/engine-contracts";
 import { parseAgentCards } from "./agent-sync.js";
@@ -102,22 +102,11 @@ function parseStyleVerdict(raw: string): {
 function writerStableInput(input: Readonly<Record<string, unknown>>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(input).filter(([key]) => !["serviceId", "model", "modelName", "llmServiceId", "requestId", "executionGuidance"].includes(key)));
 }
-/** 草稿行复用的输入身份:改意见/章纲/世界观会变,换模型/重试不变(与旧检查点同口径)。 */
-function writerRecoveryControls(value: unknown): unknown {
-  if (!value || typeof value !== "object") return undefined;
-  const input = value as Record<string, unknown>;
-  if (!input.input || typeof input.input !== "object" || !input.cyclePlan || !input.worldview) return undefined;
-  return { input: writerStableInput(input.input as Record<string, unknown>), cyclePlan: input.cyclePlan, worldview: input.worldview, reviewFeedback: input.reviewFeedback ?? "" };
-}
-import { renderAgentCardContract } from "./prompt-skills.js";
-import { pacingStrategyGuidance, proseStrategyGuidance } from "./strategy-packs.js";
+import { proseStrategyGuidance } from "./strategy-packs.js";
 import { readGenreProfile } from "./rules-reader.js";
-import type { PlanChapterOutput } from "./planner.js";
 import { buildLengthSpec, countChapterLength, defaultChapterLength, isOutsideHardRange, splitChapterAgentCards } from "../utils/length-metrics.js";
-import { safeChildPath } from "../utils/path-safety.js";
-import type { ContextSource } from "../models/input-governance.js";
 import { inventoryWritingRequest, prepareWritingPreflight } from "../utils/writing-preflight.js";
-import { loadWritingHistory, saveWritingPreflightTrace } from "../utils/writing-style-context.js";
+import { saveWritingPreflightTrace } from "../utils/writing-style-context.js";
 import {observeExecutionSpan,recordExecutionSpan} from '../utils/execution-span.js';
 
 /** 卷与循环 + 正文的 LLM 实现。 */
@@ -148,41 +137,46 @@ export class CreationCycleAgent implements CyclePlanPort, ChapterWritePort {
     const draftKey={bookId:String(request.input.bookId),chapterNumber:Number(request.input.chapterNumber),
       generationRevision:String(request.input.chapterGenerationRevision ?? `${request.parentExecution?.workflowId ?? "wf"}:initial`)};
     const regenerated = !draftKey.generationRevision.endsWith(":initial");
-    const chapterProfiles = Array.isArray(request.character.roles)
-      ? request.character.roles.filter((value): value is Record<string,unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value)) : [];
-    const changeContext = await observeExecutionSpan('chapter.prepare-state',prepareScope,()=>prepareChapterChangeContext({bookId:String(request.input.bookId),chapterNumber:Number(request.input.chapterNumber),goal:JSON.stringify(request.cyclePlan.active_chapter??{}),profiles:chapterProfiles}));
-    const materials = changeContext.files;
+    const bookId = draftKey.bookId, chapterNumber = draftKey.chapterNumber;
+    const activeChapter = JSON.stringify(request.cyclePlan.active_chapter ?? {});
     const stableInput = writerStableInput(request.input);
-    const generationInput = { input: stableInput, cyclePlan: request.cyclePlan, worldview: request.worldview, character: request.character, tianyanContext: request.tianyanContext, reviewFeedback: request.reviewFeedback ?? "", materials };
-    // 重试草稿:同章草稿行存在、属本世代且输入身份一致→整体复用正文(零模型调用);
-    // 同世代里作者改了意见/章纲/世界观(摘要变)→作废草稿重新生成。
-    const draft = await loadChapterDraft(draftKey.bookId, draftKey.chapterNumber);
-    const draftInputDigest = chapterDigest(writerRecoveryControls(generationInput) ?? generationInput);
-    const draftMatchesGeneration = Boolean(draft && draft.content
-      && draft.generationRevision === draftKey.generationRevision
-      && draft.inputDigest === draftInputDigest);
+    const draft = request.draftRow !== undefined ? request.draftRow : await loadChapterDraft(bookId, chapterNumber);
+    const readWorldview = () => request.readWorldview?.() ?? Promise.resolve(request.worldview ?? {});
+    const readCharacters = () => request.readCharacters?.() ?? Promise.resolve(request.character ?? {});
+    const readProfiles = async () => {
+      const { roles } = await readCharacters();
+      return Array.isArray(roles) ? roles.filter((role): role is Record<string, unknown> =>
+        Boolean(role) && typeof role === "object" && !Array.isArray(role)) : [];
+    };
+    let profiles: ReturnType<typeof readProfiles> | undefined;
+    let selectedState: ReturnType<typeof prepareChapterChangeContext> | undefined;
+    const bookDir = join(this.context.projectRoot, "books", bookId);
+    const readState = () => selectedState ??= (profiles ??= readProfiles()).then(profiles =>
+      prepareChapterChangeContext({ bookId, bookDir, chapterNumber, goal: activeChapter, profiles }));
+    // Keep the input digest used by previously saved paid drafts. Read its dependencies only
+    // when checking an existing draft or committing the new result.
+    const draftDigest = async () => chapterDigest({ input: stableInput, cyclePlan: request.cyclePlan,
+      worldview: await readWorldview(), reviewFeedback: request.reviewFeedback ?? "" });
+    const draftMatchesGeneration = Boolean(draft?.content && draft.generationRevision === draftKey.generationRevision
+      && draft.inputDigest === await draftDigest());
     const reusedDraftSyntax = draftMatchesGeneration && draft ? inspectChapterChangesSyntax(draft.content) : undefined;
-    const repairPendingMetadata = request.retryPendingEffects === true && Boolean(reusedDraftSyntax?.errors.length);
+    const reusedDraftMissingChanges = draftMatchesGeneration && draft ? !/<CHAPTER_CHANGES_JSON>/iu.test(draft.content) : false;
+    const repairPendingMetadata = request.retryPendingEffects === true
+      && (Boolean(reusedDraftSyntax?.errors.length) || reusedDraftMissingChanges);
     const canReuseWriter = draftMatchesGeneration && !repairPendingMetadata;
     const promptContext = promptContextFromInput(request.input);
-    const writingSkill = await observeExecutionSpan('chapter.prepare-skill',prepareScope,()=>getStepSkillProtocol("chapter_write", undefined, promptContext));
-    const skillMarkdown = renderSkill(writingSkill);
+    let writingSkill: ReturnType<typeof getStepSkillProtocol> | undefined;
+    const loadWritingSkill = () => writingSkill ??= getStepSkillProtocol("chapter_write", undefined, promptContext);
+    let chapterOutlineSkill: ReturnType<typeof getStepSkillProtocol> | undefined;
+    const loadChapterOutlineSkill = () => chapterOutlineSkill ??= getStepSkillProtocol("chapter_outline", undefined, promptContext);
+    let summarySpecPromise: ReturnType<typeof getSettlementSummarySpec> | undefined;
+    const loadSummarySpec = () => summarySpecPromise ??= getSettlementSummarySpec().catch(() => "");
     const skillOwner = currentUserId() ?? "";
     const readSelectedSkillResource = async (path: string, cursor = 0) => {
-      const ref = writingSkill.sourceSkill;
+      const ref = (await loadWritingSkill()).sourceSkill;
       if (!ref) return null;
       return new SkillLoader(requirePool()).readResource(skillOwner, ref.assetId, ref.version, path, cursor).catch(() => null);
     };
-    const recapSpec = await observeExecutionSpan("chapter.prepare-recap", prepareScope, async () => {
-      const outlinePath = SKILL_FILE_NAMES.chapter_outline;
-      let resource = await readSelectedSkillResource(outlinePath);
-      let outline = resource?.content ?? "";
-      while (resource?.nextCursor != null) {
-        resource = await readSelectedSkillResource(outlinePath, resource.nextCursor);
-        outline += resource?.content ?? "";
-      }
-      return getChapterRecapSpec(promptContext, outline);
-    });
     const language = request.input.language === "en" ? "en" : "zh";
     const feedback = request.reviewFeedback?.trim()
       ? `\n\n作者本次修改意见（本章最新要求；与旧稿、档案或默认章纲冲突时优先落实）:\n${request.reviewFeedback.trim()}`
@@ -196,21 +190,7 @@ export class CreationCycleAgent implements CyclePlanPort, ChapterWritePort {
       ? request.input.onGovernanceStage as (stage: string) => void
       : undefined;
     const report = this.context.onExecutionProgress;
-    // 母本素材：按母本 Skill 的链接现查本章同进度的循环与相关章节卡，细纲和正文共用这一份。
-    const plannedChapter = (request.cyclePlan as { active_chapter?: Record<string, unknown> }).active_chapter ?? {};
-    const sourceReference = await observeExecutionSpan('chapter.prepare-source',prepareScope,()=>sourceReferenceOrSkip({
-      ...sourceReferenceBase(request.input),
-      stage: "chapter",
-      query: [plannedChapter.title, plannedChapter.summary].filter((v): v is string => typeof v === "string" && Boolean(v.trim())).join("：")
-        || `第${Number(request.input.chapterNumber)}章`,
-      chapterStart: Number(request.input.chapterNumber),
-      chapterEnd: Number(request.input.chapterNumber),
-      signal: request.signal,
-    }, (message) => report?.({ stage: "source", status: "error", message })));
-    const pacingGuidance = Array.isArray(plannedChapter.scenes) && plannedChapter.scenes.length
-      ? "" : pacingStrategyGuidance(typeof request.input.genreId === "string" ? request.input.genreId : undefined);
-    const cyclePlan = request.cyclePlan as { active_chapter?: Record<string, unknown> };
-    const activeChapter = JSON.stringify(cyclePlan.active_chapter ?? {}, null, 2);
+    const sourceBinding = sourceReferenceBase(request.input);
     // 作者指令(聊天框注入的编排上下文):临时覆盖章纲/设定(如第一人称)。
     const authorInstruction = typeof request.input.authorInstruction === "string"
       && request.input.authorInstruction.trim()
@@ -229,113 +209,214 @@ export class CreationCycleAgent implements CyclePlanPort, ChapterWritePort {
       language,
     );
 
-    const systemPrompt = language === "en"
-      ? [
-        "You are Skoob's chapter writer. Write ONE chapter of prose using the chapter-writing Skill as guidance.",
-        "Consume the confirmed active_chapter outline and the worldview/characters slices. Preserve confirmed plot facts; choose scene detail and writing methods as needed.",
-        "First line MUST be the chapter title in Markdown heading form: `# Chapter N Title` (use the active_chapter title; if the outline has no title, use `# Chapter N`). Never reuse a title from another chapter.",
-        "Output plain Markdown chapter prose followed by the requested CHAPTER_CHANGES_JSON block in the same response. The program saves it; no save or finish tool is required. Do not run a separate audit, rewrite or length-normalization pass unless the author requests it.",
-        `Skill:\n${skillMarkdown}`,
-        `## Chapter recap requirements (already loaded)\n${recapSpec}\nApply these to the current chapter’s approved outline and actual events.`,
-      ].join("\n\n")
-      : [
-        "你是 Skoob 的小说正文写手。遵循本次装配的正文 Skill 与作者要求完成本章正文，自主选择工具和编排方法。",
-        "消费已确认的 active_chapter 章纲与世界/角色切片。保留已确认的情节与事实；场景细化、资料查阅和修订方法由你按需要选择。",
-        "第一行必须是章节标题(markdown 标题行):`# 第N章 标题`(标题用本章章纲的 title;章纲没有 title 时写 `# 第N章`)。**严禁复用其他章的标题**。",
-        "直接输出纯 Markdown 正文，并在同次响应末尾附要求的 CHAPTER_CHANGES_JSON。程序负责拆分、保存、计数和交付，无需存稿或完成工具。作者未要求时不另行审校、改稿、补写或补档。",
-        `Skill：\n${skillMarkdown}`,
-        `## 复盘要素（已装载）\n${recapSpec}\n直接按清单和本章确认章纲写实际复盘。`,
-        ...(strategyBlock ? [strategyBlock] : []),
-      ].join("\n\n");
-
-    const bookDir = join(this.context.projectRoot, "books", String(request.input.bookId));
-    const writingHistory = await observeExecutionSpan('chapter.prepare-history',prepareScope,()=>loadWritingHistory(bookDir, Number(request.input.chapterNumber)));
-    const precedingChapter = writingHistory.find(chapter => chapter.chapter === Number(request.input.chapterNumber) - 1);
-    const openingContinuity = precedingChapter ? splitChapterAgentCards(precedingChapter.content).prose.trimEnd().slice(-800) : "";
-    const openingContinuityBlock = openingContinuity ? language === "en"
-      ? `\n\nPrevious chapter ending (story context): carry its unresolved hook into the opening as required by this chapter’s outline.\n${openingContinuity}`
-      : `\n\n上章实际结尾（前文事实）：按本章章纲承接尚未兑现的钩子。\n${openingContinuity}`
-      : "";
-    const sourceReferenceSources: ContextSource[] = sourceReference ? [{
-      source: "母本素材",
-      reason: "按母本 Skill 现查的同进度循环与相关章节：学它怎么施压、反转、兑现；人物与设定按块内写明的二创方式处理，不照搬原文。",
-      excerpt: sourceReference,
-    }] : [];
-    let writerBudgetTokens: number | undefined;
-    const preparePreflight = (sources: ReadonlyArray<ContextSource>) => {
-      // 写前资料预算 = 换段线（窗口×70%）扣掉固定块（系统提示/契约/世界观/角色/章纲/预留输出）。
-      // 让装配阶段就把占用率压在换段线以内，守卫线只做兜底（2026-10-05 用户裁决）。
-      const writerWindowTokens = Math.round(this.context.client._piModel?.contextWindow ?? 0);
-      const writerReservedTokens = this.context.client.defaults.maxTokens ?? 0;
-      writerBudgetTokens = writerWindowTokens > 0
-        ? Math.max(0, Math.round(writerWindowTokens * CONTEXT_ROLL_SHARE)
-          - writerReservedTokens
-          - estimateTextTokens(systemPrompt)
-          - estimateTextTokens(agentCardContract)
-          - estimateTextTokens(worldviewSlice)
-          - estimateTextTokens(characterSlice)
-          - estimateTextTokens(activeChapter)
-          - estimateTextTokens(openingContinuityBlock)
-          - estimateTextTokens(authorBlock)
-          - estimateTextTokens(originalIntentBlock))
-        : undefined;
-      return prepareWritingPreflight({
-        chapterNumber: Number(request.input.chapterNumber), language, sources, recentChapters: writingHistory,
-        ...(writerBudgetTokens !== undefined ? { budgetTokens: writerBudgetTokens } : {}),
-      });
+    const persistence = getBookPersistence();
+    const readBookFile = (path: string) => persistence.readFile(bookId, path);
+    const fileCache = new Map<string, Promise<string | null>>();
+    const readCachedBookFile = (path: string) => {
+      let pending = fileCache.get(path);
+      if (!pending) {
+        pending = readBookFile(path);
+        fileCache.set(path, pending);
+      }
+      return pending;
     };
-    const agentCardContract = chapterChangesProtocol(Number(request.input.chapterNumber), await getSettlementSummarySpec());
-    // 正文 Skill 和复盘要素在 system 前缀，作品世界观在 user 前缀。
-    // 变化契约含章号，跟在本章资料后，让跨章请求共用尽可能长的固定前缀。
-    // 世界观 roles 里已在角色切片出现的卡不再重复发送（未出场的角色照常保留）。
-    const worldviewSlice = JSON.stringify(dedupeWorldviewRoles(request.worldview, request.character));
-    // 境界天梯：全书不变（放在世界观之后，命中前缀缓存）；出场角色的当前境界在角色切片的 realm 字段。
-    const realmLadder = renderRealmLadders(await observeExecutionSpan('chapter.prepare-realms',prepareScope,()=>readBookRealmLadders(String(request.input.bookId))), 1500);
-    const realmBlock = realmLadder ? `\n\n${realmLadder}\n${language === "en" ? "Characters' current tiers are in the Characters slice (currentRealm). No tier jumps unless this chapter's outline marks a breakthrough; a breakthrough must be earned on the page." : "出场角色的当前境界见角色切片的 currentRealm 字段。本章章纲没标突破就不许越级；标了突破要在正文里写出突破的过程与代价。"}` : "";
-    const characterSlice = JSON.stringify(request.character);
-    const buildWriterMessages = (preflightPrompt: string) => {
-      const tianyanBlock = preflightPrompt ? `\n\n${preflightPrompt}` : "";
-      const userPrompt = language === "en"
-        ? `Worldview slice:\n${worldviewSlice}${realmBlock}\n\nCharacters slice:\n${characterSlice}\n\nCurrent chapter state, hooks and authoritative profile references:\n${changeContext.prompt}\n${tianyanBlock}${openingContinuityBlock}\n\nConfirmed active_chapter outline (this chapter ONLY):\n${activeChapter}\n\n${agentCardContract}\n\nWrite the chapter now.${originalIntentBlock}${feedback}${authorBlock}\n\nAppend this chapter's changes in the same response as specified above; update only observed fields, not complete cards. The program handles saving and completion.`
-        : `世界观切片:\n${worldviewSlice}${realmBlock}\n\n角色切片:\n${characterSlice}\n\n本章状态、伏笔及权威档案引用:\n${changeContext.prompt}\n${tianyanBlock}${openingContinuityBlock}\n\n已确认本章章纲(仅本章,不是卷首章):\n${activeChapter}\n\n${agentCardContract}\n\n现在写正文。${originalIntentBlock}${feedback}${authorBlock}\n\n正文后在同一次响应附本章变化，只输出有依据的字段增量，不补满完整卡片。保存与完成由程序处理。`;
-
-      return [
-        { role: "system" as const, content: systemPrompt },
-        { role: "user" as const, content: userPrompt },
-      ];
+    const readStyle = () => readCachedBookFile("story/style_guide.md");
+    const readStyleExamples = () => readCachedBookFile("story/style_guide.examples.md");
+    const readSourceFinale = () => readCachedBookFile("story/source_finale.md");
+    let previousEnding: Promise<string> | undefined;
+    const readPreviousEnding = () => previousEnding ??= (async () => {
+      const [previous] = chapterNumber > 1 ? await persistence.listChapters(bookId, chapterNumber - 1) : [];
+      const text = previous?.objectPath ? await readCachedBookFile(previous.objectPath) : "";
+      return splitChapterAgentCards(text ?? "").prose.trimEnd().slice(-800);
+    })();
+    const extraCharacterCache = new Map<string, Record<string, unknown> | null>();
+    const readCharactersResource = async (names?: readonly string[]) => {
+      const { roles, ...rest } = await readCharacters();
+      if (!Array.isArray(roles)) return JSON.stringify({ roles, ...rest });
+      if (!names?.length) {
+        return JSON.stringify({ roles: roles.map(role => ({ name: role?.name, uid: role?.uid })) });
+      }
+      const matched = roles.filter(role => names.includes(role?.name));
+      const foundNames = new Set(matched.map(role => String(role?.name ?? "")));
+      const missing = names.filter(name => name && !foundNames.has(name));
+      const supplemented: Record<string, unknown>[] = [];
+      if (missing.length) {
+        const uncached = missing.filter(name => !extraCharacterCache.has(name));
+        if (uncached.length) {
+          const sync = getAgentSync();
+          const fetched = typeof sync?.readProfilesForObservation === "function"
+            ? await sync.readProfilesForObservation(bookId, uncached.map(name => ({ name })), { signal: request.signal, assertActive: request.assertActive }).catch(() => [])
+            : [];
+          const byName = new Map(fetched.map(item => [String(item?.name ?? ""), item as Record<string, unknown>]));
+          for (const name of uncached) extraCharacterCache.set(name, byName.get(name) ?? null);
+        }
+        for (const name of missing) {
+          const hit = extraCharacterCache.get(name);
+          if (hit) supplemented.push(hit);
+        }
+      }
+      return JSON.stringify({ roles: [...matched, ...supplemented] });
     };
-    // Reserve the fixed prompt, source reference, repeated narration and preflight wrapper.
-    // A small placeholder reserves the wrapper even before the composer selects evidence.
-    const fixedPreflight = preparePreflight([
-      { source: "context", reason: "", excerpt: "." }, ...sourceReferenceSources,
+    let worldviewResourceCache: Promise<string> | undefined;
+    const readWorldviewResource = () => worldviewResourceCache ??= (async () => {
+      const [worldview, characters, ladders] = await Promise.all([
+        readWorldview(),
+        readCharacters().catch(() => ({})),
+        readBookRealmLadders(bookId).catch(() => null),
+      ]);
+      const slimWorldview = dedupeWorldviewRoles(worldview, characters);
+      return [JSON.stringify(slimWorldview), renderRealmLadders(ladders, 1500)].filter(Boolean).join("\n");
+    })();
+    const motherSourceCache = new Map<string, Promise<string>>();
+    const readMotherSource = (query: string) => {
+      let pending = motherSourceCache.get(query);
+      if (!pending) {
+        pending = sourceReferenceOrSkip({ ...sourceBinding, stage: "chapter",
+          query, chapterStart: chapterNumber, chapterEnd: chapterNumber, signal: request.signal });
+        motherSourceCache.set(query, pending);
+      }
+      return pending;
+    };
+    const bookMemoryCache = new Map<string, Promise<string>>();
+    const readBookMemory = (query: string) => {
+      const normalized = query.trim();
+      let pending = bookMemoryCache.get(normalized);
+      if (!pending) {
+        pending = (async () => {
+          const blocks: string[] = [];
+          try {
+            const pool = requirePool();
+            const rows = await queryStrict<{ owner_user_id: string | null }>(
+              "SELECT owner_user_id FROM book WHERE slug=$1",
+              [bookId],
+            );
+            const ownerId = rows[0]?.owner_user_id;
+            if (ownerId) {
+              const { memoryIndex } = getMemoryRuntimePorts();
+              const recalled = await recallBookMemory(
+                new AgentMemoryStore(pool),
+                { ownerId, domain: "book", domainId: bookId, branchKey: "main" },
+                { chapterNumber, goal: normalized || activeChapter },
+                { index: memoryIndex, decisionPort: null },
+              );
+              if (recalled.length > 0) {
+                blocks.push("## 书内派生记忆与推演沉淀\n" + recalled.map(item => `- [${item.logicalKey}] ${item.brief}`).join("\n"));
+              }
+            }
+          } catch { /* Non-blocking fallback if PG memory store is unavailable */ }
+          if (this.options.createRetriever && normalized) {
+            try {
+              const retriever = this.options.createRetriever(bookDir);
+              const retrieved = await retriever.retrieve({ query: normalized, task: activeChapter, maxEvidence: 6, beforeChapter: chapterNumber });
+              if (retrieved.status !== "stale" && retrieved.evidence.length > 0) {
+                blocks.push("## 前文索引查证片段\n" + retrieved.evidence.map(ev => `- [${ev.nodeId}] ${ev.reason}: ${ev.text}`).join("\n"));
+              }
+            } catch { /* Non-blocking fallback when novel index is not yet built */ }
+          }
+          return blocks.join("\n\n") || "当前查询未命中额外长期记忆或前文索引；请结合已提供的状态与章纲继续。";
+        })();
+        bookMemoryCache.set(normalized, pending);
+      }
+      return pending;
+    };
+    const resources = new Map<string, (args: { names?: readonly string[]; query?: string }) => Promise<string | null>>([
+      ["book/style", readStyle],
+      ["book/style-examples", readStyleExamples],
+      ["book/state", async () => (await readState()).prompt],
+      ["book/characters", args => readCharactersResource(args.names)],
+      ["book/previous", readPreviousEnding],
+      ["book/worldview", readWorldviewResource],
+      ["book/simulation", async () => request.tianyanContext],
+      ["book/memory", args => readBookMemory(args.query ?? "")],
+      ["book/source-finale", readSourceFinale],
+      ["book/mother-source", args => args.query?.trim() ? readMotherSource(args.query.trim())
+        : Promise.resolve("请说明需要确认的母本事实或写法，在 query 中给出具体问题。")],
     ]);
-    const fixedInputTokens = buildWriterMessages(fixedPreflight.prompt)
-      .reduce((total, message) => total + estimateTextTokens(message.content), 0);
-
-    // Fixed chapter authority sources are selected by the existing pure narrative selector.
-    // Paid composition/planning remains available through author-requested services.
-    let governedContext: ComposeChapterOutput | undefined;
-    let chapterMemo: PlanChapterOutput["memo"] | undefined;
-    const writerSources: ContextSource[] = request.tianyanContext?.trim()
-      ? [{ source: "tianyan/simulation", reason: "已有推演资料", excerpt: request.tianyanContext }] : [];
-    const preflight = preparePreflight([...writerSources, ...sourceReferenceSources]);
-    const writerMessages = buildWriterMessages(preflight.prompt);
+    // Preload L1 (static writing skill + book style + summary spec), L2 (compact per-chapter continuity anchors),
+    // and existing chapter/worldview metadata in ONE parallel batch to eliminate pre-TTFT serial I/O waterfalls.
+    const [loadedWritingSkill, loadedStyle, summarySpec, loadedPreviousEnding, loadedState, { previousChapter, previousContent }] = await Promise.all([
+      loadWritingSkill(),
+      readStyle().catch(() => null),
+      loadSummarySpec(),
+      chapterNumber > 1 ? readPreviousEnding().catch(() => "") : Promise.resolve(""),
+      readState().catch(() => undefined),
+      persistence.listChapters(bookId, chapterNumber).then(async rows => {
+        const previousChapter = rows.find(row => row.meta.number === chapterNumber);
+        if (!previousChapter?.objectPath) return { previousChapter, previousContent: undefined };
+        const previousContent = await readCachedBookFile(previousChapter.objectPath);
+        if (previousContent === null) throw new Error(`未能读取第${chapterNumber}章的已存正文，可重试恢复。`);
+        return { previousChapter, previousContent };
+      }),
+      readWorldview().catch(() => ({})),
+    ]);
+    const writingInstruction = language === "en"
+      ? "Write the current confirmed chapter in English. Start with its Markdown chapter heading. Apply the author's latest instructions and return the chapter changes after the prose."
+      : "按本章确认章纲与作者最新要求创作。第一行用 Markdown 标题写本章章号和章名，同次响应在正文后附本章变化。";
+    // Preserve the identity of already-paid native sessions from the previous index-only prompt.
+    const previousIndexOnlySystemPrompt = [
+      [
+        `# ${bookId} · 小说 Skill`,
+        `## 本书资料索引
+按已确认的本章章纲和作者要求，沿用本书文风，直接开写。遇到影响落笔的缺项，用 read_skill_resource 读取对应条目：
+- 当前写法与作者选定的表达规范：SKILL.md。
+- 人物完整档案：book/characters，传 names；当前状态与伏笔：book/state。
+- 书内文风：book/style；表达例证：book/style-examples；上章结尾：book/previous。
+- 世界设定与境界：book/worldview；复盘细则：${SKILL_FILE_NAMES.chapter_outline}。`,
+        request.tianyanContext?.trim() ? "- 本章推演：book/simulation。" : "",
+        `- 母本绑定：${sourceBinding.templateIds?.join("、") || "按本书已保存的绑定"}。正史终局：book/source-finale；查证片段：book/mother-source，传 query。`,
+      ].filter(Boolean).join("\n\n"),
+      writingInstruction,
+    ].join("\n\n");
+    const renderedWritingSkill = [renderSkill(loadedWritingSkill), strategyBlock].filter(Boolean).join("\n\n");
+    // L1: Keep systemPrompt strictly static-first for cross-book and cross-chapter Prompt Cache hits.
+    const bookSkillIndex = [
+      writingInstruction,
+      renderedWritingSkill,
+      `## 本书资料索引（L3 按需查阅）
+核心写法、上章结尾、本章状态、近期摘要、伏笔与出场人物核心卡（人设/能力/关系/境界/经历）已直接提供。常规章节信息齐全时请**零工具调用直接落笔**；仅当确实缺少某个未给出的具体细节且影响落笔时，在同一轮中**并行**调用 read_skill_resource 一次性取齐，避免分多轮逐条查询：
+- 人物完整档案：book/characters，传 names（省略时返回名册）。
+- 历史章节摘要与完整状态：book/state；世界设定与境界：book/worldview。
+- 长期记忆与前文检索：book/memory，传 query。
+- 表达例证：book/style-examples；正史终局：book/source-finale；复盘细则：${SKILL_FILE_NAMES.chapter_outline}。
+- 母本查证片段：book/mother-source，传 query。`,
+      loadedStyle?.trim() ? `## 本书文风指南\n${loadedStyle.trim()}` : "",
+      sourceBinding.templateIds?.length ? `母本绑定：${sourceBinding.templateIds.join("、")}。` : "",
+    ].filter(Boolean).join("\n\n");
+    const systemPrompt = bookSkillIndex;
+    const agentCardContract = chapterChangesProtocol(chapterNumber, summarySpec || undefined);
+    const preflight = prepareWritingPreflight({ chapterNumber, language });
+    // L2: Place book-static context strictly before per-chapter dynamic blocks to maximize cross-chapter KV prefix caching.
+    const userPrompt = [
+      originalIntentBlock,
+      sourceBinding.direction !== originalIntent ? sourceBinding.direction : "",
+      `${language === "en" ? "Confirmed chapter plan" : "本章已确认章纲"} · ${chapterNumber}\n${activeChapter}`,
+      loadedPreviousEnding ? `上章结尾（承接参考）\n${loadedPreviousEnding}` : "",
+      loadedState?.leanPrompt ? `本章状态、记忆与出场人物锚点（供正文与 <CHAPTER_CHANGES_JSON> 使用）\n${loadedState.leanPrompt}` : "",
+      request.tianyanContext?.trim() ? `本章推演参考\n${request.tianyanContext.trim()}` : "",
+      agentCardContract,
+      feedback,
+      authorBlock,
+      request.expertBotPrompt?.trim() || "",
+    ].filter(Boolean).join("\n\n");
+    const previousIndexOnlyUserPrompt = [
+      `${language === "en" ? "Confirmed chapter plan" : "本章已确认章纲"} · ${chapterNumber}\n${activeChapter}`,
+      originalIntentBlock, sourceBinding.direction !== originalIntent ? sourceBinding.direction : "",
+      feedback, authorBlock, chapterChangesProtocol(chapterNumber),
+    ].filter(Boolean).join("\n\n");
+    const writerMessages = [{ role: "system" as const, content: systemPrompt }, { role: "user" as const, content: userPrompt }];
     const requestInventory = inventoryWritingRequest({ chain: "chapter.writer", messages: writerMessages, blocks: [
-      { id: "writer-skill", source: writingSkill.sourcePath, role: "system", text: skillMarkdown, protection: "protected" },
-      { id: "chapter-recap", source: SKILL_FILE_NAMES.chapter_outline, role: "system", text: recapSpec, protection: "protected" },
+      { id: "writer-skill", source: "book:novel-skill-index", role: "system", text: bookSkillIndex, protection: "protected" },
       { id: "agent-contract", source: "agent-card-contract", role: "user", text: agentCardContract, protection: "protected" },
-      { id: "worldview", source: "confirmed-worldview", role: "user", text: worldviewSlice, protection: "protected" },
-      { id: "characters", source: "confirmed-characters", role: "user", text: characterSlice, protection: "protected" },
-      { id: "chapter-state", source: "chapter-state-hooks-profile-references", role: "user", text: changeContext.prompt, protection: "protected" },
-      ...(openingContinuity ? [{ id: "previous-chapter-ending", source: "previous-chapter-prose", role: "user" as const, text: openingContinuity, protection: "protected" as const }] : []),
       { id: "chapter-outline", source: "confirmed-active-chapter", role: "user", text: activeChapter, protection: "protected" },
-      ...[...writerSources, ...sourceReferenceSources].map((source, index) => ({ id: `source-${index}`, source: source.source, role: "user" as const, text: source.excerpt ?? "", protection: "unclassified" as const })),
-      ...(originalIntent ? [{ id: "original-intent", source: "author", role: "user" as const, text: originalIntent, protection: "protected" as const }] : []),
-      ...(authorInstruction ? [{ id: "author-instruction", source: "author", role: "user" as const, text: authorInstruction, protection: "protected" as const }] : []),
-      ...(feedback ? [{ id: "review-feedback", source: "review", role: "user" as const, text: feedback, protection: "protected" as const }] : []),
+      ...(originalIntent ? [{ id: "original-intent", source: "author", role: "user", text: originalIntent, protection: "protected" as const }] : []),
+      ...(authorInstruction ? [{ id: "author-instruction", source: "author", role: "user", text: authorInstruction, protection: "protected" as const }] : []),
+      ...(feedback ? [{ id: "review-feedback", source: "review", role: "user", text: feedback, protection: "protected" as const }] : []),
     ] });
     const tracedPreflight = { ...preflight, trace: { ...preflight.trace, requestInventory } };
-    await observeExecutionSpan('chapter.prepare-trace',prepareScope,()=>saveWritingPreflightTrace(bookDir, tracedPreflight, systemPrompt, writerMessages[1]!.content));
+    // Debug preflight trace must not add S3/PG latency onto TTFT.
+    void observeExecutionSpan('chapter.prepare-trace', prepareScope, () =>
+      saveWritingPreflightTrace(bookDir, tracedPreflight, systemPrompt, writerMessages[1]!.content),
+    ).catch(() => undefined);
     // The model chooses the next operation; existing services supply evidence and candidates.
     // A native conversation persists drafts and tool receipts independently of final chapter commit.
     let reviewEvidence: ReviewEvidenceReport | undefined;
@@ -350,8 +431,7 @@ export class CreationCycleAgent implements CyclePlanPort, ChapterWritePort {
         onGovernanceStage?.("auditor");
         const auditor = new ContinuityAuditor({ ...this.context, signal: request.signal, requestId: undefined, retryProviderRequest: undefined }, { reviewEvidencePort: this.options.reviewEvidencePort });
         const audit = await auditor.auditChapter(bookDir, draft, Number(request.input.chapterNumber), genre, {
-          chapterIntent: reviewIntent, chapterMemo, contextPackage: governedContext?.contextPackage,
-          ruleStack: governedContext?.ruleStack, parentExecution: request.parentExecution,
+          chapterIntent: reviewIntent, parentExecution: request.parentExecution,
         });
         account(audit.tokenUsage);
         reviewEvidence = audit.reviewEvidence;
@@ -379,12 +459,15 @@ export class CreationCycleAgent implements CyclePlanPort, ChapterWritePort {
     onGovernanceStage?.("writer");
     report?.({ stage: "writer", status: "running", message: "正文 Agent 正在按需查阅资料并生成正文与章变化；收到的文本由程序保存。" });
     await this.context.onStageText?.({ phase: "start", stage: "chapter_write", label: "正文 Agent" });
-    const previousChapter = (await getBookPersistence().listChapters(String(request.input.bookId)))
-      .find(row => row.meta.number === Number(request.input.chapterNumber));
-    const previousContent = previousChapter?.objectPath
-      ? await getBookPersistence().readFile(String(request.input.bookId), previousChapter.objectPath) : undefined;
-    const identity = { generationInput, messages: writerMessages, formalBefore: { path: previousChapter?.objectPath ?? null, content: previousContent ?? null }, parent: request.parentExecution
-      ? { workflowId: request.parentExecution.workflowId, stepId: request.parentExecution.stepId } : undefined };
+    const generation = String(request.input.creationGenerationRevision ?? draftKey.generationRevision);
+    const identity = { generationRevision: generation, messages: writerMessages, promptContext,
+      formalBefore: { path: previousChapter?.objectPath ?? null, content: previousContent ?? null }, parent: request.parentExecution
+        ? { workflowId: request.parentExecution.workflowId, stepId: request.parentExecution.stepId } : undefined };
+    const legacyIdentity = async () => ({ generationRevision: identity.generationRevision,
+      messages: [{ role: "system", content: previousIndexOnlySystemPrompt },
+        { role: "user", content: previousIndexOnlyUserPrompt }],
+      promptContext,
+      formalBefore: identity.formalBefore, parent: identity.parent });
     recordExecutionSpan('chapter.prepare-ready',preparationStarted,prepareScope);
     // 重试:草稿行里整篇正文还在,直接复用;否则跑会话(会话内部另有 PG 侧付费草稿恢复)。
     if (canReuseWriter) report?.({ stage: "writer", status: "done", message: "已恢复本章保存的正文草稿结果。", reusedFrom: "chapter_draft" });
@@ -393,12 +476,19 @@ export class CreationCycleAgent implements CyclePlanPort, ChapterWritePort {
       : await withLlmCallScope({ stage: "chapter.agent-writer" }, async () => {
       const result = await runChapterWritingSession({
         context: this.context, bookId: String(request.input.bookId), chapterNumber: Number(request.input.chapterNumber),
-        language, targetLength: chapterWordCount, instructions: [systemPrompt,request.expertBotPrompt].filter(Boolean).join("\n\n"), materials: writerMessages[1]!.content,
+        language, targetLength: chapterWordCount, instructions: systemPrompt, materials: writerMessages[1]!.content,
         temperature: await writerTemperature(), signal: request.signal, assertActive: request.assertActive,
-        ...(request.parentExecution ? { identity, attempt: request.parentExecution.attempt } : {}),
+        ...(request.parentExecution ? { identity, attempt: request.parentExecution.attempt,
+          workflowRequest: {
+            generation,
+            id: `${request.parentExecution.workflowId}:${request.parentExecution.stepId}:${request.parentExecution.attempt}`,
+          },
+          ...(request.parentExecution.attempt > 1 || request.priorRequestIds?.length ? { legacyIdentity } : {}) } : {}),
+        priorRequestIds: request.priorRequestIds,
         initialDraft: previousContent ?? undefined,
         skipFormatRepair: regenerated,
         repairPendingMetadata,
+        indexedBookMaterials: true,
         check, normalize: async (draft, targetLength = chapterWordCount) => {
           const normalized = await this.normalizeChapterLength(draft, targetLength, language, reviewIntent, request.signal);
           if (normalized.usage) toolUsage = mergeWorkflowUsage(toolUsage, normalized.usage);
@@ -406,40 +496,66 @@ export class CreationCycleAgent implements CyclePlanPort, ChapterWritePort {
         },
         extraTools: [...(this.options.referenceTools ?? []), {
           name: "read_skill_resource", label: "读取 Skill 资源", replay: "safe" as const,
-          description: "按需读取额外的写作 Skill 资源，使用文件名与返回的 nextCursor 分页。当前章必用的复盘要素已装载。",
-          parameters: Type.Object({ path: Type.String(), cursor: Type.Optional(Type.Integer({minimum:0})) }),
+          description: "从当前小说 Skill 的资料索引读取一项材料。人物档案用 names 指定名字，母本检索用 query 指定问题。长资源可按 nextCursor 分页。",
+          parameters: Type.Object({ path: Type.String(), cursor: Type.Optional(Type.Integer({minimum:0})),
+            names: Type.Optional(Type.Array(Type.String())), query: Type.Optional(Type.String()) }),
           execute: async (_id: string, params: unknown): Promise<{ content: Array<{ type: "text"; text: string }>; details: unknown }> => {
-            const args = params as {path:string;cursor?:number};
+            const args = params as {path:string;cursor?:number;names?:readonly string[];query?:string};
             // 用户订阅的技能包资源永远优先：作者指定用什么就用什么。找不到（或没订阅）
             // 再兜底内置——包内 skills/ 白名单文件（SKILL_FILE_NAMES 合法文件名，防任意路径读）。
-            const resource = await readSelectedSkillResource(args.path, args.cursor);
-            if (resource) return { content: [{type:"text" as const,text:JSON.stringify(resource)}], details: resource };
-            const safeName = Object.values(SKILL_FILE_NAMES).find(name => name === args.path.trim());
-            if (safeName) {
-              const text = readFileSync(join(SKILLS_ROOT, safeName), "utf8");
-              const cursor = args.cursor ?? 0, maxChars = 12_000;
-              const slice = text.slice(cursor, cursor + maxChars);
-              const nextCursor = cursor + maxChars < text.length ? cursor + maxChars : null;
-              return { content: [{type:"text" as const,text:slice}], details: { path: safeName, nextCursor, totalChars: text.length } };
+            const path = args.path.trim();
+            let text: string | null;
+            const indexed = resources.get(path);
+            if (path === "SKILL.md") {
+              text = renderedWritingSkill;
+            } else if (indexed) {
+              text = await indexed(args);
+            } else {
+              const resource = await readSelectedSkillResource(path, args.cursor);
+              if (resource) return { content: [{ type: "text", text: JSON.stringify(resource) }], details: resource };
+              if (path === SKILL_FILE_NAMES.chapter_outline) {
+                text = renderSkill(await loadChapterOutlineSkill());
+              } else if (Object.values(SKILL_FILE_NAMES).includes(path)) {
+                text = readFileSync(join(SKILLS_ROOT, path), "utf8");
+              } else {
+                // An author may name a book file directly. Follow the exact path through the same reader.
+                text = await readCachedBookFile(path);
+              }
             }
-            const available = Object.values(SKILL_FILE_NAMES).join("、");
-            return { content: [{type:"text" as const,text:`没有这个 Skill 资源；可用：${available}`}], details: null };
+            if (!text?.trim()) {
+              return { content: [{ type: "text", text: "当前条目暂无可用材料。可按 SKILL.md 中的引用选择相关资料，或依据已确认章纲继续。" }], details: null };
+            }
+            const cursor = args.cursor ?? 0;
+            const page = { path, content: text.slice(cursor, cursor + 12000), totalChars: text.length,
+              nextCursor: cursor + 12000 < text.length ? cursor + 12000 : null };
+            return { content: [{ type: "text", text: JSON.stringify(page) }], details: page };
           },
         }, {
           name: "compose_context", label: "整理写作资料", replay: "safe",
-          description: "按需调用原有编排师，检索书内记忆、规则、前文及风格资料并整理成上下文。失败可用目录与读取工具自行补充。",
-          parameters: Type.Object({}),
-          execute: async () => {
-            return {content:[{type:"text",text:changeContext.prompt}],details:{sources:Object.keys(changeContext.files)}};
+          description: "按具体缺项读取本书资料。state 为当前状态、档案引用与伏笔；worldview 为设定与境界；characters 按 names 中的人名取档案，省略时仅返回名册；previous 为上一章结尾；simulation 为本章推演。",
+          parameters: Type.Object({ section: Type.Optional(Type.Union([
+            Type.Literal("state"), Type.Literal("worldview"), Type.Literal("characters"),
+            Type.Literal("previous"), Type.Literal("simulation"),
+          ])), names: Type.Optional(Type.Array(Type.String())) }),
+          execute: async (_id, args) => {
+            const section = (args as { section?: string }).section ?? "state";
+            let text: string;
+            switch (section) {
+              case "worldview": text = await readWorldviewResource(); break;
+              case "characters": text = await readCharactersResource((args as { names?: string[] }).names); break;
+              case "simulation": text = request.tianyanContext; break;
+              case "previous": text = await readPreviousEnding(); break;
+              default: text = (await readState()).prompt;
+            }
+            return { content: [{ type: "text", text }], details: { section } };
           },
         }, {
           name: "retrieve_source_reference", label: "查阅母本素材", replay: "safe",
           description: "按当前写作问题检索已绑定母本的相关章节卡、写法与循环素材；不需要时可跳过。",
           parameters: Type.Object({ query: Type.String() }),
           execute: async (_id, args) => {
-            const source = await sourceReferenceOrSkip({ ...sourceReferenceBase(request.input), stage: "chapter",
-              query: String((args as { query: string }).query), chapterStart: Number(request.input.chapterNumber), chapterEnd: Number(request.input.chapterNumber), signal: request.signal });
-            return { content: [{ type: "text", text: source || "没有可用母本材料。可读取书内资料或继续当前创作。" }], details: { available: Boolean(source) } };
+            const source = await readMotherSource(String((args as { query: string }).query));
+            return { content: [{ type: "text", text: source || "没有可用母本材料。可依据已确认章纲继续。" }], details: { available: Boolean(source) } };
           },
         }],
       });
@@ -447,7 +563,7 @@ export class CreationCycleAgent implements CyclePlanPort, ChapterWritePort {
       });
     if (!canReuseWriter || (draft && generated.content !== draft.content)) {
       // 付费正文第一时间进草稿行(短事务):此后任何一步崩,重试都零模型费。
-      await saveChapterDraft({ ...draftKey, content: generated.content, inputDigest: draftInputDigest });
+      await saveChapterDraft({ ...draftKey, content: generated.content, inputDigest: await draftDigest() });
     }
     // A regenerated draft can be newer than the formal text if its previous save was interrupted.
     // A later formal edit still wins when resuming that draft.
@@ -465,7 +581,7 @@ export class CreationCycleAgent implements CyclePlanPort, ChapterWritePort {
     const agents = cards.length ? cards.map(card => ({ ...card })) : undefined;
     reviewEvidence = generated.reviewEvidence;
     report?.({ stage: "writer", status: "done", message: "正文已生成，程序正在保存同次响应的本章变化。" });
-    const changes = parseChapterChanges(generated.content,{chapterNumber:Number(request.input.chapterNumber),profiles:chapterProfiles,hookIds:changeContext.hookIds});
+    const changes = parseChapterChanges(generated.content,{chapterNumber,profiles:await (profiles ??= readProfiles()),hookIds:(await readState()).hookIds});
     await this.context.onStageText?.({ phase: "complete", stage: "chapter_write", label: "正文已保存", text: content });
     const settlement = await settleCreationChapter({ ...this.context, signal: request.signal, requestId: undefined }, {
       bookId: String(request.input.bookId), chapterNumber: Number(request.input.chapterNumber),

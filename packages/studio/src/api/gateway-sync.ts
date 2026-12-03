@@ -14,6 +14,7 @@
 import {
   listUserCredentials, putUserCredential, revokeUserCredential, readUserModelConfig,
 } from "@skoob/core/db";
+import { clearUserModelListCache } from "./llm/model-resolver.js";
 import { listGatewayKeys, type GatewayAuth } from "./sub2api-keys.js";
 
 export interface GateKeySummary {
@@ -97,6 +98,9 @@ export async function syncGatewayKeys(deps: GatewayAuthDeps): Promise<GateSummar
   } else {
     // 中转站一把生效的都没有：吊销本地行——他删了钥匙，本地不能再算"已接入"
     await revokeUserCredential(deps.userId, "gaotk");
+  }
+  if (!existing || existing.upstreamId !== next?.id) {
+    clearUserModelListCache(deps.userId, "gaotk");
   }
 
   return {

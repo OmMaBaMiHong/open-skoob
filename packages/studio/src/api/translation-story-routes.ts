@@ -7,6 +7,7 @@
  */
 import { Hono } from "hono";
 import { ApiError } from "./errors.js";
+import { attachmentDisposition } from "./download-zip.js";
 import { resolveProjectImageFile, safeUploadFileName, parseDataUrl } from "./server.js";
 import { toPosixPath } from "@skoob/core";
 import { mkdir, writeFile, readdir, stat } from "node:fs/promises";
@@ -308,12 +309,6 @@ export function registerTranslationAndStoryGraphRoutes(
 }
 
 /* ── 随路由搬来的专用助手（server 内已无其他使用者）── */
-
-function attachmentDisposition(fileName: string): string {
-  const safeAscii = fileName.replace(/[^A-Za-z0-9._-]+/g, "_") || "download";
-  return `attachment; filename="${safeAscii}"; filename*=UTF-8''${encodeURIComponent(fileName)}`;
-}
-
 
 async function buildTarArchive(sourceDir: string, packageRootName: string): Promise<Buffer> {
   const files = await listArchiveFiles(sourceDir);

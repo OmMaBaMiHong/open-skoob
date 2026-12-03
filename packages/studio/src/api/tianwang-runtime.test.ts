@@ -147,7 +147,7 @@ describe.runIf(hasTestDatabase)("Studio Tianwang runtime", () => {
     }
     // Simulate old records with no cached projection and already-due retry timestamps.
     const pool = currentStore!.schema.pool;
-    await pool.query("UPDATE workflow_streams SET next_run_at='2020-01-01', status=NULL, snapshot_json=NULL");
+    await pool.query("UPDATE workflow_streams SET next_run_at='2020-01-01', status=NULL");
     const before = (await pool.query("SELECT * FROM workflow_streams ORDER BY workflow_id")).rows;
     const runtime = await createStudioTianwangRuntime({
       eventStore: store, projectRoot: root, environment: {}, loadConfig: async () => projectConfig(),
@@ -199,18 +199,21 @@ describe.runIf(hasTestDatabase)("Studio Tianwang runtime", () => {
     runtime.setCreationLoopRunner(run);
     vi.spyOn(runtime, "listRunnableWorkflowIds").mockResolvedValueOnce([id]);
     const read = store.read.bind(store);
-    let reads = 0;
-    vi.spyOn(store, "read").mockImplementation(async (workflowId, after) => {
-      if (workflowId === id && ++reads === 2) {
+    const readSpy = vi.spyOn(store, "read");
+    const snapshot = store.snapshot.bind(store);
+    let checks = 0;
+    vi.spyOn(store, "snapshot").mockImplementation(async (workflowId, options) => {
+      if (workflowId === id && ++checks === 2) {
         await store.append(id, await store.version(id), [nextState === "fatal"
           ? { type: "step.failed", data: { stepId: "outline", error: "Invalid outline checkpoint manifest." } }
           : { type: `workflow.${nextState}`, data: {} }]);
       }
-      return read(workflowId, after);
+      return snapshot(workflowId, options);
     });
     try {
       await runtime.tick();
-      expect(reads).toBe(2);
+      expect(checks).toBe(2);
+      expect(readSpy).not.toHaveBeenCalled();
       expect(run).not.toHaveBeenCalled();
       expect((await read(id)).some(event => event.type === "workflow.resumed")).toBe(false);
       expect(await runtime.readWorkflow(id)).toMatchObject({ status: nextState === "fatal" ? "failed" : nextState });

@@ -7,6 +7,8 @@
  *
  * 正文与本章变化同次返回，保存与投影由程序执行。simulate 可另有作者选择的仿真。
  */
+import { WorkflowStepPrerequisite } from "../workflow/contracts.js";
+import { chapterWriterStep } from "./model.js";
 import type { CreationProgressEvent } from "../agents/base.js";
 import type { ReviewEvidenceExecution, ReviewEvidenceRef, ReviewEvidenceReport } from "../agents/review-evidence.js";
 import type { CreationLoopStepExecution, CreationLoopStepHandlers } from "./service.js";
@@ -15,7 +17,7 @@ import { getSimulationHooks } from "./simulation-hooks-registry.js";
 import { simulationFallback } from "./simulation-hooks.js";
 import { renderTianyanContext, readTianyanTrajectoryInput } from "./tianyan-input.js";
 import { getAgentSync } from "./agent-sync-registry.js";
-import { loadChapterDraft, saveChapterDraftSimulation } from "../db/chapter-draft-store.js";
+import { loadChapterDraft, saveChapterDraftSimulation, type ChapterDraftRow } from "../db/chapter-draft-store.js";
 import { observeExecutionSpan } from '../utils/execution-span.js';
 import { getBookPersistence } from "../state/book-persistence.js";
 import { withLlmCallScope } from "../llm/call-log.js";
@@ -33,11 +35,15 @@ export interface ChapterWritePort {
     readonly assertActive?: () => Promise<void>;
     readonly retryProviderRequest?: boolean;
     readonly retryPendingEffects?: boolean;
+    readonly priorRequestIds?: readonly string[];
     readonly reviewFeedback?: string;
     readonly expertBotPrompt?: string;
     readonly cyclePlan: Readonly<Record<string, unknown>>;
-    readonly worldview: Readonly<Record<string, unknown>>;
-    readonly character: Readonly<Record<string, unknown>>;
+    readonly draftRow?: ChapterDraftRow | null;
+    readonly readWorldview?: () => Promise<Readonly<Record<string, unknown>>>;
+    readonly readCharacters?: () => Promise<Readonly<Record<string, unknown>>>;
+    readonly worldview?: Readonly<Record<string, unknown>>;
+    readonly character?: Readonly<Record<string, unknown>>;
     readonly tianyanContext: string;
   }): Promise<{
     readonly content: string;
@@ -61,24 +67,26 @@ export function createChapterWriteHandler(port: ChapterWritePort, options: {
 } = {}): Pick<CreationLoopStepHandlers, "chapter_write"> {
   return {
     chapter_write: async (execution) => {
-      // 当前章所属卷的 chapter_plan:步骤 id 带卷首章号(chapter_plan-1/2/...),
-      // 必须按章号匹配当前卷,不能查无编号的 "chapter_plan"(旧代码 bug:
-      // confirmedOutputs 的 key 是 "chapter_plan-N",永远查不到 → 章节正文必挂)。
-      const cyclePlan = findCurrentCyclePlan(execution);
+      // The writer owns a reference to the confirmed outline of its small cycle.
+      const planId = String(execution.input.chapterPlanStepId);
+      const cyclePlan = chapterOutlineFor(execution, readConfirmedOutput(execution, planId));
       const bookIdForSim = typeof execution.input.bookId === "string" ? execution.input.bookId : "";
       // 草稿行机制(2026-10-29 老板裁决):文件检查点退役,付费产物(预演/正文)进 PG 草稿行。
       const generationRevision = String(execution.input.chapterGenerationRevision ?? `${execution.context.workflowId}:initial`);
       const draftRow = bookIdForSim ? await loadChapterDraft(bookIdForSim, Number(execution.input.chapterNumber)) : null;
-      const worldview = readConfirmedOutput(execution, "worldview");
-      // 智能体 = 智能体(合二为一):从世界观 + 大纲的结构化实体合并,
-      // 不再有独立的角色设计步骤。
-      const outline = readConfirmedOutput(execution, "outline");
-      // 优先按章纲出场名单（本循环实际参与）从 agent_cards 取完整档案供正文消费；
-      // 无名单/无缓存时兜底用世界观+大纲结构化实体合并。
-      const cyclePlanAgents = Array.isArray((cyclePlan as { agents?: unknown }).agents)
-        ? (cyclePlan as { agents: ReadonlyArray<{ name?: string; roleInCycle?: string }> }).agents
-        : [];
-      let character = await loadChapterAgents(bookIdForSim, cyclePlanAgents, worldview, outline, { signal: execution.context.signal, assertActive: execution.context.assertActive });
+      const material = async (id: string) =>
+        execution.confirmedOutputs[id] ?? await execution.readConfirmedMaterial?.(id) ?? readConfirmedOutput(execution, id);
+      const cyclePlanAgents = Array.isArray(cyclePlan.agents)
+        ? cyclePlan.agents as ReadonlyArray<{ name?: string; roleInCycle?: string }> : [];
+      let worldview: ReturnType<typeof material> | undefined;
+      const readWorldview = () => worldview ??= material("worldview");
+      let characters: ReturnType<typeof loadChapterAgents> | undefined;
+      const readCharacters = () => characters ??= loadChapterAgents(
+        bookIdForSim,
+        cyclePlanAgents,
+        () => Promise.all([readWorldview(), material("outline")]).then(([world, outline]) => buildAgentsFromOutputs(world, outline)),
+        { signal: execution.context.signal, assertActive: execution.context.assertActive },
+      );
       const simDir = typeof execution.input.tianyanSimDir === "string"
         ? execution.input.tianyanSimDir.trim()
         : "";
@@ -147,15 +155,15 @@ export function createChapterWriteHandler(port: ChapterWritePort, options: {
         },
         retryProviderRequest: execution.context.retryProviderRequest,
         retryPendingEffects: execution.retryPendingEffects,
+        priorRequestIds: execution.priorChapterRequestIds,
         assertActive: execution.context.assertActive,
         reviewFeedback: execution.reviewFeedback,
         expertBotPrompt: execution.expertBotPrompt,
         // 本章章纲:chapter_plan 的 active_chapter 只覆盖第 1 章(卷首章),
         // 后续章必须按 chapterNumber 从 chapters 列表取对应章纲——否则
         // 第 2/3/4 章全部消费第 1 章章纲(标题/冲突全错,章节名重复)。
-        cyclePlan: chapterOutlineFor(execution, cyclePlan),
-        worldview,
-        character,
+        cyclePlan,
+        draftRow, readWorldview, readCharacters,
         tianyanContext,
       });
       try {
@@ -251,35 +259,20 @@ export function createChapterWriteHandler(port: ChapterWritePort, options: {
       const cycleChapters = Array.isArray((cyclePlan as { chapters?: unknown }).chapters)
         ? (cyclePlan as { chapters: ReadonlyArray<{ chapter_num?: unknown }> }).chapters
         : [];
-      const lastChapter = Math.max(
+      const range = typeof cyclePlan.chapter_range === "string" ? /^(\d+)\s*[-–—至]\s*(\d+)$/.exec(cyclePlan.chapter_range.trim()) : null;
+      const lastChapter = range ? Number(range[2]) : Math.max(
         0,
         ...cycleChapters.map((c) => typeof c.chapter_num === "number" ? c.chapter_num : 0),
       );
       const atCycleEnd = currentChapter >= lastChapter && lastChapter > 0;
-      const nextSteps = atCycleEnd
-        ? [
-          {
-            id: `chapter_plan-${currentChapter + 1}`,
-            type: "chapter_plan" as const,
-            version: 1,
-            input: { ...execution.input, chapterNumber: currentChapter + 1 },
-            requiresReview: !isAutoApproved(execution),
-          },
-          {
-            id: `chapter_write-${currentChapter + 1}`,
-            type: "chapter_write" as const,
-            version: 1,
-            input: { ...execution.input, chapterNumber: currentChapter + 1 },
-            requiresReview: !isAutoApproved(execution),
-          },
-        ]
-        : [{
-          id: `chapter_write-${currentChapter + 1}`,
-          type: "chapter_write" as const,
-          version: 1,
-          input: { ...execution.input, chapterNumber: currentChapter + 1 },
-          requiresReview: !isAutoApproved(execution),
-        }];
+      const nextPlanId = atCycleEnd ? `chapter_plan-${currentChapter + 1}` : planId;
+      const nextChapter = currentChapter + 1;
+      const needsReview = !isAutoApproved(execution);
+      const writer = chapterWriterStep(execution.input, nextChapter, nextPlanId, needsReview);
+      const nextSteps = atCycleEnd ? [{
+        id: nextPlanId, type: "chapter_plan", version: 1,
+        input: { ...execution.input, chapterNumber: nextChapter }, requiresReview: needsReview,
+      }, writer] : [writer];
       return {
         artifacts: [artifact],
         output,
@@ -303,21 +296,19 @@ export function createChapterWriteHandler(port: ChapterWritePort, options: {
 async function loadChapterAgents(
   bookId: string,
   manifest: ReadonlyArray<{ name?: string; roleInCycle?: string }>,
-  worldview: Readonly<Record<string, unknown>>,
-  outline: Readonly<Record<string, unknown>>,
+  readFallback: () => Promise<Readonly<Record<string, unknown>>>,
   execution?: AgentSyncExecution,
 ): Promise<Readonly<Record<string, unknown>>> {
-  const fallback = buildAgentsFromOutputs(worldview, outline);
-  if (!bookId || manifest.length === 0) return fallback;
+  if (!bookId || manifest.length === 0) return readFallback();
   const agentSync = getAgentSync();
-  if (!agentSync) return fallback;
+  if (!agentSync) return readFallback();
   try {
     const targeted = typeof agentSync.readProfilesForObservation === "function";
     const records = targeted
       ? await agentSync.readProfilesForObservation(bookId, manifest.flatMap(item => item.name ? [{ name: item.name }] : []), execution)
       : await agentSync.load(bookId);
     const cards = records.map(record => ({ ...record, ...normalizeAgentRecord(record) }));
-    if (cards.length === 0) return fallback;
+    if (cards.length === 0) return readFallback();
     const byName = new Map(cards.map((c) => [c.name, c]));
     // 角色在历次推演里沉淀的手段与吃过的亏挂在名册卡上（快照里没有）：本章出场的角色带上，写出来的言行与经历一致。
     const { memories, realms } = await chapterAgentMemories(bookId, manifest.flatMap(item => item.name ? [item.name] : []), targeted ? records : undefined);
@@ -350,10 +341,10 @@ async function loadChapterAgents(
     }
     return listed.length > 0
       ? { roles: listed, source: "cycle-manifest" }
-      : fallback;
+      : readFallback();
   } catch {
     execution?.signal?.throwIfAborted(); await execution?.assertActive?.();
-    return fallback;
+    return readFallback();
   }
 }
 
@@ -465,36 +456,6 @@ function readConfirmedOutput(
   return output as Readonly<Record<string, unknown>>;
 }
 
-/**
- * 当前章所属循环卷的 chapter_plan 确认产出。
- * 步骤 id 形如 chapter_plan-<卷首章号>:当前章号落在该卷区间内时匹配它。
- * 找不到时回退到序号最大的 chapter_plan-N(首次运行时卷首章未知)。
- */
-function findCurrentCyclePlan(execution: CreationLoopStepExecution): Readonly<Record<string, unknown>> {
-  const keys = Object.keys(execution.confirmedOutputs).filter((key) => key.startsWith("chapter_plan-"));
-  const chapterNumber = typeof execution.input.chapterNumber === "number"
-    && Number.isInteger(execution.input.chapterNumber)
-    ? execution.input.chapterNumber
-    : 0;
-  const candidates = keys
-    .map((key) => ({ key, num: Number(key.slice("chapter_plan-".length)) }))
-    .filter((candidate) => Number.isFinite(candidate.num));
-  candidates.sort((a, b) => b.num - a.num);
-  const current = chapterNumber > 0
-    ? candidates.find((candidate) => candidate.num <= chapterNumber)
-    : candidates[0];
-  const key = current?.key;
-  const output = key ? execution.confirmedOutputs[key] : undefined;
-  const priorPlan = execution.input.priorChapterPlan as { chapter_num?: number } | undefined;
-  if (!output && priorPlan?.chapter_num === chapterNumber) {
-    return { active_chapter: priorPlan, chapters: [priorPlan] };
-  }
-  if (!output || typeof output !== "object" || Array.isArray(output)) {
-    throw new Error(`Creation Loop confirmed ${key ?? "chapter_plan"} output is invalid.`);
-  }
-  return output as Readonly<Record<string, unknown>>;
-}
-
 /** 读正整数(章节号等)。 */
 function readPositiveInteger(value: unknown, name: string): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
@@ -507,27 +468,20 @@ function readPositiveInteger(value: unknown, name: string): number {
  * 按当前章号取本章章纲(覆盖 active_chapter)。
  * chapter_plan 产出的结构:{cycle, chapter_range, chapters: [{chapter_num, title, purpose, ...}], active_chapter}。
  * active_chapter 是卷首章(第 1 章)章纲;第 N 章必须从 chapters 列表取第 N 章的
- * 规划——否则后续章沿用第 1 章标题/冲突(章节名重复「第一章 电视里的女人」)。
- * chapters 未命中(章号超出规划)时回退原 active_chapter。
+ * 规划。同循环其他章节的标题与场景不可用于当前章。
  */
 function chapterOutlineFor(
   execution: CreationLoopStepExecution,
   cyclePlan: Readonly<Record<string, unknown>>,
 ): Readonly<Record<string, unknown>> {
-  const chapterNumber = typeof execution.input.chapterNumber === "number"
-    && Number.isInteger(execution.input.chapterNumber)
-    ? execution.input.chapterNumber
-    : 0;
-  if (chapterNumber <= 0) return cyclePlan;
-  const chapters = Array.isArray((cyclePlan as { chapters?: unknown }).chapters)
-    ? (cyclePlan as { chapters: ReadonlyArray<Record<string, unknown>> }).chapters
-    : [];
-  const thisChapter = chapters.find((c) => Number(c.chapter_num) === chapterNumber);
-  if (!thisChapter) return cyclePlan;
+  const number = readPositiveInteger(execution.input.chapterNumber, "chapterNumber");
   const active = cyclePlan.active_chapter as Record<string, unknown> | undefined;
-  if (Number(active?.chapter_num) === chapterNumber && Array.isArray(active?.scenes) && active.scenes.length) return cyclePlan;
-  // 覆盖 active_chapter 为本章章纲(保留 cycle 其余字段)。
-  return { ...cyclePlan, active_chapter: thisChapter };
+  const chapters = Array.isArray(cyclePlan.chapters) ? cyclePlan.chapters : [];
+  const chapter = chapters.find(entry => Number(entry?.chapter_num) === number);
+  if (Number(active?.chapter_num) === number && (!chapter || (Array.isArray(active?.scenes) && active.scenes.length))) return cyclePlan;
+  if (chapter) return { ...cyclePlan, active_chapter: chapter };
+  throw new WorkflowStepPrerequisite(String(execution.input.chapterPlanStepId), { missingChapter: number },
+    `当前小循环缺少第${number}章章纲，返回该循环补齐章纲。`);
 }
 
 /** approvalPolicy=auto 时步不要求人工确认。 */

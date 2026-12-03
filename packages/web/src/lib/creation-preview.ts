@@ -21,7 +21,7 @@ export function catalogChapters(index: ReadonlyArray<ChapterSummary>, steps: Rea
   });
 }
 
-export interface CreationPreview { bookId?: string; projectId?: string; workflowId?: string; stepId?: string; requestId?: string; updatedAt?: number; revision?: number; stage: string; label?: string; text: string; structured?: boolean; awaitingText?: boolean; draft?: boolean }
+export interface CreationPreview { bookId?: string; projectId?: string; workflowId?: string; stepId?: string; requestId?: string; callId?: string; updatedAt?: number; revision?: number; stage: string; label?: string; text: string; structured?: boolean; awaitingText?: boolean; draft?: boolean }
 export interface OutlinePreview { text: string; done: number; total: number; phase?: string; plannedVolumes?: number; totalVolumes?: number; charactersDone?: number; charactersTotal?: number; syncedCharacters?: number }
 export function outlineProgressLabel(preview: OutlinePreview): string {
   if (preview.phase === "planning") return preview.totalVolumes ? `主线骨架已保存 · 卷规划已保存 ${preview.plannedVolumes ?? 0}/${preview.totalVolumes} 卷` : "正在逐卷规划骨架，已完成批次会保留";
@@ -39,7 +39,25 @@ function stale(previous: CreationPreview | null, data: Partial<CreationPreview>)
   if (previous.requestId === data.requestId && previous.stepId === data.stepId && previous.revision !== undefined && data.revision !== undefined) return data.revision <= previous.revision;
   return (data.updatedAt ?? Infinity) < (previous.updatedAt ?? 0);
 }
+type PreviewEvent = Partial<CreationPreview> & {phase?: string; textOffset?: number; reloadText?: boolean};
+
+function deltaBase(previous: CreationPreview | null, data: PreviewEvent): string {
+  return previous && !previous.awaitingText && sameScope(previous, data) && previous.stepId === data.stepId
+    && previous.stage === data.stage && previous.requestId === data.requestId && previous.callId === data.callId ? previous.text : "";
+}
+
+export function needsCreationPreviewReload(previous: CreationPreview | null, data: PreviewEvent): boolean {
+  if (stale(previous, data)) return false;
+  return data.reloadText === true || (data.phase === "delta" && data.textOffset !== undefined && data.textOffset > deltaBase(previous, data).length);
+}
+
+// Older chapter-writing sessions tagged extracted novel prose as structured output.
+function chapterProse<T extends PreviewEvent>(data: T): T {
+  return data.bookId && data.stage === "chapter_write" && data.structured ? {...data, structured: false} : data;
+}
+
 export function restoreCreationPreview(previous: CreationPreview | null, incoming: CreationPreview | null): CreationPreview | null {
+  if (incoming) incoming = chapterProse(incoming);
   // A freshly opened page may receive the empty retry-start before its retained
   // snapshot. Fill only that empty, identical revision; never overwrite new text.
   if (previous && incoming && sameScope(previous,incoming) && previous.stepId===incoming.stepId && previous.requestId===incoming.requestId
@@ -48,15 +66,18 @@ export function restoreCreationPreview(previous: CreationPreview | null, incomin
   if (previous && sameScope(previous,incoming) && previous.stepId === incoming.stepId && !incoming.text && previous.text) return previous;
   return incoming;
 }
-export function reduceCreationPreview(previous: CreationPreview | null, data: Partial<CreationPreview> & {phase?: string}, scope?: string | {projectId:string;workflowId:string}): CreationPreview | null {
+export function reduceCreationPreview(previous: CreationPreview | null, data: PreviewEvent, scope?: string | {projectId:string;workflowId:string}): CreationPreview | null {
   if (typeof scope === "string" ? data.bookId !== scope : scope && (data.projectId !== scope.projectId || data.workflowId !== scope.workflowId)) return previous;
-  if (!data.stage || stale(previous, data)) return previous;
+  data = chapterProse(data);
+  const stage = data.stage;
+  if (!stage || stale(previous, data) || needsCreationPreviewReload(previous, data)) return previous;
   const sameStep = Boolean(previous && sameScope(previous,data) && previous.stepId === data.stepId);
-  if (data.phase === 'start') return {...data,stage:data.stage,text:sameStep ? previous?.text ?? '' : '',structured:sameStep && previous?.text ? previous.structured : data.structured,awaitingText:true};
-  if (data.phase === 'complete') return {...data,stage:data.stage,text:data.text || (sameStep ? previous?.text ?? '' : '')};
+  if (data.phase === 'start') return {...data,stage,text:sameStep ? previous?.text ?? '' : '',structured:sameStep && previous?.text ? previous.structured : data.structured,awaitingText:true};
+  if (data.phase === 'complete') return {...data,stage,text:data.text || (sameStep ? previous?.text ?? '' : '')};
   if (data.phase !== 'delta' || !data.text) return previous;
-  const same = sameStep && previous?.stage === data.stage && previous?.requestId === data.requestId;
-  return {...(same ? previous : {}),...data,stage:data.stage,awaitingText:false,structured:data.structured ?? (same && !previous?.awaitingText ? previous?.structured : false),text:(same && !previous?.awaitingText ? previous?.text ?? '' : '')+data.text};
+  const same = sameStep && previous?.stage === stage && previous?.requestId === data.requestId && previous?.callId === data.callId;
+  const base = deltaBase(previous, data);
+  return {...(same ? previous : {}),...data,stage,awaitingText:false,structured:data.structured ?? (same && !previous?.awaitingText ? previous?.structured : false),text:base.slice(0, data.textOffset) + data.text};
 }
 /** Only public output string values; never parse or display model reasoning events. */
 export function previewText(text: string, structured?: boolean, fields?: readonly string[]): string {

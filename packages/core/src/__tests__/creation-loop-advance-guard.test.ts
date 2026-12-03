@@ -67,7 +67,7 @@ function createFakeHarness(options: FakeHarnessOptions = {}): FakeHarness {
       return snapshotWith(initialStatus);
     },
     status(): WorkflowSnapshot {
-      return snapshotWith(initialStatus);
+      return snapshotWith(state.runNextCalls ? runNextStatus : initialStatus);
     },
     // 关键:永不抛异常、永远返回 running —— 旧实现在此输入下会无限循环。
     async runNext(_loopId: string, runOptions?: WorkflowRunOptions): Promise<WorkflowSnapshot> {
@@ -285,6 +285,7 @@ describe("CreationLoopService.advance 推进控制", () => {
 
 it("continues a progressing Plan beyond 256 steps with no default ceiling", async () => {
   const fake = createFakeHarness();
+  fake.harness.status = async () => snapshotWith(fake.runNextCalls === 300 ? "succeeded" : "running");
   fake.harness.runNext = async () => {
     fake.runNextCalls++;
     return { ...snapshotWith(fake.runNextCalls === 300 ? "succeeded" : "running"), version: fake.runNextCalls + 1 };

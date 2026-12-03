@@ -1,11 +1,18 @@
 import { NovelSourceLocatorSchema, sourceRagCollections, TianwangSkillPublisher, UnifiedBookSkillSchema, renderUnifiedBookSkillFiles } from "@skoob/core";
-import { readCapabilityFile, readCapabilityFilesBySlug, readLocatedObject, readNovelLocator } from "@skoob/core/db";
+import { queryStrict, readCapabilityFile, readCapabilityFilesBySlug, readLocatedObject, readNovelLocator } from "@skoob/core/db";
 import { TianwangNovelIndexSchema } from "@skoob/tianwang";
 import { ContributionSkillSchema, type ContributionBundle } from "./template-contribution-bundle.js";
 
 type Reference = NonNullable<ContributionBundle["reference"]>;
 const referencePath = "contribution-reference.json";
 const prefix = "novel-source-contributed-";
+export const CLOUD_MOTHER_LOCAL_PREFIX = "contributed-local-";
+
+export async function readInstalledCloudMother(owner: string, slug: string): Promise<string | null> {
+  const [row] = await queryStrict<{ local_skill_id: string }>(
+    "SELECT local_skill_id FROM cloud_mother_install WHERE local_slug=$1 AND owner_user_id=$2", [slug, owner]);
+  return row?.local_skill_id ?? null;
+}
 
 export async function exportContributionReference(slug: string, graphId: string, kind: "book" | "source", imported: boolean): Promise<Reference | undefined> {
   if (imported) {

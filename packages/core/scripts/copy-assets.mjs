@@ -19,6 +19,7 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const output = process.argv[2] ?? join(root, "dist");
 
 /**
  * 运行时按 `import.meta.url` 相对寻址的资源目录 —— 少一个都是线上事故。
@@ -46,17 +47,18 @@ async function listFiles(dir) {
   return out;
 }
 
+const decoder = "db/migrations/218/convert-legacy.mjs";
 const missing = [];
 
 for (const rel of ASSET_DIRS) {
   const from = join(root, "src", rel);
-  const dest = join(root, "dist", rel);
+  const dest = join(output, rel);
 
   await mkdir(dest, { recursive: true });
-  await cp(from, dest, { recursive: true, filter: (src) => !isSource(src) });
+  await cp(from, dest, { recursive: true, filter: (src) => !isSource(src) && src !== join(root, "src", decoder) });
 
   for (const file of await listFiles(from)) {
-    if (isSource(file)) continue;
+    if (isSource(file) || join(rel, file) === decoder) continue;
     if (!existsSync(join(dest, file))) missing.push(join(rel, file));
   }
 }
@@ -65,3 +67,12 @@ if (missing.length > 0) {
   console.error(`构建缺资源，这些文件没进 dist：\n  ${missing.join("\n  ")}`);
   process.exit(1);
 }
+
+
+// Ship the historical file-format reader by itself. The removed Pi execution
+// engine and model integrations remain outside the runtime dependency set.
+const { build } = await import("esbuild");
+await build({
+  entryPoints: [join(root, "src", decoder)], outfile: join(output, decoder),
+  bundle: true, platform: "node", format: "esm", target: "node24", legalComments: "eof",
+});

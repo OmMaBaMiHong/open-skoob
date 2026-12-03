@@ -335,9 +335,13 @@ export function mergeRunIntoDigest(
     posts: base.stats.posts + agent.posts,
   };
 
-  const contacts: Record<string, number> = { ...base.contacts };
-  for (const [name, n] of Object.entries(agent.dmSentTo)) contacts[name] = (contacts[name] ?? 0) + n;
-  for (const [name, n] of Object.entries(agent.dmReceivedFrom)) contacts[name] = (contacts[name] ?? 0) + n;
+  const rawContacts: Record<string, number> = { ...base.contacts };
+  for (const [name, n] of Object.entries(agent.dmSentTo)) rawContacts[name] = (rawContacts[name] ?? 0) + n;
+  for (const [name, n] of Object.entries(agent.dmReceivedFrom)) rawContacts[name] = (rawContacts[name] ?? 0) + n;
+  // Cap contacts map to top 24 most frequent contacts so long-running books never bloat JSONB.
+  const contacts: Record<string, number> = Object.fromEntries(
+    Object.entries(rawContacts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 24),
+  );
 
   // 行动线归并：本场每条 CLAIM 找最相似的旧线，够像就算同一条线又推进了一场。
   const threads = base.threads.map(thread => ({ ...thread }));

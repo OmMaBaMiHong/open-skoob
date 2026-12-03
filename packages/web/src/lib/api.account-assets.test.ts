@@ -35,7 +35,7 @@ it("does not reuse or display another account's pending book directory", async (
   await rejected; expect((await bob).books).toEqual([{ id: "private-bob" }]);
 });
 
-it("rereads merged account directories and cloud profiles while retaining local profile caching", async () => {
+it("rereads both local and cloud profiles to refresh their signed gallery URLs", async () => {
   resetApiCacheIdentity();
   let teams: unknown[] = [];
   const request = vi.fn(async (url: string) => Response.json(url.includes("/teams") ? { teams } : { agent: { uid: "same", name: "真实档案" } }));
@@ -46,7 +46,7 @@ it("rereads merged account directories and cloud profiles while retaining local 
   await fetchAgentProfile("cloud:same"); await fetchAgentProfile("cloud:same");
   expect(request).toHaveBeenCalledTimes(4);
   await fetchAgentProfile("local-same"); await fetchAgentProfile("local-same");
-  expect(request).toHaveBeenCalledTimes(5);
+  expect(request).toHaveBeenCalledTimes(6);
   expect(decodeURIComponent(routeForMode("conversation", "cloud:历史书籍"))).toBe("/library/cloud:历史书籍");
   expect(routeForMode("conversation", "local-book")).toBe("/conversation/local-book");
 });

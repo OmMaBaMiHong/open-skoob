@@ -6,22 +6,26 @@ import {
   createGeneralContextTransform, ArtifactRefSchema, estimatePiContextTokens, assertWithinContextWindow,
   type GeneralContextCompaction,
   withRequestThinkingOverride, withLlmCallScope, createExecutionLeasePump, runToolReceiptLifecycle, continuedAssistantText,
+  createVisibleThinkingReader,
   type AgentSessionConfig, type AgentMessageInput, type GeneralCapability, type GeneralRuntimeConfig, type GeneralTurnContext, type PublicEventData,
 } from "@skoob/core";
-import { GeneralAgentError, type GeneralAgentStore, type GeneralRunLease } from "@skoob/core/db";
+import { GeneralAgentError, GeneralAgentStore, type GeneralRunLease } from "@skoob/core/db";
+import { createIntentThinking, type IntentThinkingChunk } from "../chapter-thinking.js";
+import type { LiveGeneralEvent } from "./event-relay.js";
 
 type TaggedInput = UserMessage & { generalMessageId: string; generalRunId: string };
+export type GeneralWorkerTurnContext = GeneralTurnContext & { readonly showIntentThinking?: boolean };
 export interface GeneralWorkerHost {
   /** Re-resolve the stored owner's account, current eligibility and exact selected model. */
   resolve: (lease: GeneralRunLease, input: AgentMessageInput) => Promise<Omit<AgentSessionConfig, "general" | "sessionKind" | "sessionId" | "bookId">>;
   runAsOwner: <T>(ownerId: string, action: () => Promise<T>) => Promise<T>;
   inRunScope?: <T>(lease: GeneralRunLease, action: () => Promise<T>) => Promise<T>;
-  prepare: (lease: GeneralRunLease, input: AgentMessageInput, context?: GeneralPrepareContext) => Promise<GeneralTurnContext>;
+  prepare: (lease: GeneralRunLease, input: AgentMessageInput, context?: GeneralPrepareContext) => Promise<GeneralWorkerTurnContext>;
+  publishIntentThinking?: (ownerId: string, chunk: IntentThinkingChunk) => void;
+  /** Low-latency ephemeral live event broadcast (text/status/tool progress) without PG write amplification. */
+  publishLive?: (lease: GeneralRunLease, live: LiveGeneralEvent) => void;
   authorizedEffects: GeneralRuntimeConfig["authorizedEffects"];
   streamFn?: GeneralRuntimeConfig["streamFn"];
-  /** Native business packages may add typed documents, tasks, tools and hooks. */
-  durableExtensions?: (lease: GeneralRunLease, input: AgentMessageInput) => NonNullable<GeneralRuntimeConfig["durable"]>["extensions"]
-    | Promise<NonNullable<GeneralRuntimeConfig["durable"]>["extensions"]>;
   message?: (lease: GeneralRunLease, input: AgentMessageInput) => Promise<UserMessage>;
   /** Select new runs only; the decision is persisted before any model/tool work. */
   interactionEnabled?: (lease: GeneralRunLease) => boolean | Promise<boolean>;
@@ -39,6 +43,14 @@ function defaultMessage(input: AgentMessageInput): UserMessage {
     ? part.text : "引用材料：" + JSON.stringify(part.ref)).join("\n\n") };
 }
 function hasErrorCode(error: unknown, code: string) { return error instanceof GeneralAgentError && error.code === code; }
+function toolOutcome(result: { details?: unknown; isError?: boolean }) {
+  const outcome = generalToolOutcome(result);
+  return result.isError && outcome !== "cancelled" ? "failed" : outcome;
+}
+function isReconciledToolResult(message: AgentMessage | undefined): message is Extract<AgentMessage, { role: "toolResult" }> {
+  return message?.role === "toolResult"
+    && (message.details as { externalReconciled?: boolean } | undefined)?.externalReconciled === true;
+}
 function safeFailure(error: unknown): string {
   return error instanceof GeneralAgentError ? error.message : userFacingError(error);
 }
@@ -123,6 +135,9 @@ export class GeneralAgentWorker {
 
   private async execute(lease: GeneralRunLease, controller: AbortController): Promise<void> {
     let agent: Agent | undefined;
+    const publishIntentThinking = this.host.publishIntentThinking;
+    const intentThinking = publishIntentThinking && createIntentThinking(lease.ownerId, lease.sessionId, lease.id,
+      chunk => publishIntentThinking(lease.ownerId, chunk), controller.signal);
     let settledMessages: AgentMessage[] = [];
     let settledResponse: { text: string; messageId: string } | undefined;
     let cancelled = false;
@@ -151,7 +166,11 @@ export class GeneralAgentWorker {
         if (Date.now() - Math.max(lastActivityAt, heartbeatCopyAt) < 2500) return;
         const summary = WAITING_HEARTBEAT_COPY[heartbeatIndex % WAITING_HEARTBEAT_COPY.length]!;
         heartbeatIndex += 1; heartbeatCopyAt = Date.now();
-        void this.store.saveRunCheckpoint(lease, {}, [], [{ type: "status", payload: { status: "running", summary } }]).catch(() => undefined);
+        if (this.host.publishLive) {
+          this.host.publishLive(lease, { kind: "status", runId: lease.id, summary });
+        } else {
+          void this.store.saveRunCheckpoint(lease, {}, [], [{ type: "status", payload: { status: "running", summary } }]).catch(() => undefined);
+        }
       }, 1000);
     };
     // The database is the final authority: a model stop or restored receipt
@@ -204,7 +223,7 @@ export class GeneralAgentWorker {
       const executeSelectedRun = async () => {
       const resolved = await this.host.resolve(lease, current!);
       const prepareContext: GeneralPrepareContext = { resolved, domainState: new Map() };
-      let preparedContext: GeneralTurnContext | undefined;
+      let preparedContext: GeneralWorkerTurnContext | undefined;
       const baseCheckpoint = lease.checkpoint.messages ? lease.checkpoint : await this.store.previousCheckpoint(lease.ownerId, lease.sessionId, lease.id, current?.soulBot?.subjectId);
       const checkpoint = await durable(() => this.store.mergeConversationHistory(lease.ownerId, lease.sessionId, baseCheckpoint));
       let historyAppendAfter = checkpoint.historyAppendAfter;
@@ -219,7 +238,7 @@ export class GeneralAgentWorker {
         history = messages;
         settledMessages = history;
         if (agent) agent.state.messages = history;
-        await durable(() => this.store.saveRunCheckpoint(lease, { messages: history, historyAppendAfter }));
+        await durable(() => this.store.saveRunCheckpoint(lease, { messages: history.filter(m => m.role !== "system"), historyAppendAfter }));
         return history;
       };
       settledMessages = history;
@@ -227,7 +246,7 @@ export class GeneralAgentWorker {
       prepareContext.bookContext = checkpoint.bookContext as GeneralContextCompaction | undefined;
       prepareContext.commitBookContext = async (record, signal) => {
         signal?.throwIfAborted();
-        await durable(() => this.store.saveRunCheckpoint(lease, { bookContext: record, messages: agent?.state.messages ?? history, historyAppendAfter }));
+        await durable(() => this.store.saveRunCheckpoint(lease, { bookContext: record, messages: (agent?.state.messages ?? history).filter(m => m.role !== "system"), historyAppendAfter }));
         prepareContext.bookContext = record;
       };
       let interactionVersion = lease.checkpoint.interactionVersion;
@@ -310,24 +329,30 @@ export class GeneralAgentWorker {
         if (generalWaitingStatus(currentMessages) || generalUserActionFailure(currentMessages)) return [];
         const capability = preparedCapabilities.find(item => item.tool.name === message.toolName);
         if (!capability) return [];
+        const stepKey = GeneralAgentStore.toolStepKey(message.toolCallId);
         const executed = await durable(() => this.store.pool.query(
-          "SELECT slug FROM agent_tool_call WHERE run_id=$1 AND logical_step_key=$2", [lease.id, message.toolCallId]));
+          "SELECT slug FROM agent_tool_call WHERE run_id=$1 AND logical_step_key=$2", [lease.id, stepKey]));
         if (executed.rowCount) return []; // The execution ledger already supplies its real outcome.
         // Preflight/validation failures never enter the execution ledger. Publish
         // only a safe lifecycle record, atomically with the model's tool result.
-        return [{ type: "tool", payload: { callId: message.toolCallId, name: capability.tool.name,
+        return [{ type: "tool", payload: { callId: stepKey, name: capability.tool.name,
           label: generalToolDisplay({ name: capability.tool.name, label: capability.tool.label, args: {}, stage: "started" }).label,
           status: "failed", summary: "执行前检查未通过，工具未执行" } }];
+      };
+      const acknowledgeResult = async (message: Extract<AgentMessage, { role: "toolResult" }>) => {
+        if (!preparedContext?.onToolResultPersisted) return;
+        const stepKey = GeneralAgentStore.toolStepKey(message.toolCallId);
+        try { await preparedContext.onToolResultPersisted({ ...message, toolCallId: stepKey }); }
+        catch (error) { console.error("[GeneralAgent] Tool receipt acknowledgement failed", { runId: lease.id,
+          stepKey, error: userFacingError(error) }); }
       };
 
       // Same receipt lifecycle as delegated tools; this store also persists start/progress/public display.
       const wrap = (capability: GeneralCapability): GeneralCapability => ({ ...capability, tool: {
         ...capability.tool,
-        // Re-entering this wrapper reads the same durable receipt. Its business
-        // ledger decides replay safety, including unknown external effects.
-        replay: "safe",
-        execute: async (callId, args, signal, onUpdate) => {
+        execute: async (providerCallId, args, signal, onUpdate) => {
           signal?.throwIfAborted(); controller.signal.throwIfAborted();
+          const callId = GeneralAgentStore.toolStepKey(providerCallId);
           const policy = decideToolPolicy({ actorId: lease.ownerId, toolName: capability.tool.name, effect: capability.effect,
             resources: await capability.resources?.(args) ?? [], authorizedEffects: await this.host.authorizedEffects() });
           if (!policy.allowed) throw new GeneralAgentError(policy.code, "此操作当前不可执行", 403);
@@ -343,7 +368,11 @@ export class GeneralAgentWorker {
             prepare: () => durable(() => this.store.prepareTool(lease, { stepKey: callId, tool: capability.tool.name,
               input: args, sideEffect: capability.effect !== "read", replaySafe: capability.replaySafe })),
             restore: call => {
-              if (call.status === "succeeded" || call.status === "failed") return { value: call.receipt as AgentToolResult<unknown> };
+              if (call.status === "succeeded") return { value: call.receipt as AgentToolResult<unknown> };
+              if (call.status === "failed" || call.status === "cancelled") {
+                const receipt = call.receipt as AgentToolResult<unknown> | null;
+                return { value: { ...(receipt ?? generalTextResult({ status: call.status })), isError: true } };
+              }
               if (call.status !== "prepared") throw new GeneralAgentError("TOOL_RESULT_UNCERTAIN", "工具执行结果待核实，不能自动重复执行");
             },
             start: call => durable(() => this.store.startTool(lease, call.id, undefined, startedDisplay)),
@@ -352,24 +381,40 @@ export class GeneralAgentWorker {
               progressUpdates++;
               if (Date.now() - lastProgress < 250 || controller.signal.aborted) return;
               lastProgress = Date.now();
-              const summary = `已收到工具进度更新（第 ${progressUpdates} 次），仍在执行`;
-              // Partial content can contain private data; publish lifecycle, not raw output.
-              progressWrites = progressWrites.then(() => durable(() => this.store.saveRunCheckpoint(lease, {}, [], [{ type: "tool", payload: {
-                callId: call.id, name: capability.tool.name, label, status: "executing", summary,
-              } }])));
-              void progressWrites.catch(() => undefined);
+              const progressDisplay = generalToolDisplay({ name: capability.tool.name, label, args, stage: "progress", result: partial });
+              const summary = progressDisplay.summary !== "已收到工具进度更新，仍在执行"
+                ? progressDisplay.summary
+                : `已收到工具进度更新（第 ${progressUpdates} 次），仍在执行`;
+              if (this.host.publishLive) {
+                this.host.publishLive(lease, { kind: "tool", runId: lease.id, callId: call.id, name: capability.tool.name, label, summary });
+              } else {
+                progressWrites = progressWrites.then(() => durable(() => this.store.saveRunCheckpoint(lease, {}, [], [{ type: "tool", payload: {
+                  callId: call.id, name: capability.tool.name, label, status: "executing", summary,
+                } }])));
+                void progressWrites.catch(() => undefined);
+              }
             }),
             settle: async (call, result) => {
             await progressWrites;
-            const outcome = generalToolOutcome(result);
+            const outcome = toolOutcome(result);
             const status = outcome === "failed" || outcome === "cancelled" ? outcome : "succeeded";
             const artifacts = status === "succeeded" ? await capability.artifacts?.(callId) : undefined;
-            const details = result.details as { requiresUserAction?: boolean; message?: string } | undefined;
+            const details = result.details as { requiresUserAction?: boolean; message?: string; error?: string; summary?: string; job?: { error?: string } } | undefined;
+            const rawFailure = typeof details?.message === "string" && details.message.trim()
+              ? details.message
+              : typeof details?.error === "string" && details.error.trim()
+                ? details.error
+                : typeof details?.job?.error === "string" && details.job.error.trim()
+                  ? details.job.error
+                  : typeof details?.summary === "string" && details.summary.trim()
+                    ? details.summary
+                    : undefined;
+            const failureText = rawFailure ? userFacingError(rawFailure) : undefined;
             const summary = outcome === "waiting_user" ? "问题已保存，等待回答" : outcome === "waiting_external" ? "已交给专业任务，等待结果"
-              : status === "failed" ? "工具返回失败，已保留失败回执" : status === "cancelled" ? "工具已停止"
+              : status === "failed" ? (failureText ?? "工具返回失败，已保留失败回执") : status === "cancelled" ? "工具已停止"
                 : (result.details as { partialFailures?: unknown[] })?.partialFailures?.length ? "已返回部分资料，部分来源未完成" : "结果已保存";
-            const display = status === "failed" && details?.requiresUserAction
-              ? { label, summary: details.message ?? "工具执行失败，进度已保留" }
+            const display = status === "failed" && (details?.requiresUserAction || failureText)
+              ? { label, summary: failureText ?? "工具执行失败，进度已保留" }
               : interactionVersion === 1
               ? generalToolDisplay({ name: capability.tool.name, label, args, stage: "finished", result,
                 artifacts: status === "succeeded" ? artifacts?.map(({ id, revision, kind, title }) => ({ id, revision, kind, title })) : undefined })
@@ -422,7 +467,7 @@ export class GeneralAgentWorker {
           // The receipt and applied inbox are already committed. A crash between
           // checkpoint and terminal status must not prepare this action again.
           const last = generalExecutionMessages(history).at(-1);
-          const outcome = last?.role === "toolResult" ? generalToolOutcome(last) : "failed";
+          const outcome = last?.role === "toolResult" ? toolOutcome(last) : "failed";
           if (outcome === "waiting_user" || outcome === "waiting_external") await durable(() => this.store.pauseRun(lease, outcome, "原领域任务进度已保留"));
           else await finish({ status: outcome === "failed" || outcome === "cancelled" ? outcome : "succeeded", summary: "原领域任务回执已保留" });
           return;
@@ -446,7 +491,7 @@ export class GeneralAgentWorker {
           }
           const args = validateToolCall([capability.tool], { type: "toolCall", id: callId, name: command.name, arguments: JSON.parse(JSON.stringify(command.args)) });
           const result = await wrap(capability).tool.execute(callId, args, controller.signal);
-          const outcome = generalToolOutcome(result);
+          const outcome = toolOutcome(result);
           const message: AgentMessage = { role: "toolResult", toolCallId: callId, toolName: command.name,
             ...result, isError: outcome === "failed" || outcome === "cancelled", timestamp: Date.now() };
           history = [...history, message];
@@ -479,9 +524,11 @@ export class GeneralAgentWorker {
       let lastAssistantIndex = -1;
       for (let i = history.length - 1; i >= 0; i--) {
         const candidate = history[i]!;
-        if (candidate.role === "assistant" && !("generalDomainEvidence" in candidate && candidate.generalDomainEvidence === true)) { lastAssistantIndex = i; break; }
+        if ("generalDomainEvidence" in candidate && candidate.generalDomainEvidence === true) continue;
+        if (candidate.role === "user") break;
+        if (candidate.role === "assistant") { lastAssistantIndex = i; break; }
       }
-      if (!initial && lastAssistantIndex >= 0 && lease.checkpoint.piDurableVersion !== 1) {
+      if (!initial && lastAssistantIndex >= 0) {
         const assistant = history[lastAssistantIndex] as AssistantMessage;
         const received = new Set(history.slice(lastAssistantIndex + 1).flatMap(message => message.role === "toolResult" ? [message.toolCallId] : []));
         const missing = assistant.content.filter(part => part.type === "toolCall" && !received.has(part.id));
@@ -507,7 +554,7 @@ export class GeneralAgentWorker {
               if (!capability) throw new GeneralAgentError("CAPABILITY_UNAVAILABLE", "当前能力不可用");
               const args = validateToolCall(context.capabilities.filter(c => c.available).map(c => c.tool), part);
               result = await capability.tool.execute(part.id, args, controller.signal);
-              isError = ["failed", "cancelled"].includes(generalToolOutcome(result));
+              isError = ["failed", "cancelled"].includes(toolOutcome(result));
             } catch (error) {
               if (durabilityLost || cancelled || controller.signal.aborted) throw error;
               isError = true; result = generalTextResult({ status: "failed", message: safeFailure(error) });
@@ -516,6 +563,7 @@ export class GeneralAgentWorker {
             history = [...history, toolMessage];
             const events = await unexecutedToolEvents(toolMessage);
             await durable(() => this.store.saveRunCheckpoint(lease, { messages: history, historyAppendAfter }, [], events));
+            await acknowledgeResult(toolMessage);
           }
         }
       }
@@ -533,7 +581,7 @@ export class GeneralAgentWorker {
         return;
       }
       const recoveryTail = generalExecutionMessages(history).at(-1);
-      if (!initial && recoveryTail?.role === "assistant" && lease.checkpoint.piDurableVersion !== 1) {
+      if (!initial && recoveryTail?.role === "assistant") {
         const last = recoveryTail as AssistantMessage;
         if (last.stopReason === "stop") {
           if (!last.content.some(part => part.type === "text" && part.text.trim()) && !await hasDurableArtifact(history)) {
@@ -542,7 +590,16 @@ export class GeneralAgentWorker {
           await finish({ status: "succeeded", summary: "已完成" });
           return;
         }
-        if (last.stopReason !== "length" && !lease.checkpoint.retry) throw new GeneralAgentError("CONTEXT_INCOMPLETE", "上次模型响应不完整，请重试此任务");
+        if (last.stopReason === "error" || last.stopReason === "aborted") {
+          if (!lease.checkpoint.retry) throw new GeneralAgentError("CONTEXT_INCOMPLETE", "上次模型响应不完整，请重试此任务");
+          // Trim trailing failed assistant shell so native pi-agent-core continue() resumes from the preceding user/toolResult.
+          const trimIndex = history.lastIndexOf(recoveryTail);
+          if (trimIndex >= 0 && !last.content.some(part => part.type === "toolCall")) {
+            history = history.slice(0, trimIndex);
+          }
+        } else if (last.stopReason !== "length" && !lease.checkpoint.retry) {
+          throw new GeneralAgentError("CONTEXT_INCOMPLETE", "上次模型响应不完整，请重试此任务");
+        }
       }
       if (initial) queued.add(initial.messageId);
       enqueue = async () => {
@@ -573,17 +630,11 @@ export class GeneralAgentWorker {
           if (message.role === "user" && "generalMessageId" in message) return inputForMessage(message);
         }
       };
-      let assistantMessageId = "", lastText = "", lastPublishedAt = 0, lastActivityKind = "";
+      let assistantMessageId = "", lastText = "", lastLivePublishedAt = 0, lastDurablePublishedAt = 0, lastActivityKind = "";
+      let readThinking = createVisibleThinkingReader();
     let turnStartedAt = 0, turnTtftLogged = false, turnIndex = 0;
-      await durable(() => this.store.saveRunCheckpoint(lease, { piDurableVersion: 1 }));
       const execute = async () => runAgentSession({ ...resolved, sessionId: lease.sessionId, sessionKind: "general", bookId: null,
         general: { actorId: lease.ownerId, history, ...(initial ? { input: await tagged(initial) } : {}),
-          durable: { runId: lease.id, signal: controller.signal,
-            resumeAttempt: (lease.checkpoint.retry as { attempt?: number } | undefined)?.attempt,
-            extensions: await this.host.durableExtensions?.(lease, current!),
-            openStorage: () => durable(() => this.store.openDurableRuntime(lease)),
-            onStorageFailure: () => { durabilityLost = true; controller.abort("durability_lost"); },
-            references: { ownerId: lease.ownerId, sessionId: lease.sessionId, runId: lease.id } },
           ...(this.host.streamFn ? { streamFn: this.host.streamFn } : {}),
           prepareTurn: prepare, refreshHistory, authorizedEffects: this.host.authorizedEffects, signal: controller.signal,
           interactionEnabled: interactionVersion === 1,
@@ -619,15 +670,21 @@ export class GeneralAgentWorker {
               } }]));
             }
             if (event.type === "message_start" && event.message.role === "assistant") {
+              readThinking = createVisibleThinkingReader();
               const previous = generalExecutionMessages(agent.state.messages).filter(message => message.role !== "system").at(-1);
               assistantMessageId = previous?.role === "assistant" && previous.stopReason === "length"
                 && !previous.content.some(part => part.type === "toolCall") && settledResponse
                 ? settledResponse.messageId : `${lease.id}:assistant:${randomUUID()}`;
-              lastText = ""; lastPublishedAt = 0;
+              lastText = ""; lastLivePublishedAt = 0; lastDurablePublishedAt = 0;
             }
             if (event.type === "message_update" && event.message.role === "assistant") {
               const events: PublicEventData[] = [];
-              const kind = event.assistantMessageEvent.type.split("_")[0];
+              const update = event.assistantMessageEvent;
+              if (intentThinking && preparedContext?.showIntentThinking) {
+                const thought = readThinking.read(update);
+                if (thought) intentThinking.append(thought.text, `${turnIndex}:${thought.index}`);
+              }
+              const kind = update.type.split("_")[0];
               if ((kind === "thinking" || kind === "toolcall") && (kind !== lastActivityKind || Date.now() - lastActivityAt >= 250)) {
                 if (!turnTtftLogged && turnStartedAt) {
                   turnTtftLogged = true;
@@ -639,21 +696,34 @@ export class GeneralAgentWorker {
                 const capability = call && preparedCapabilities.find(item => item.tool.name === call.name);
                 const summary = kind === "thinking" ? `模型正在思考 · 已接收 ${chars} 字`
                   : capability ? `正在准备${generalToolDisplay({ name: capability.tool.name, label: capability.tool.label, args: {}, stage: "started" }).label}` : "正在准备执行动作";
-                // Publish lifecycle/counts, never private reasoning or generated tool arguments.
-                events.push({ type: "status", payload: { status: "running", summary } });
+                if (this.host.publishLive) {
+                  this.host.publishLive(lease, { kind: "status", runId: lease.id, summary });
+                } else {
+                  events.push({ type: "status", payload: { status: "running", summary } });
+                }
               }
               const text = continuedAssistantText([...generalExecutionMessages(agent.state.messages), event.message]);
-              if (text && text !== lastText && Date.now() - lastPublishedAt >= 250) {
+              const now = Date.now();
+              if (text && text !== lastText) {
                 if (!turnTtftLogged && turnStartedAt) {
                   turnTtftLogged = true;
-                  console.log(`[general-agent] upstream ttft run=${lease.id} turn=${turnIndex} ttft_ms=${Date.now() - turnStartedAt}`);
+                  console.log(`[general-agent] upstream ttft run=${lease.id} turn=${turnIndex} ttft_ms=${now - turnStartedAt}`);
                 }
-                lastText = text; lastPublishedAt = Date.now();
                 const messageId = assistantMessageId;
-                // Persist cumulative public text only; the complete model checkpoint is saved at message_end.
-                events.push({ type: "message", payload: {
-                  messageId, role: "assistant", parts: [{ type: "text", text }], final: false, sender: preparedContext?.speaker,
-                } });
+                // Ephemeral live relay at 120ms for smooth streaming with ZERO PG write amplification.
+                if (this.host.publishLive && now - lastLivePublishedAt >= 120) {
+                  lastLivePublishedAt = now;
+                  this.host.publishLive(lease, { kind: "message", runId: lease.id, messageId, text, sender: preparedContext?.speaker });
+                }
+                // Durable partial checkpoint only on first text chunk and every 4s (cuts PG INSERTs by >93%).
+                if (lastDurablePublishedAt === 0 || now - lastDurablePublishedAt >= 4000) {
+                  lastText = text; lastDurablePublishedAt = now;
+                  events.push({ type: "message", payload: {
+                    messageId, role: "assistant", parts: [{ type: "text", text }], final: false, sender: preparedContext?.speaker,
+                  } });
+                } else {
+                  lastText = text;
+                }
               }
               if (events.length) await durable(() => this.store.saveRunCheckpoint(lease, {}, [], events));
             }
@@ -664,6 +734,11 @@ export class GeneralAgentWorker {
               // Native Pi can replay committed entries before emitting a live
               // message_start. Prior runs remain context for the new input.
               if (event.message.role === "assistant") {
+                if (intentThinking && preparedContext?.showIntentThinking) {
+                  for (const thought of readThinking.complete(event.message)) {
+                    intentThinking.append(thought.text, `${turnIndex}:${thought.index}`);
+                  }
+                }
                 const belongsToRun = assistantMessageId || lastRunInput(agent.state.messages);
                 const text = belongsToRun ? continuedAssistantText(generalExecutionMessages(agent.state.messages)) : "";
                 if (text) {
@@ -673,13 +748,19 @@ export class GeneralAgentWorker {
                   events.push({ type: "message", payload: { messageId, role: "assistant", parts: [{ type: "text", text }],
                     final: event.message.stopReason === "stop", sender: preparedContext?.speaker } });
                 }
+                if (event.message.stopReason === "stop"
+                  && !event.message.content.some(part => part.type === "toolCall")
+                  && event.message.content.some(part => part.type === "thinking")
+                  && event.message.content.some(part => part.type === "text" && part.text.trim())) {
+                  // Strip completed raw reasoning from settled non-tool replies in-place so neither
+                  // agent.state.messages nor PG checkpoint JSONB bloats across long sessions (and prefixSha256 stays aligned).
+                  const pruned = event.message.content.filter(part => part.type !== "thinking");
+                  event.message.content.splice(0, event.message.content.length, ...pruned);
+                }
               }
-              await durable(() => this.store.saveRunCheckpoint(lease, { messages: agent!.state.messages, historyAppendAfter, ...(settledResponse ? { publicResponse: settledResponse } : {}) }, input ? [input.messageId] : [], events));
-              if (event.message.role === "toolResult" && preparedContext?.onToolResultPersisted) {
-                try { await preparedContext.onToolResultPersisted(event.message); }
-                catch (error) { console.error("[GeneralAgent] Durable tool acknowledgement failed", { runId: lease.id,
-                  toolCallId: event.message.toolCallId, error: userFacingError(error) }); }
-              }
+              const persistedMessages = agent!.state.messages.filter(message => message.role !== "system");
+              await durable(() => this.store.saveRunCheckpoint(lease, { messages: persistedMessages, historyAppendAfter, ...(settledResponse ? { publicResponse: settledResponse } : {}) }, input ? [input.messageId] : [], events));
+              if (event.message.role === "toolResult") await acknowledgeResult(event.message);
             }
             if (event.type === "turn_end") await enqueue();
           },
@@ -703,8 +784,14 @@ export class GeneralAgentWorker {
       }
       const errorMessage = contextFailure ?? result.errorMessage ?? (!preparedContext?.domain?.complete && !result.responseText.trim() && !await hasDurableArtifact(result.messages)
         ? "模型未生成可交付内容，已保留任务记录，请重试。" : undefined);
-      const failureSummary = contextFailure ?? userFacingError(errorMessage);
-      await finish({ status: errorMessage ? "failed" : "succeeded", summary: errorMessage ? failureSummary : "已完成" });
+      const outstandingDelivery = errorMessage ? undefined : await preparedContext?.pendingDelivery?.();
+      const tail = generalExecutionMessages(result.messages).at(-1);
+      // A restored external result can settle the native task without another model turn.
+      // Let the original run resume from that receipt instead of recording a finished delivery.
+      if (outstandingDelivery && isReconciledToolResult(tail)
+        && await durable(() => this.store.deferRun(lease, outstandingDelivery))) return;
+      const failure = errorMessage ?? outstandingDelivery;
+      await finish({ status: failure ? "failed" : "succeeded", summary: failure ? contextFailure ?? userFacingError(failure) : "已完成" });
       };
       const executeWithThinking = () => withRequestThinkingOverride(() => current?.thinking, executeSelectedRun);
       if (this.host.inRunScope) await this.host.inRunScope(lease, executeWithThinking);
@@ -713,6 +800,6 @@ export class GeneralAgentWorker {
       if (durabilityLost || this.stopping || hasErrorCode(error, "LEASE_LOST")) return;
       try { await finish({ status: cancelled || hasErrorCode(error, "RUN_CANCELLED") ? "cancelled" : "failed", summary: cancelled ? "已停止" : safeFailure(error) }); }
       catch { /* No unleased terminal write. Recovery examines the persisted execution ledger. */ }
-    } finally { leasePump?.stop(); }
+    } finally { intentThinking?.close(); leasePump?.stop(); }
   }
 }

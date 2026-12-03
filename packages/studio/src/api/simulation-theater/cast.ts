@@ -10,9 +10,8 @@
  *
  * 读不到时**不回落到文件**：那会让「名册没同步」看起来像「这本书没角色」。
  */
-import { listBookCast, listAgents, listBookParticipantAvatars } from "@skoob/core/db";
-import { digestFromCard, renderAgentMemoryDigest } from "@skoob/core";
-import { avatarGrowth, avatarMemory } from "../user-agent.js";
+import { bookOwnerId, listBookCast, listAgents, listBookParticipantAvatars, requirePool } from "@skoob/core/db";
+import { digestFromCard, renderAgentMemoryDigest, readAgentExperience } from "@skoob/core";
 
 /** 一张角色卡。缺字段是常态——画像是逐步生成的。 */
 export interface CastMember {
@@ -50,36 +49,61 @@ export async function loadCast(root: string, bookId: string): Promise<ReadonlyAr
      * 本书在场的个人智能体（书主化身 + 绑定进来的化身）也能被拉进群、按人设回话——
      * 和书中角色同等待遇（2026-10-01）。同名也保留：新成员引用采用 UID，旧名称只在唯一时解析。
      */
-    const avatars = (await listBookParticipantAvatars(bookId).catch(() => []))
-      .map((avatar): CastMember => ({
-        uid: avatar.uid,
-        name: avatar.name,
-        type: "user_avatar",
-        plotWeight: avatar.plotWeight,
-        persona: [avatar.persona, avatar.style ? `引导风格：${avatar.style}` : ""].filter(Boolean).join("\n"),
-        bio: avatar.bio,
-        appearance: "", goal: "", conflict: "", abilities: "", relationships: "",
-        growth: avatarGrowth(avatar),
-        flowTags: [],
-        memory: avatarMemory(avatar, 700),
-        avatar: true,
-      }));
-    return [...records.map((a): CastMember => ({
-      uid: a.uid,
-      name: a.name,
-      type: a.agentType,
-      plotWeight: a.plotWeight,
-      persona: a.persona,
-      bio: a.bio,
-      appearance: a.appearance,
-      goal: a.goal,
-      conflict: a.conflict,
-      abilities: a.abilities,
-      relationships: a.relationships,
-      growth: a.growth,
-      flowTags: a.flowTags,
-      memory: renderAgentMemoryDigest(digestFromCard(a), 700),
-    })), ...avatars];
+    const rawAvatars = await listBookParticipantAvatars(bookId).catch(() => []);
+    const ownerId = records.length ? await bookOwnerId(bookId).catch(() => null) : null;
+    const readTheaterOverlay = async (uid: string): Promise<string> => {
+      if (!ownerId) return "";
+      try {
+        const res = await readAgentExperience(requirePool(), {
+          ownerId,
+          taskId: "theater-recall",
+          agentUid: uid,
+          namespace: "agent",
+          memoryScope: { ownerId, domain: "book", domainId: bookId, branchKey: "theater" },
+        }, "", 400);
+        return res.recall.trim() ? `【本群剧场近期记忆（不改写原著正史）】\n${res.recall.trim()}` : "";
+      } catch {
+        return "";
+      }
+    };
+    const [castMembers, avatarMembers] = await Promise.all([
+      Promise.all(records.map(async (a): Promise<CastMember> => {
+        const canonMemory = renderAgentMemoryDigest(digestFromCard(a), 700);
+        const theaterMemory = await readTheaterOverlay(a.uid);
+        return {
+          uid: a.uid,
+          name: a.name,
+          type: a.agentType,
+          plotWeight: a.plotWeight,
+          persona: a.persona,
+          bio: a.bio,
+          appearance: a.appearance,
+          goal: a.goal,
+          conflict: a.conflict,
+          abilities: a.abilities,
+          relationships: a.relationships,
+          growth: a.growth,
+          flowTags: a.flowTags,
+          memory: [canonMemory, theaterMemory].filter(Boolean).join("\n\n"),
+        };
+      })),
+      rawAvatars.map((avatar): CastMember => {
+        return {
+          uid: avatar.uid,
+          name: avatar.name,
+          type: "user_avatar",
+          plotWeight: avatar.plotWeight,
+          persona: [avatar.persona, avatar.style ? `引导风格：${avatar.style}` : ""].filter(Boolean).join("\n"),
+          bio: avatar.bio,
+          appearance: "", goal: "", conflict: "", abilities: "", relationships: "",
+          growth: "",
+          flowTags: [],
+          // Only the avatar’s shared profile enters a book chat. Its experiences belong to its owner.
+          avatar: true,
+        };
+      }),
+    ]);
+    return [...castMembers, ...avatarMembers];
   } catch (error) {
     console.warn(`[theater] 读名册失败：${(error as Error).message}`);
     return [];

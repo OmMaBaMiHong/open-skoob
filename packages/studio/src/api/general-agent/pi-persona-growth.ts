@@ -89,12 +89,27 @@ export async function recordPiPersonaGrowth(pool: DatabasePool, ownerId: string,
       return undefined;
     }
     const current = profile(owned, subject);
-    const next = mergePersonaWorkAssessment(current, incoming);
-    const changed = personaEvidenceHash(current.capabilityAssessment) !== personaEvidenceHash(next);
+    const livingRow = (await db.query<{ living_state: Record<string, unknown> | null }>(
+      "SELECT living_state FROM soul_subject WHERE owner_id=$1 AND subject_namespace=$2 AND subject_uid=$3 FOR UPDATE",
+      [ownerId, subject.namespace, subject.uid],
+    ).catch(() => ({ rows: [] }))).rows[0];
+    const currentWithLiving = livingRow?.living_state?.capabilityAssessment
+      ? { ...current, capabilityAssessment: livingRow.living_state.capabilityAssessment }
+      : current;
+    const next = mergePersonaWorkAssessment(currentWithLiving, incoming);
+    const changed = personaEvidenceHash(currentWithLiving.capabilityAssessment) !== personaEvidenceHash(next);
     if (changed) {
+      // Layer 2 Living Soul state: persist per-owner Bot growth on soul_subject.living_state.
+      await db.query(
+        `UPDATE soul_subject SET living_state=jsonb_set(COALESCE(living_state,'{}'),'{capabilityAssessment}',$4::jsonb),
+           updated_at=now()
+         WHERE owner_id=$1 AND subject_namespace=$2 AND subject_uid=$3`,
+        [ownerId, subject.namespace, subject.uid, JSON.stringify(next)],
+      ).catch(() => undefined);
+      // Mirror onto profile_extra WITHOUT bumping agent.updated_at so reconcilePromotions does not churn re-assembly.
       const table = subject.namespace === "agent" ? "agent" : "user_assistant";
-      await db.query(`UPDATE ${table} SET profile_extra=jsonb_set(COALESCE(profile_extra,'{}'),'{capabilityAssessment}',$2::jsonb),
-        updated_at=now() WHERE id=$1`, [owned.row_id, JSON.stringify(next)]);
+      await db.query(`UPDATE ${table} SET profile_extra=jsonb_set(COALESCE(profile_extra,'{}'),'{capabilityAssessment}',$2::jsonb)
+        WHERE id=$1`, [owned.row_id, JSON.stringify(next)]);
     }
     await db.query("COMMIT");
     if (changed) {

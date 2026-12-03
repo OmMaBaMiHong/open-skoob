@@ -6,8 +6,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DeconstructionPage } from "../pages/DeconstructionPage";
 import { DeconstructionBookCreationDialog } from "./DeconstructionBookCreationDialog";
 
-const fixture = vi.hoisted(() => ({ rows: [] as Record<string, unknown>[], request: vi.fn(), pause: vi.fn(), detail: vi.fn(), leaderboard: vi.fn(), detailStatus: "ready" }));
+const fixture = vi.hoisted(() => ({ rows: [] as Record<string, unknown>[], request: vi.fn(), useBook: vi.fn(), pause: vi.fn(), detail: vi.fn(), leaderboard: vi.fn(), detailStatus: "ready" }));
 vi.mock("../lib/api", async original => ({ ...await original<object>(),
+  useTianwangBook: (...args: unknown[]) => fixture.useBook(...args),
   fetchDeconstructions: async () => fixture.rows,
   fetchDeconLeaderboard: (...args: unknown[]) => fixture.leaderboard(...args),
   fetchJson: (...args: unknown[]) => fixture.request(...args),
@@ -29,7 +30,7 @@ beforeEach(() => {
     showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); },
     close(this: HTMLDialogElement) { this.removeAttribute("open"); },
   });
-  fixture.rows = [record()]; fixture.request.mockReset(); fixture.pause.mockReset(); fixture.detail.mockReset(); fixture.leaderboard.mockReset(); fixture.detailStatus = "ready";
+  fixture.rows = [record()]; fixture.request.mockReset(); fixture.useBook.mockReset(); fixture.pause.mockReset(); fixture.detail.mockReset(); fixture.leaderboard.mockReset(); fixture.detailStatus = "ready";
   fixture.detail.mockImplementation(async () => ({ slug: "record-1", title: "测试小说", status: fixture.detailStatus, masters: [], paused: false, currentMaster: null }));
   fixture.request.mockImplementation(async (path: string, init?: RequestInit) => {
     if (path.endsWith("/publication")) return { canManage: true, canPublish: true, public: false };
@@ -178,6 +179,7 @@ it("links directly to the deconstruction upload intent", async () => {
   expect([...host.querySelectorAll("a")].find(link => link.textContent === "去拆书")?.getAttribute("href")).toBe("/create?intent=deconstruct");
 });
 it("opens a cloud deconstruction in the local novel workbench with its cloud source cap", async () => {
+  fixture.useBook.mockResolvedValue({ title: "云端母本", graphId: "graph-1", skillId: "novel-source-current" });
   function Destination() {
     const { state } = useLocation();
     return <output>{state.initialInput.summoned.caps[0].ref.id}</output>;
@@ -188,6 +190,7 @@ it("opens a cloud deconstruction in the local novel workbench with its cloud sou
   </Routes></MemoryRouter>));
   await act(async () => document.querySelector<HTMLInputElement>('.template-book-actions input[value="novel"]')!.click());
   await click("进入工作台");
+  expect(fixture.useBook).toHaveBeenCalledWith("cloud:graph-1", true);
   expect(host.querySelector("output")?.textContent).toBe("cloud:graph-1");
 });
 it("requests only the user task records until one book is clicked", async () => {

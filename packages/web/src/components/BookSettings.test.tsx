@@ -8,7 +8,6 @@ import { CastPanel } from "./CastPanel";
 import { fetchAgentProfile, type GraphAgent } from "../lib/api";
 
 vi.mock("../lib/api", async original => ({ ...await original<object>(), fetchAgentProfile: vi.fn() }));
-vi.mock("./simulation/AgentProfileModal", () => ({ AgentProfileModal: ({ target }: { target: { profile: GraphAgent } }) => <div>{target.profile.goal}</div> }));
 const agents = [{ uid: "saved-uid", name: "林昭", kind: "character", bio: "已有摘要" },
   { uid: "rule", name: "电梯规则", kind: "rule" }, { uid: "custom", name: "特殊设定", kind: "自定义类别" }] as GraphAgent[];
 
@@ -60,6 +59,8 @@ it("reads the clicked character by its saved UID and offers retry inside the pro
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("档案暂不可用");
     const retry = [...host.querySelectorAll("button")].find(button => button.textContent === "重试")!;
     await act(async () => retry.click());
+    const goals = [...host.querySelectorAll("button")].find(button => button.textContent === "目标与任务")!;
+    await act(async () => goals.click());
     expect(host.textContent).toContain("完整目标"); expect(fetchAgentProfile).toHaveBeenCalledTimes(2);
   } finally { await act(async () => root.unmount()); host.remove(); }
 });

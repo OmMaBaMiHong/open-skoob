@@ -21,10 +21,6 @@ import { resolveBookTemplateIds } from "./book-source-template.js";
 import { ApiError } from "./errors.js";
 import { GeneralAgentStore } from "@skoob/core/db";
 import { GeneralAttachmentService, bookFs } from "@skoob/core";
-import { PostgresDurableStorage } from "../../../core/src/agent/runtime/durable-storage.js";
-import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
-const { BACKGROUND_CONTEXT } = await import(new URL("./dist/context/index.js",pathToFileURL(createRequire(new URL("../../../core/package.json",import.meta.url)).resolve("@earendil-works/chord/package.json"))).href);
 import { AgentMemoryStore, type MemoryScope } from "@skoob/memory";
 
 const identity = vi.hoisted(()=>({ userId:"u1",accessToken:"test-transfer-token",loggedIn:true }));
@@ -92,7 +88,7 @@ describeDb("cloud book continuation",()=>{
   beforeEach(async()=>{await rm(join(dir,"cloud"),{recursive:true,force:true});await rm(join(dir,"local"),{recursive:true,force:true});setSourceObjectCache(undefined);await source.truncateAll();await local.truncateAll();await seed();});
   afterAll(async()=>{for(const [k,v] of Object.entries(saved??{}))if(v===undefined)delete process.env[k];else process.env[k]=v;__resetS3ForTest();await store?.stop();await localStore?.stop();await rm(dir,{recursive:true,force:true});await local?.cleanup();await source?.cleanup();});
 
-  it("round-trips General questions, tool receipts, attachment bytes and native PI commits",async()=>{
+  it("round-trips General questions, tool receipts, attachment bytes and run history",async()=>{
     const general=new GeneralAgentStore(source.pool);
     const {sessionId}=await general.openInteraction("u1",{kind:"book",id:bookId});
     const attachmentService=new GeneralAttachmentService(source.pool,join(dir,"source-project"));
@@ -101,12 +97,11 @@ describeDb("cloud book continuation",()=>{
     const {runId}=await general.submitMessage("u1",{sessionId,messageId:randomUUID(),parts:[{type:"text",text:"保留原稿继续"}],model:{service:"fixture",model:"fixture"},selectedSkillAssetIds:[],selectedAgentAssetIds:[],capabilityRefs:[],creationStrategy:"fast"});
     const lease=(await general.claimRun(runId,"source-worker",60000))!;
     const pending=(await source.pool.query("SELECT message_id FROM agent_input WHERE run_id=$1",[runId])).rows;
-    await general.saveRunCheckpoint(lease,{},pending.map(r=>r.message_id));
+    const messages=[{role:"user",content:"保留原稿继续",timestamp:1}];
+    await general.saveRunCheckpoint(lease,{messages},pending.map(r=>r.message_id));
     const call=await general.prepareTool(lease,{stepKey:"read-once",tool:"read_book",input:{bookId},sideEffect:false});
     await general.startTool(lease,call.id);
     await general.finishTool(lease,call.id,{status:"succeeded",receipt:{content:[{type:"text",text:"读过原稿"}],details:{}}});
-    const native=await general.openDurableRuntime(lease),conversationId=await native.mintId();
-    await native.commit([{type:"conversation",value:{id:conversationId as never}}],BACKGROUND_CONTEXT);await native.close(BACKGROUND_CONTEXT);
     const question=await general.recordQuestion(lease,{callId:"question",question:"沿用这个结尾吗？"});
     await general.pauseRun(lease,"waiting_user","等待回答");
     const bundle=await exportContinuation(bookId,"u1",transferId,null);
@@ -118,9 +113,9 @@ describeDb("cloud book continuation",()=>{
     expect(currentResponse.bundle.tables.agent_run).toHaveLength(1);expect(currentResponse.revision).toBe(legacyResponse.revision);cloud.stop();
     expect(bundle.objects.filter(o=>o.key.startsWith("uploads/general-")).length).toBeGreaterThan(1);
     const legacy=structuredClone(bundle) as any;delete legacy.generalStateVersion;
-    for(const table of Object.keys(legacy.tables).filter(t=>["agent_input","agent_run","agent_tool_call","agent_public_event","agent_interaction_binding","agent_attachment","agent_attachment_segment","agent_artifact","agent_workspace","agent_workspace_version","agent_durable_runtime","agent_durable_commit"].includes(t)))delete legacy.tables[table];
+    for(const table of Object.keys(legacy.tables).filter(t=>["agent_input","agent_run","agent_tool_call","agent_public_event","agent_interaction_binding","agent_attachment","agent_attachment_segment","agent_artifact","agent_workspace","agent_workspace_version"].includes(t)))delete legacy.tables[table];
     expect(()=>validateContinuation(ContinuationSchema.parse(legacy))).not.toThrow();
-    const broken=structuredClone(bundle);broken.tables.agent_durable_commit=[];
+    const broken=structuredClone(bundle);broken.tables.agent_public_event=[];
     expect(()=>validateContinuation(broken)).toThrow("TRANSFER_AGENT_HISTORY_INCOMPLETE");
     activate(local);await saveBook({id:"local-copy"},"u1");
     await importContinuation(bundle,"local-copy","u1",null,{projectRoot:join(dir,"local-project"),dataDir:join(dir,"data"),profilesDir:join(dir,"profiles")});
@@ -128,6 +123,7 @@ describeDb("cloud book continuation",()=>{
     expect(await restored.openInteraction("u1",{kind:"book",id:"local-copy"})).toEqual({sessionId});
     const snapshot=await restored.readSnapshot("u1",sessionId,true);
     expect(snapshot.runs.find(r=>r.id===runId)?.status).toBe("waiting_user");
+    expect((await local.pool.query("SELECT checkpoint FROM agent_run WHERE slug=$1",[runId])).rows[0].checkpoint.messages).toEqual(messages);
     expect(snapshot.events.some(e=>e.type==="question"&&e.payload.questionId===question.questionId)).toBe(true);
     const savedAttachment=(await local.pool.query("SELECT storage_key FROM agent_attachment WHERE slug=$1",[attachment.id])).rows[0];
     expect(savedAttachment.storage_key).toContain("local-project/uploads/");
@@ -135,8 +131,6 @@ describeDb("cloud book continuation",()=>{
     expect((await local.pool.query("SELECT status,input FROM agent_tool_call WHERE slug=$1",[call.id])).rows[0]).toEqual({status:"succeeded",input:{bookId:"local-copy"}});
     const reexported=await exportContinuation("local-copy","u1",transferId,null);
     expect(workspaceDelta(workspaceDocument(bundle),workspaceDocument(reexported,bookId),randomUUID(),"baseline").changes.filter(c=>c.table.startsWith("agent_")&&!c.table.startsWith("agent_memory"))).toEqual([]);
-    const opened=await PostgresDurableStorage.open(local.pool,`general:u1:${sessionId}`);
-    expect(await opened.conversation(conversationId as never,BACKGROUND_CONTEXT)).toEqual({id:conversationId});await opened.close(BACKGROUND_CONTEXT);
   });
 
   it("restores original confirmations, attempt history, model, source revisions and sessions into a different local identity",async()=>{

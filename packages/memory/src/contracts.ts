@@ -2,7 +2,7 @@ import { z } from "zod";
 
 // Created by the trusted host. This is not a model-supplied identity or an ACL grant.
 export const MemoryScopeSchema = z.object({
-  ownerId: z.string().min(1), domain: z.enum(["book", "user", "task"]),
+  ownerId: z.string().min(1), domain: z.enum(["book", "user", "task", "world"]),
   domainId: z.string().min(1), branchKey: z.string().min(1),
 }).strict();
 export type MemoryScope = z.infer<typeof MemoryScopeSchema>;

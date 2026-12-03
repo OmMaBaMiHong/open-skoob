@@ -9,7 +9,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { createPgCatalogSchema, hasCatalogDatabase, type PgCatalogSchema } from "../../../core/src/__tests__/helpers/pg-catalog-schema.js";
 import { acceptBookInvite, createBookInvite } from "@skoob/core/db";
 import { activeGateReview, castGateVote, openGateReview, readGateReview } from "@skoob/core";
-import { createWritersRoom } from "./writers-room.js";
+import { Hono } from "hono";
+import { createWritersRoom, registerWritersRoomRoutes } from "./writers-room.js";
 
 const describeDb = hasCatalogDatabase ? describe : describe.skip;
 let pg: PgCatalogSchema;
@@ -46,7 +47,7 @@ describeDb("编剧室闸门", () => {
       `INSERT INTO book(slug,title,config,owner_user_id) VALUES('room-book','编剧室书',$1,'alice')`,
       [JSON.stringify({ creationLoop: { loopId: "loop-1" } })],
     );
-    await pg.pool.query("INSERT INTO workflow_streams(workflow_id,version,book_id) VALUES('loop-1',0,'room-book')");
+    await pg.pool.query("INSERT INTO workflow_streams(workflow_id,version,book_id,status,current_step_id) VALUES('loop-1',1,'room-book','awaiting_review','chapter_write-2')");
   });
   afterAll(async () => { if (pg) await pg.cleanup(); });
 
@@ -56,6 +57,14 @@ describeDb("编剧室闸门", () => {
   it("个人创作的书照旧", async () => {
     expect(await gate("confirm")).toBe("proceed");
     expect(await room().forceReview("loop-1")).toBe(false);
+  });
+
+  it("returns only availability to a solo workbench while preserving the full room API", async () => {
+    const app = new Hono();
+    registerWritersRoomRoutes(app, room(), () => undefined);
+    const path = "/api/v1/books/room-book/room";
+    expect(await (await app.request(path + "?view=workbench")).json()).toEqual({ enabled: false });
+    expect(await (await app.request(path)).json()).toMatchObject({ enabled: false, writers: [{ userId: "alice" }], reviews: [], proposals: [] });
   });
 
   describe("两位写作者（alice 发起、bob 共创）", () => {
@@ -96,7 +105,7 @@ describeDb("编剧室闸门", () => {
       await pg.pool.query("UPDATE book_gate_review SET vote_deadline = now() - interval '1 minute' WHERE id = $1", [review.id]);
       await r.tick();                         // 到期：平票按主笔 → 通过
       expect((await readGateReview(review.id))?.status).toBe("passed");
-      expect(service.review).toHaveBeenCalledWith("loop-1", "chapter_write-2", { decision: "confirm" }, { source: "room" });
+      expect(service.review).toHaveBeenCalledWith("loop-1", "chapter_write-2", { decision: "confirm" }, { source: "room", resultView: { view: "progress", targetStepId: "chapter_write-2" } });
       expect(afterConfirmed).toHaveBeenCalledTimes(1);
       await r.tick();
       expect(service.review).toHaveBeenCalledTimes(1);
@@ -115,7 +124,7 @@ describeDb("编剧室闸门", () => {
       await r.settle(review.id);
       await r.tick();
       expect((await readGateReview(review.id))?.status).toBe("rejected");
-      expect(service.rejectStep).toHaveBeenCalledWith("loop-1", "chapter_write-2", "节奏太快\n对话太多", { source: "room" });
+      expect(service.rejectStep).toHaveBeenCalledWith("loop-1", "chapter_write-2", "节奏太快\n对话太多", { source: "room", resultView: { view: "workbench" } });
       expect(service.review).not.toHaveBeenCalled();
     });
   });

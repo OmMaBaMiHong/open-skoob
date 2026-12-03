@@ -1,6 +1,5 @@
 import type { DeconstructionExecutionOrigin } from "../tianwang/masters.js";
 import { createHash, randomUUID } from "node:crypto";
-import { PostgresDurableStorage } from "../agent/runtime/durable-storage.js";
 import { canonicalJson as canonical } from "../utils/canonical-json.js";
 import { normalizeCreationStrategy } from "../creation-loop/creation-strategies.js";
 import { z } from "zod";
@@ -79,6 +78,14 @@ function hash(value: unknown): string { return createHash("sha256").update(canon
 
 export class GeneralAgentStore {
   constructor(readonly pool: Pool) {}
+
+  /** Pi retains the provider's opaque call ID (including Gemini signatures) for
+   * the next model turn. Business tools use a bounded, stable idempotency key. */
+  static toolStepKey(callId: string): string {
+    return callId.length > IdSchema.maxLength!
+      ? `call-sha256:${createHash("sha256").update(callId).digest("hex")}`
+      : callId;
+  }
 
   private async transaction<T>(run: (db: PoolClient) => Promise<T>, readOnly = false): Promise<T> {
     const db = await this.pool.connect();
@@ -243,7 +250,7 @@ export class GeneralAgentStore {
     const run=await this.pool.query("SELECT slug FROM agent_run WHERE slug=$1 AND session_id=$2 AND owner_id=$3",[runId,sessionId,ownerId]);
     if (!run.rows[0]) throw new GeneralAgentError("NOT_FOUND","工具记录不存在",404);
     const result=await this.pool.query(`SELECT slug,logical_step_key,tool,status,receipt,input FROM agent_tool_call
-      WHERE run_id=$1 AND (slug=$2 OR logical_step_key=$2) ORDER BY (slug=$2) DESC LIMIT 1`,[runId,callId]);
+      WHERE run_id=$1 AND (slug=$2 OR logical_step_key=$3) ORDER BY (slug=$2) DESC LIMIT 1`,[runId,callId,GeneralAgentStore.toolStepKey(callId)]);
     const row=result.rows[0];
     if (!row) throw new GeneralAgentError("NOT_FOUND","工具记录不存在",404);
     return {callId,name:String(row.tool),status:row.status as ToolStatus,receipt:row.receipt as unknown,
@@ -525,13 +532,6 @@ export class GeneralAgentStore {
     return runFromRow(row);
   }
 
-  /** Native Pi commits share the business worker lease. A cancel may record its
-   * abort state but cannot authorize another business effect. */
-  async openDurableRuntime(lease: GeneralRunLease): Promise<PostgresDurableStorage> {
-    return PostgresDurableStorage.open(this.pool, `general:${lease.ownerId}:${lease.sessionId}`,
-      async db => { await this.lockLease(db, lease, true); });
-  }
-
   async renewLease(lease: GeneralRunLease, leaseMs = 60_000): Promise<boolean> {
     if (!Number.isFinite(leaseMs) || leaseMs < 1000 || leaseMs > 300_000) throw new GeneralAgentError("INVALID_LEASE", "无效租约时长", 400);
     const result = await this.pool.query(`UPDATE agent_run SET lease_until=now()+($5 * interval '1 millisecond')
@@ -567,7 +567,11 @@ export class GeneralAgentStore {
     await this.transaction(async db => {
       await this.lockLease(db, lease);
       await this.session(db, lease.ownerId, lease.sessionId, true);
-      await db.query("UPDATE agent_run SET checkpoint=checkpoint || $2::jsonb,revision=revision+1,updated_at=now() WHERE slug=$1", [lease.id, JSON.stringify(checkpoint)]);
+      if (Object.keys(checkpoint).length > 0) {
+        await db.query("UPDATE agent_run SET checkpoint=checkpoint || $2::jsonb,revision=revision+1,updated_at=now() WHERE slug=$1", [lease.id, JSON.stringify(checkpoint)]);
+      } else {
+        await db.query("UPDATE agent_run SET revision=revision+1,updated_at=now() WHERE slug=$1", [lease.id]);
+      }
       for (const messageId of new Set(appliedMessageIds)) {
         const updated = await db.query("UPDATE agent_input SET state='applied',applied_at=now() WHERE run_id=$1 AND message_id=$2 AND state='pending' RETURNING slug AS id", [lease.id, messageId]);
         if (updated.rowCount) await appendGeneralEvent(db, lease.ownerId, lease.sessionId, lease.id,
@@ -770,8 +774,9 @@ export class GeneralAgentStore {
   async prepareTool(lease: GeneralRunLease, input: { stepKey: string; tool: string; input: unknown; sideEffect: boolean; replaySafe?: boolean }): Promise<GeneralToolCall> {
     return this.transaction(async db => {
       await this.lockLease(db, lease);
+      const stepKey = GeneralAgentStore.toolStepKey(input.stepKey);
       const inputHash = hash({ tool: input.tool, input: input.input, sideEffect: input.sideEffect, ...(input.replaySafe ? { replaySafe: true } : {}) });
-      const old = await db.query(`SELECT ${ALL} FROM agent_tool_call WHERE run_id=$1 AND logical_step_key=$2`, [lease.id, input.stepKey]);
+      const old = await db.query(`SELECT ${ALL} FROM agent_tool_call WHERE run_id=$1 AND logical_step_key=$2`, [lease.id, stepKey]);
       if (old.rows[0]) {
         // A newly replay-safe implementation still honors receipts written with the legacy hash.
         if (old.rows[0].input_hash !== inputHash && !(input.replaySafe && old.rows[0].input_hash === hash({ tool: input.tool, input: input.input, sideEffect: input.sideEffect })))
@@ -780,7 +785,7 @@ export class GeneralAgentStore {
       }
       const result = await db.query(`INSERT INTO agent_tool_call(slug,run_id,logical_step_key,tool,input_hash,input,side_effect,retry_safe,status)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,'prepared') RETURNING ${ALL}`,
-        [randomUUID(), lease.id, IdSchema.parse(input.stepKey), IdSchema.parse(input.tool), inputHash, JSON.stringify(input.input), input.sideEffect, input.replaySafe === true]);
+        [randomUUID(), lease.id, IdSchema.parse(stepKey), IdSchema.parse(input.tool), inputHash, JSON.stringify(input.input), input.sideEffect, input.replaySafe === true]);
       return toolFromRow(result.rows[0]);
     });
   }
@@ -1018,13 +1023,22 @@ export class GeneralAgentStore {
           await appendGeneralEvent(db, ownerId, row.session_id, runId, { type: "artifact", payload: { artifact: ref } });
         }
         // Keep the original assistant call / tool result pair. No fabricated user turn.
+        const receipt = observation.receipt!;
+        const reconciledReceipt = {
+          ...receipt,
+          details: receipt.details && typeof receipt.details === "object" && !Array.isArray(receipt.details)
+            ? { ...(receipt.details as Record<string, unknown>), externalReconciled: true }
+            : receipt.details,
+        };
         if (Array.isArray(checkpoint.messages)) checkpoint.messages = checkpoint.messages.map((message: Record<string, unknown>) =>
-          message.role === "toolResult" && message.toolCallId === stepKey
-            ? { ...message, ...observation.receipt, isError: observation.state !== "succeeded" } : message);
+          message.role === "toolResult" && typeof message.toolCallId === "string" && GeneralAgentStore.toolStepKey(message.toolCallId) === stepKey
+            ? { ...message, ...reconciledReceipt, isError: observation.state !== "succeeded" } : message);
         // 'succeeded' means the query obtained a definite receipt, even when the job failed.
-        await db.query("UPDATE agent_tool_call SET status='succeeded',receipt=$3,updated_at=now() WHERE slug=$1 AND run_id=$2", [task.callId, runId, JSON.stringify(observation.receipt)]);
+        await db.query("UPDATE agent_tool_call SET status='succeeded',receipt=$3,updated_at=now() WHERE slug=$1 AND run_id=$2", [task.callId, runId, JSON.stringify(reconciledReceipt)]);
         await appendGeneralEvent(db, ownerId, row.session_id, runId, { type: "tool", payload: {
-          callId: task.callId, name: task.kind, label: task.kind === "agent_subtask" ? "资料核对" : task.kind, status: observation.state === "cancelled" ? "cancelled" : observation.state === "failed" ? "failed" : "succeeded",
+          callId: task.callId, name: task.kind, label: task.kind === "agent_subtask" ? "资料核对" : task.kind,
+          status: observation.state === "cancelled" ? "cancelled" : observation.state === "failed" ? "failed" : "succeeded",
+          ...(observation.summary ? { summary: observation.summary } : {}),
         } });
       }
       const unfinished = unfinishedExternal(checkpoint);

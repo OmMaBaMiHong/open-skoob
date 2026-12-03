@@ -96,7 +96,7 @@ async function deleteRows(db: DeletionTransaction, bookId: string, workflows: st
   await db.query("DELETE FROM book_branch WHERE branch_book_id=$1 OR canon_book_id=$1", [bookId]);
   // 叙事记忆清除走统一记忆包（治理 P1：SQL 唯一属于 packages/memory），在本事务连接上执行。
   await purgeNarrativeDomain(db, "book", bookId);
-  for (const table of ["workflow_artifact", "workflow_events", "workflow_leases", "workflow_streams"]) await db.query(`DELETE FROM ${table} WHERE workflow_id=ANY($1::text[])`, [workflows]);
+  for (const table of ["workflow_artifact", "workflow_steps", "workflow_events", "workflow_leases", "workflow_streams"]) await db.query(`DELETE FROM ${table} WHERE workflow_id=ANY($1::text[])`, [workflows]);
   await db.query("DELETE FROM agent_book WHERE book_id=$1", [bookId]);
   // Mother graphs and their expert teams can share the historical ID: preserve them intact.
   if (!preserveSource) {

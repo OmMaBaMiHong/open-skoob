@@ -29,7 +29,7 @@ export {
 // 聊天消息：群聊/私聊的唯一存储（替代 jsonl 复制 N 份 + theater-groups.json）。
 export {
   ensureChatSession, getChatSession, deleteChatSession, appendChatMessage, appendChatMessages,
-  addChatParticipants, listChatMessages, listBookChat, markChatRead, getChatShareToken, setChatShareToken,
+  addChatParticipants, listChatMessages, listBookRoundSessions, listBookChat, markChatRead, getChatShareToken, setChatShareToken,
   type ChatSessionRecord, type ChatMessageRecord, type ChatSessionSummary,
   type ChatSessionKind, type ChatSenderKind,
   type EnsureSessionInput, type AppendMessageInput,
@@ -127,7 +127,7 @@ export {
 
 // 书：元数据与章节索引在 PG，正文与设定文档在对象存储。替代 books/<id>/。
 export {
-  saveBook, readBook, renameBook, listBookRows, listBookListPage, isBookOwner, bookOwnerId, canSpectateBook, bookRole, canWriteBook, deleteBook,
+  saveBook, readBook, readBookWorkbenchAssets, listChapterCatalog, readBookCreationThinking, writeBookCreationThinking, readBookChapterCatalogMode, writeBookChapterCatalogMode, renameBook, listBookRows, listBookListPage, isBookOwner, bookOwnerId, canSpectateBook, bookRole, canWriteBook, deleteBook,
   listChapters, upsertChapter, replaceChapters, nextChapterNumber,
   putBookFile, readBookFile, putBookFileBytes, readBookFileBytes, listBookFiles, deleteBookFile, contentDigest, readBookFileSnapshot,
   bookPrefix, assertBookId,
@@ -271,8 +271,9 @@ export {
   type WorkspaceSegment, type WorkspaceRootRow,
 } from "./workspace-store.js";
 // 叙事记忆：时间性事实/章摘要/伏笔（迁移 039）。MemoryDB 是它的门面。
-export type {
-  MemoryDomain, MemoryFact, NewMemoryFact, MemorySummary, MemoryHook,
+export {
+  memoryAllFactsAt, memorySummaries, activeMemoryHooks, memoryHookVersions,
+  type MemoryDomain, type MemoryFact, type NewMemoryFact, type MemorySummary, type MemoryHook,
 } from "./memory-store.js";
 
 // 仅测试用：注入/清除 S3 客户端替身（studio 单测同样需要）。

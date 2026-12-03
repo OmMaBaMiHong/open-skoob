@@ -7,7 +7,7 @@
  * 纯函数，与 React 无关，单测直接覆盖。
  */
 import type { CreationLoopStepType } from "../types/creation-loop";
-import type { ChatSessionDto, ChatMessageDto, SimulationConfigStage } from "./api";
+import type { RoundSessionSummary, ChatMessageDto, SimulationConfigStage } from "./api";
 
 /** 仿真直播流：一轮里一个智能体的一条实质发言。 */
 export interface SimSpeech {
@@ -74,7 +74,7 @@ export const SIM_CONFIG_STAGE_OF_STEP: Readonly<Partial<Record<CreationLoopStepT
  * `stage` 传了就只取那一步的场次（工作台一次只看当前步那一场）。
  */
 export function runsFromChat(
-  sessions: ReadonlyArray<ChatSessionDto>,
+  sessions: ReadonlyArray<RoundSessionSummary>,
   messagesByUid: Readonly<Record<string, ReadonlyArray<ChatMessageDto>>>,
   stage?: string | null,
 ): ReadonlyArray<SimRun> {

@@ -86,5 +86,6 @@ export const CHAPTER_OBSERVATION_PROTOCOL = `
 export const CHAPTER_PROFILE_CHANGE_PROTOCOL = `
 在原状态输出之外输出 <PROFILE_CHANGES_JSON>[{"ref":"提供的 entity-N 或 profile:UID 引用","fields":{"bio":"合并后的该字段值"},"evidence":[{"field":"bio","quote":"原观察中的正文原句"}]}]</PROFILE_CHANGES_JSON>。
 只更新本章观察证实且旧档案尚未包含的字段，保留该字段原有有效事实。语义重复、只被提到、未变化的实体不输出；无变化输出 []。
-fields 只用 name/kind/type/tier/plot_weight/flow_tags/persona/bio/appearance/goal/conflict/abilities/relationships/growth。每个更新字段附观察原句依据。不要重写整卡或补满缺项，不改私人记忆、技能或 UID。
+fields 只用 ${Object.keys(FieldsSchema.shape).join("/")}。每个更新字段附观察原句依据。不要重写整卡或补满缺项，不改私人记忆、技能或 UID。
+本章证实人物的新身份、稳定性格、行事风格或人物原型时，用 flow_tags 记录有正文依据的简短标签。沿用同义的已有标签，保留原有有效标签。
 同名多身份使用提供的 profile 引用定位；不能确定就说明该实体缺项，不任意合并。candidates 是同一次正文产出的新卡候选，只采用正文依据支持的字段，不将其当已有权威档案。档案变化只依据正文观察与旧档案，不从尚未验证的状态候选反推。`;

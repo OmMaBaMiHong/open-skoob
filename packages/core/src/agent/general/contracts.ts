@@ -64,11 +64,21 @@ const PromptReferencesSchema = z.array(z.object({
   kind: z.enum(["prompt-template", "prompt-template-once"]), id: IdSchema,
 }).strict()).max(64);
 
+export const ArtifactScopeSchema = z.object({
+  kind: z.literal("novel_chapter"),
+  bookId: IdSchema,
+  chapterNumber: z.number().int().positive(),
+  paragraphRange: z.object({ start: z.number().int().nonnegative(), end: z.number().int().nonnegative() }).strict().optional(),
+  selectedText: z.string().max(16_384).optional(),
+}).strict();
+export type ArtifactScope = z.infer<typeof ArtifactScopeSchema>;
+
 export const AgentMessageInputSchema = z.object({
   messageId: IdSchema,
   sessionId: IdSchema,
   parts: z.array(MessagePartSchema).min(1).max(32),
   model: ModelRefSchema,
+  imageModel: ModelRefSchema.optional(),
   selectedSkillAssetIds: z.array(IdSchema).max(64),
   selectedSkillVersions: z.record(z.string().regex(/^[1-9][0-9]{0,18}$/), RevisionSchema).optional(),
   selectedAgentAssetIds: z.array(IdSchema).max(64),
@@ -77,6 +87,7 @@ export const AgentMessageInputSchema = z.object({
   creationMode: z.enum(["guided", "conversation", "film"]).optional(),
   officialPersonaId: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/).optional(),
   binding: AgentInteractionBindingSchema.optional(),
+  artifactScope: ArtifactScopeSchema.optional(),
   /** An assignment uses the original Agent identity; its work context is separate from that identity. */
   workTeam: z.object({ teamId: IdSchema, taskId: IdSchema, agentUid: IdSchema }).strict().optional(),
   soulBot: z.object({ subjectId: IdSchema, name: z.string(), sequenceId: IdSchema,

@@ -162,6 +162,8 @@ describe.runIf(hasTestDatabase)("Creation Loop restart integration", () => {
           pendingHooks: ["主角被抹去的童年记录。"],
           entities: [{ name: "林簿", description: "拒绝遗忘的雨城记账人", type: "Character" }],
         });
+        if (requestId.endsWith(":initial")) return json({ smallCycles: [{ title: "查账", goal: "核验童年记录", chapterCount: 1 }],
+          chapters: [{ chapter_num: 1, title: "账本", summary: "林簿核验记忆税账本，确认自己的童年也在征税名单中。" }] });
         if (requestId.endsWith(":structure")) return json({ smallCycles: [{ title: "查账", goal: "核验童年记录", chapterCount: 1 }] });
         if (requestId.endsWith(":B1-S1")) return json({ chapters: [{ chapter_num: 1, title: "账本", summary: "林簿核验记忆税账本，确认自己的童年也在征税名单中。" }] });
         if (requestId.endsWith(":character:林簿")) return json({
@@ -264,6 +266,7 @@ describe.runIf(hasTestDatabase)("Creation Loop restart integration", () => {
       { id: "chapter_write-1", status: "pending", attempt: 0 },
       { id: "anchor", status: "pending", attempt: 0 },
     ]);
+    // Restart schedules only the new volume structure and its first cycle directory.
     expect(chat).toHaveBeenCalledTimes(5);
     expect(chat.mock.calls.slice(3).map(call => call[3]?.requestId)).toEqual([
       `${WF_ID}-loop-1:chapter_plan-1:1:B1:structure`,

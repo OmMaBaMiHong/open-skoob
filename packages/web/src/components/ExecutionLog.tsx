@@ -8,9 +8,10 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { executionLogSummary, type ExecutionLogLine, type ExecutionLogLines } from "../lib/execution-log";
+import { ChevronRight, Ellipsis, Dot, Settings, Sparkles, Zap, type LucideIcon } from "lucide-react";
 import "./execution-log.css";
 
-const KIND_GLYPH: Record<ExecutionLogLine["kind"], string> = { activity: "▸", tool: "⚙", llm: "⚡", log: "·", thinking: "✦" };
+const KIND_GLYPH: Record<ExecutionLogLine["kind"], LucideIcon> = { activity: ChevronRight, tool: Settings, llm: Zap, log: Dot, thinking: Sparkles };
 
 function LogRow({ line, current, expandedText, onToggleText }: {
   line: ExecutionLogLine;
@@ -19,11 +20,11 @@ function LogRow({ line, current, expandedText, onToggleText }: {
   onToggleText: () => void;
 }) {
   const tone = line.level === "error" || line.level === "warn" ? ` is-${line.level}` : line.kind === "thinking" ? " is-think" : "";
-  const glyph = line.kind === "thinking" && line.thinkSeconds === undefined ? "…" : KIND_GLYPH[line.kind];
+  const Glyph = line.kind === "thinking" && line.thinkSeconds === undefined ? Ellipsis : KIND_GLYPH[line.kind];
   const label = line.kind === "thinking" && line.thinkSeconds === undefined ? "思考中" : line.label;
   return <p className={`xl-row is-current-${current}${tone}`} >
     <span className="xl-time" aria-hidden="true">{new Date(line.at).toLocaleTimeString("zh-Hans-CN", { hour12: false })}</span>
-    <span className="xl-glyph" aria-hidden="true">{current ? <span className="xl-dot" /> : glyph}</span>
+    <span className="xl-glyph" aria-hidden="true">{current ? <span className="xl-dot" /> : <Glyph size="1em" />}</span>
     <span className="xl-body">
       <span className={line.kind === "thinking" && line.thinkSeconds !== undefined ? "xl-think-toggle" : undefined}
         onClick={line.kind === "thinking" && line.thinkSeconds !== undefined ? onToggleText : undefined}

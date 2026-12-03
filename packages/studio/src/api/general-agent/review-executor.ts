@@ -123,7 +123,7 @@ export async function executeReview(input: ReviewInvocation, directory: string):
       transformContext: (messages, signal) => contextTransform(messages, signal),
       toolExecution: "sequential", beforeToolCall: async () => { await active(); return undefined; },
     };
-    await runRuntimeSession(() => ({ options, durable: { runId: request.taskId, signal: controller.signal, replayHistoryEvents: false, openStorage: async () => session.durableStorage() }, complete: () => undefined, input: { role: "user", content: input.prompt, timestamp: Date.now() }, signal: controller.signal,
+    await runRuntimeSession(() => ({ options, complete: () => undefined, input: { role: "user", content: input.prompt, timestamp: Date.now() }, signal: controller.signal,
       onEvent: async value => {
         await event({ session: "main.jsonl", ...value });
         if (value.type === "message_end") { await session.append("message", { message: value.message });

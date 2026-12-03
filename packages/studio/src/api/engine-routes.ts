@@ -46,6 +46,8 @@ import {
 import { sharedWorkbenchEventHub } from "./workbench-event-hub.js";
 import { identityOf, isAdminRequest, featureAllowedForRequest, runAsUser } from "./auth-context.js";
 import { platformSampleGate } from "./asset-gate.js";
+import { safeFileName, zipDownload } from "./download-zip.js";
+import { deconstructionExportFiles } from "./deconstruction-export.js";
 import { DECONSTRUCTION_OWNER_SQL, deconstructionMutationGate } from "./deconstruction-access.js";
 import { registerDeconstructionOriginalRoute } from "./deconstruction-original.js";
 import { registerDeconstructionPublicationRoutes } from "./deconstruction-publication.js";
@@ -1236,6 +1238,21 @@ export function createEngineRoutes(options: EngineRouteOptions): Hono {
     ));
   });
 
+  /** 整本拆书成果打包下载：每类资产一个 Markdown，内容与详情页资产浏览一致。 */
+  app.get("/api/v1/deconstructions/:slug/export", async (c) => {
+    const slug = c.req.param("slug");
+    const gated = await platformSampleGate(c, slug);
+    if (gated) return gated;
+    const runtime = requiredTianwangRuntime(options.tianwangRuntime);
+    const [[book], categories] = await Promise.all([
+      queryStrict<{ title: string }>("SELECT title FROM book_catalog WHERE slug=$1", [slug]),
+      runtime.readAssetExport(slug),
+    ]);
+    const files = deconstructionExportFiles(book?.title ?? slug, categories);
+    if (!files) return c.json({ error: { code: "DECONSTRUCTION_EMPTY", message: "这本书还没有可下载的拆书成果。" } }, 409);
+    return zipDownload(c, files, `${safeFileName(book?.title ?? slug)}-拆书成果.zip`);
+  });
+
   /**
    * 叫停 / 续跑。
    *
@@ -1510,6 +1527,8 @@ function requiredTianwangRuntime(runtime: StudioTianwangRuntime | undefined): St
   return runtime;
 }
 
+
+
 async function assertWorkflowKind(
   runtime: StudioTianwangRuntime,
   workflowId: string,
@@ -1565,7 +1584,7 @@ async function durableWorkflowEvents(
     while (!stream.aborted) {
       const events = await runtime.readEvents(workflowId, cursor);
       await write(events);
-      if (isTerminal((await runtime.readWorkflow(workflowId)).status)) break;
+      if (isTerminal((await runtime.readWorkflow(workflowId, "state")).status)) break;
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
   });

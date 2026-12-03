@@ -3,6 +3,12 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { packages, workflowTestFiles, studioWorkflowTestFiles, validateWorkflowReport, runVerification, integrationEnvironment } from "./verify-workspace.mjs";
 
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { verifyPackageBuild } from "./verify-package-build.mjs";
+
 test("a missing explicit test database fails before any package command or .env loading", () => {
   const result = spawnSync(process.execPath, ["scripts/verify-workspace.mjs", "workflow"], {
     env: { ...process.env, SKOOB_TEST_DATABASE_URL: "", SKOOB_DATABASE_URL: "postgres://localhost/production" },
@@ -100,4 +106,74 @@ test("the test environment replaces business encryption keys with one isolated 3
     },
   }), 0);
   assert.equal(keys.size, 1);
+});
+
+
+test("local verification preserves served dependency files while CI builds from scratch", () => {
+  for (const [env, build] of [[{}, "build:verify"], [{ CI: "true" }, "build"]]) {
+    const first = [];
+    runVerification("typecheck", { env, execute: (_command, args) => { first.push(args); return { status: 1 }; } });
+    assert.equal(first[0].at(-1), build);
+  }
+});
+
+// Exercise the real compiler, maps and asset publication without touching a running workspace.
+test("verification builds repair missing or stale outputs and preserve the mtime of unchanged files", () => {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "skoob-verify-package-")));
+  const dist = join(cwd, "dist");
+  const put = (file, text) => {
+    mkdirSync(dirname(join(cwd, file)), { recursive: true });
+    writeFileSync(join(cwd, file), text);
+  };
+  const time = file => statSync(join(dist, file), { bigint: true }).mtimeNs;
+  try {
+    put("package.json", JSON.stringify({ name: "sample", type: "module" }));
+    put("node_modules/dep/package.json", JSON.stringify({ name: "dep", types: "index.d.ts" }));
+    put("node_modules/dep/index.d.ts", "export type Value = number;\n");
+    symlinkSync(dirname(createRequire(import.meta.url).resolve("typescript/package.json")), join(cwd, "node_modules/typescript"), "dir");
+    put("tsconfig.json", JSON.stringify({
+      compilerOptions: { strict: true, target: "ES2022", module: "Node16", declaration: true, sourceMap: true,
+        outDir: "dist", rootDir: "src", types: [], skipLibCheck: true },
+      include: ["src"],
+    }));
+    put("asset.txt", "one");
+    put("copy.mjs", "import {copyFileSync} from 'node:fs'; import {join} from 'node:path'; copyFileSync('asset.txt',join(process.argv[2],'asset.txt'));\n");
+    put("src/index.ts", "import type {Value} from 'dep'; export const value: Value = 1;\n");
+    put("src/retired/removed.ts", "export const removed = true;\n");
+    const build = () => verifyPackageBuild(cwd, "tsconfig.json", "copy.mjs");
+    assert.equal(build(), 0);
+    const initial = time("index.js");
+    const map = time("index.js.map");
+    const asset = time("asset.txt");
+    assert.equal(build(), 0);
+    assert.equal(time("index.js"), initial);
+    assert.equal(time("index.js.map"), map);
+    assert.equal(time("asset.txt"), asset);
+    assert.deepEqual(JSON.parse(readFileSync(join(dist, "index.js.map"))).sources, ["../src/index.ts"]);
+
+    put("node_modules/dep/index.d.ts", "export type Value = string;\n");
+    assert.notEqual(build(), 0);
+    assert.equal(time("index.js"), initial);
+    put("src/index.ts", "import type {Value} from 'dep'; export const value: Value = 'new';\n");
+    put("asset.txt", "two");
+    rmSync(join(cwd, "src/retired/removed.ts"));
+    rmSync(join(dist, "index.d.ts"));
+    put("dist/index.js.map", "corrupt");
+    assert.equal(build(), 0);
+    assert.match(readFileSync(join(dist, "index.js"), "utf8"), /'new'/);
+    assert.match(readFileSync(join(dist, "index.d.ts"), "utf8"), /Value/);
+    assert.equal(readFileSync(join(dist, "asset.txt"), "utf8"), "two");
+    assert.deepEqual(JSON.parse(readFileSync(join(dist, "index.js.map"))).sources, ["../src/index.ts"]);
+    assert.throws(() => statSync(join(dist, "retired")), { code: "ENOENT" });
+
+    const config = JSON.parse(readFileSync(join(cwd, "tsconfig.json"), "utf8"));
+    config.compilerOptions.declaration = false;
+    put("tsconfig.json", JSON.stringify(config));
+    const compiled = time("index.js");
+    assert.equal(build(), 0);
+    assert.equal(time("index.js"), compiled);
+    assert.throws(() => statSync(join(dist, "index.d.ts")), { code: "ENOENT" });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
 });

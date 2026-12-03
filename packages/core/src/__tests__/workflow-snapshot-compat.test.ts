@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { PgWorkflowEventStore } from "../workflow/pg-event-store.js";
-import { projectWorkflow } from "../workflow/projection.js";
+import { projectWorkflow, slimStepOutputForStorage } from "../workflow/projection.js";
 import type { PersistedWorkflowEvent, WorkflowEventInput } from "../workflow/contracts.js";
 
 function history(): PersistedWorkflowEvent[] {
@@ -16,31 +16,101 @@ function history(): PersistedWorkflowEvent[] {
   return input.map((event, index) => ({ ...event, id: `event-${index}`, workflowId, sequence: index + 1, occurredAt: "2026-10-21T15:45:17.000Z" }));
 }
 
-it.each(["paused", "running"] as const)("reads a legacy cached %s attempted step from history without rewriting state, artifacts or events", async status => {
+it("reads a legacy workflow from events without changing state during a read-only poll", async () => {
   const events = history();
   const original = structuredClone(events);
-  const cached = { ...projectWorkflow(events), status, currentStepId: null,
-    steps: projectWorkflow(events).steps.map(step => step.id === "worldview" ? { ...step, status: "pending" } : step) };
-  const originalCache = structuredClone(cached);
-  const query = vi.fn(async (sql: string) => sql.includes("SELECT snapshot_json") ? { rows: [{ snapshot_json: cached }] } : { rows: events.map(event => ({
-    event_id: event.id, workflow_id: event.workflowId, sequence: event.sequence, type: event.type, occurred_at: event.occurredAt, data_json: JSON.stringify(event.data), causation_id: null, correlation_id: null,
-  })) });
+  const projected = projectWorkflow(events);
+  const query = vi.fn(async (sql: string) => {
+    if (sql.includes("FROM workflow_streams")) {
+      return { rows: [{
+        workflow_id: projected.workflowId,
+        version: projected.version,
+        projection_version: projected.version - 1,
+        mode: projected.mode,
+        created_at: projected.createdAt,
+        status: "paused",
+        current_step_id: null,
+        usage_json: projected.usage,
+        step: null,
+      }] };
+    }
+    return {
+      rows: events.map((event) => ({
+        event_id: event.id,
+        workflow_id: event.workflowId,
+        sequence: event.sequence,
+        type: event.type,
+        occurred_at: event.occurredAt,
+        data_json: JSON.stringify(event.data),
+        causation_id: null,
+        correlation_id: null,
+      })),
+    };
+  });
   const store = new PgWorkflowEventStore({ pool: { query } as never });
-  expect(await store.snapshot(events[0]!.workflowId)).toMatchObject({ status: "paused", currentStepId: "worldview", steps: [
-    expect.objectContaining({ id: "intent", status: "confirmed" }), expect.objectContaining({ id: "worldview", status: "paused", attempt: 2 }),
-  ] });
+  expect(await store.snapshot(projected.workflowId, { backfill: false })).toEqual(projected);
   expect(query).toHaveBeenCalledTimes(2);
   expect(query.mock.calls.every(([sql]) => sql.trimStart().startsWith("SELECT"))).toBe(true);
   expect(events).toEqual(original);
-  expect(cached).toEqual(originalCache);
 });
 
-it("keeps a healthy paused snapshot on the indexed cache read", async () => {
-  const events = history(), cached = projectWorkflow(events);
-  const query = vi.fn(async () => ({ rows: [{ snapshot_json: cached }] }));
+it("reads a consistent workflow and its step rows in a single query", async () => {
+  const projected = projectWorkflow(history());
+  const query = vi.fn(async (_sql: string) => ({
+    rows: projected.steps.map((step) => ({
+      workflow_id: projected.workflowId,
+      version: projected.version,
+      projection_version: projected.version,
+      mode: projected.mode,
+      created_at: projected.createdAt,
+      status: projected.status,
+      current_step_id: projected.currentStepId,
+      usage_json: projected.usage,
+      step: {
+        step_id: step.id,
+        type: step.type,
+        step_version: step.version,
+        status: step.status,
+        attempt: step.attempt,
+        started_at: step.startedAt ?? null,
+        fingerprint: step.fingerprint,
+        source_digest: step.sourceDigest,
+        artifacts_json: step.artifacts,
+        output_json: step.output,
+        error: step.error,
+        review_feedback: step.reviewFeedback,
+        usage_json: step.usage,
+      },
+    })),
+  }));
   const store = new PgWorkflowEventStore({ pool: { query } as never });
-  expect(await store.snapshot(events[0]!.workflowId)).toBe(cached);
-  expect(query).toHaveBeenCalledOnce();
+  expect(await store.snapshot(projected.workflowId)).toEqual(projected);
+  expect(query).toHaveBeenCalledTimes(1);
+  expect(query.mock.calls.some(([sql]) => sql.includes("workflow_events") || sql.includes("snapshot_json"))).toBe(false);
+});
+
+it("strips duplicate prose, reviewEvidence and relations from confirmed chapter_write step rows while keeping metadata", () => {
+  const raw = {
+    content: "一万五千字正文".repeat(1000),
+    wordCount: 7000,
+    title: "第347章 终末邮差",
+    reviewEvidence: { sourceDigest: "a".repeat(64), reviews: [{ observations: [{ description: "长审稿记录" }] }] },
+    relations: [{ from: "主角", to: "邮局", kind: "对抗" }],
+    reviewEvidenceRefs: [{ taskId: "subtask-1", inputDigest: "b".repeat(64), sourceDigest: "a".repeat(64) }],
+    agentSync: { ok: true },
+    graphSync: { ok: true },
+  };
+  // Pending review still retains output until confirmed
+  expect(slimStepOutputForStorage("chapter_write", "awaiting_review", raw)).toBe(raw);
+  // Confirmed chapter_write strips heavy duplicate fields
+  const slimmed = slimStepOutputForStorage("chapter_write", "confirmed", raw);
+  expect(slimmed).toEqual({
+    wordCount: 7000,
+    title: "第347章 终末邮差",
+    reviewEvidenceRefs: [{ taskId: "subtask-1", inputDigest: "b".repeat(64), sourceDigest: "a".repeat(64) }],
+    agentSync: { ok: true },
+    graphSync: { ok: true },
+  });
 });
 
 it("clears failed step status and error immediately when workflow.resumed is appended", () => {

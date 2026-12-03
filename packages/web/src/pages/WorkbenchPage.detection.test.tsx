@@ -8,29 +8,59 @@ import type { AgentConversationController } from "../hooks/use-agent-conversatio
 import { workflowInteraction } from "../lib/general-agent-contracts";
 import { WorkbenchPage } from "./WorkbenchPage";
 
-const state = vi.hoisted(() => ({ verdict: vi.fn(), rewrite: vi.fn(), command: vi.fn(), token: "test", saved: "", auditOutput: {} as Record<string, unknown>, phase: "awaiting_review", preview: "", previewReads: vi.fn(), hasOutput: true, emptyOutput: false, outline: "", step: "chapter_write", simulation: false, simEnabled: true, simSave: vi.fn(), pause: vi.fn(), events: new Set<(event: { type: string; data: Record<string, unknown> }) => void>() }));
+const state = vi.hoisted(() => ({ verdict: vi.fn(), rewrite: vi.fn(), command: vi.fn(), regenerate: vi.fn(async () => null), token: "test", saved: "", auditOutput: {} as Record<string, unknown>, phase: "awaiting_review", preview: "", previewReads: vi.fn(), hasOutput: true, emptyOutput: false, outline: "", step: "chapter_write", simulation: false, simEnabled: true, simSave: vi.fn(), pause: vi.fn(), events: new Set<(event: { type: string; data: Record<string, unknown> }) => void>() }));
 const content = "夜雨落在门前。他攥紧了手里的钥匙。\n".repeat(35);
+const catalog = vi.hoisted(() => ({ reload: vi.fn(), error: "", chapters: vi.fn(async () => ({ chapters: [] as Array<{number: number; title: string; status: string}>, cursor: 3 })) }));
+const directorySettings = vi.hoisted(() => ({
+  mode: "cycle" as "cycle" | "full",
+  save: vi.fn(),
+}));
+const creationSettings = vi.hoisted(() => ({
+  thinking: false, autoRun: false, saveThinking: vi.fn(), saveAutoRun: vi.fn(),
+}));
 vi.mock("../lib/api", async original => {
   const api = await original<object>();
   const text = "夜雨落在门前。他攥紧了手里的钥匙。\n".repeat(35);
-  return { ...api, reviewLoopStep: vi.fn(), deAiVerdict: state.verdict, deAiRewrite: state.rewrite,
+  return { ...api, reviewLoopStep: vi.fn(), regenerateLoopStep: state.regenerate, deAiVerdict: state.verdict, deAiRewrite: state.rewrite,
     pauseLoop: state.pause,
     fetchSimulationSettings: async () => ({ enabled: state.simEnabled, cast: [], roster: [], stages: Object.fromEntries(["worldview", "outline", "chapterPlan", "volume", "chapterWrite", "simulate"].map(stage => [stage, { enabled: state.simEnabled, platform: "reddit", rounds: 6 }])) }),
     saveSimulationSettings: async (book: string, patch: { enabled?: boolean }) => { state.simSave(book, patch); if (patch.enabled !== undefined) state.simEnabled = patch.enabled; },
-    fetchAutoRun: async () => false,
+    fetchAutoRun: async () => creationSettings.autoRun,
+    setAutoRun: async ({ bookId, autoRun }: { bookId: string; autoRun: boolean }) => {
+      await creationSettings.saveAutoRun(bookId, autoRun);
+      creationSettings.autoRun = autoRun;
+      return { autoRun };
+    },
+    fetchBookCreationThinking: async () => creationSettings.thinking,
+    saveBookCreationThinking: async (book: string, thinking: boolean) => {
+      await creationSettings.saveThinking(book, thinking);
+      creationSettings.thinking = thinking;
+      return thinking;
+    },
+    fetchChapterCatalogMode: async () => directorySettings.mode,
+    saveChapterCatalogMode: async (book: string, mode: "cycle" | "full") => {
+      await directorySettings.save(book, mode);
+      directorySettings.mode = mode;
+      return mode;
+    },
     restoreWorkbenchSession: async () => ({ sessionId: "session", messages: [] }),
     fetchLoopState: async () => ({ loopId: "loop", title: "交互测试", strategy: state.simulation ? "simulate" : "fast", hasSimulation: true,
       snapshot: { workflowId: "workflow", version: 1, status: state.phase, currentStepId: state.step === "chapter_write" ? "chapter_write-1" : state.step,
         steps: (state.step === "chapter_write" ? [1, 2] : [1]).map(number => ({ id: state.step === "chapter_write" ? `chapter_write-${number}` : state.step, type: state.step, status: number === 1 ? state.phase : "confirmed", attempt: 1,
+          error: number === 1 ? catalog.error : undefined,
           output: state.hasOutput ? state.emptyOutput ? {} : { content: number === 1 ? text : "第二章正文", wordCount: number === 1 ? text.length : 5, agentSync: { ok: true }, ...state.auditOutput } : null })) } }),
     fetchCreationPreview: async (book: string, stepId?: string) => {
       state.previewReads(book, stepId);
       return { preview: state.preview ? { bookId: "book", stepId: state.step === "chapter_write" ? "chapter_write-1" : state.step, requestId: "preview", stage: "writer", text: state.preview, draft: true } : null, activity: null, outline: state.outline ? { text: state.outline, done: 3, total: 3, phase: "syncing", charactersDone: 1, charactersTotal: 4 } : null };
     },
     fetchLiveChapter: async (_book: string, number: number) => ({ content: number === 1 ? state.saved || text : "第二章正文", title: `章名${number}`, wordCount: text.length }),
-    fetchChapterCatalog: async () => ({ chapters: [] }), fetchBook: async () => ({ chapters: [] }),
-    fetchChatSessions: async () => [],
+    fetchChapterCatalog: catalog.chapters, fetchWorkbenchAssets: async () => ({ styleAssetIds: [] }),
+    fetchChatSessions: async () => [], fetchRoundSessionsWithCursor: async () => ({ sessions: [], cursor: 3 }),
     saveChapterText: async (_book: string, _chapter: number, value: string) => { state.saved = value; },
+    fetchStepPreviewText: async (book: string, stepId: string) => {
+      state.previewReads(book, stepId, "textOnly");
+      return {preview:{bookId:book, stepId, stage:"chapter_write", requestId:"preview", callId:"writer", revision:9, text:state.preview}};
+    },
     AgentEventSource: class {
       constructor(private handle: (event: { type: string; data: Record<string, unknown> }) => void) {}
       connect() { state.events.add(this.handle); }
@@ -43,13 +73,13 @@ vi.mock("../lib/general-agent-api",async original=>({...await original<object>()
 vi.mock("../hooks/use-general-agent",()=>({useGeneralAgent:()=>({state:null,connection:"connected",error:null,refresh:async()=>{},cancel:async()=>{},reconnect:()=>{}})}));
 vi.mock("../lib/auth-storage", async original => ({ ...await original<object>(), readAuth: () => ({ userId: "author", token: state.token }) }));
 vi.mock("../hooks/use-membership", () => ({ useMembership: () => ({ loggedIn: true, loading: false, featureAccess: { "deai.check": true, "deai.rewrite.tool": true } }) }));
-vi.mock("../hooks/use-composer-data", () => ({ useComposerData: () => ({ models: [], selected: null }) }));
+vi.mock("../hooks/use-composer-data", () => ({ useComposerData: () => ({ models: [], selected: {service:"gaotk",id:"deepseek-flash",name:"deepseek-flash"}, loadModels: catalog.reload }) }));
 vi.mock("../components/WritersRoomPanel", () => ({ WritersRoomPanel: () => null }));
 vi.mock("../components/FluidFire", () => ({ FluidFire: () => null }));
 vi.mock("../components/BlockWallBackground", () => ({ BlockWallBackground: () => null }));
 vi.mock("../components/BranchesPanel", () => ({ BranchesPanel: () => null }));
 vi.mock("../pages/WorkbenchGraphPage", () => ({ WorkbenchGraphPage: () => null }));
-vi.mock("../components/CastPanel", () => ({ CastPanel: ({ onPickChapter }: { onPickChapter: (id: string) => void }) => <aside className="cast">
+vi.mock("../components/CastPanel", () => ({ CastPanel: ({ onPickChapter, chapters }: { onPickChapter: (id: string) => void; chapters: Array<{ number: number; state: string }> }) => <aside className="cast" data-chapters={JSON.stringify(chapters.map(({ number, state }) => [number, state]))}>
   {[1, 2].map(number => <button key={number} onClick={() => onPickChapter(`chapter_write-${number}`)}>选第{number}章</button>)}
 </aside> }));
 vi.mock("../components/CopilotPanel",()=>({CopilotPanel:forwardRef((props:{conversation:AgentConversationController;reviewDisabled?:boolean;onView?:()=>void;taskActions?:ReactNode;toolbarActions?:ReactNode;quickActions:ReadonlyArray<string>},_ref)=><aside className="cop"><div className="cop-in">
@@ -84,11 +114,106 @@ beforeEach(async () => {
   state.command.mockReset(); state.verdict.mockReset().mockResolvedValue(result); state.rewrite.mockReset(); state.saved = ""; state.token = "test"; state.phase = "awaiting_review"; state.preview = ""; state.step = "chapter_write"; state.simulation = false; state.simEnabled = true; state.simSave.mockReset(); state.pause.mockReset().mockResolvedValue(undefined); scroll.mockClear();
   state.outline = ""; state.auditOutput = {};
   state.hasOutput = true; state.emptyOutput = false; state.previewReads.mockClear();
+  catalog.reload.mockClear(); catalog.error = ""; catalog.chapters.mockClear();
+  directorySettings.mode = "cycle"; directorySettings.save.mockReset();
+  creationSettings.thinking = false; creationSettings.autoRun = false;
+  creationSettings.saveThinking.mockReset(); creationSettings.saveAutoRun.mockReset();
   localStorage.clear();
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   await act(async () => render());
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
+
+it("shares the initial chapter index and reconciles a committed catalog after an overlapping read", async () => {
+  expect(catalog.chapters).toHaveBeenCalledTimes(1);
+  const send = async (sequence: number) => {
+    await act(async () => {
+      for (const handler of state.events) handler({ type: "creation-loop:catalog", sequence, data: { bookId: "book", reloadCatalog: true } } as Parameters<typeof handler>[0]);
+    });
+  };
+  await send(3);
+  expect(catalog.chapters).toHaveBeenCalledTimes(1);
+  let complete!: (data: Awaited<ReturnType<typeof catalog.chapters>>) => void;
+  catalog.chapters.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }))
+    .mockResolvedValueOnce({ chapters: [{ number: 3, title: "最新目录", status: "planned" }], cursor: 5 });
+  await send(4);
+  await send(5);
+  await act(async () => complete({ chapters: [], cursor: 4 }));
+  expect(catalog.chapters).toHaveBeenCalledTimes(3);
+  expect(JSON.parse(host.querySelector(".cast")!.getAttribute("data-chapters")!)).toContainEqual([3, "waiting"]);
+});
+
+it("saves and reloads the book's catalog mode from creation settings without starting a task", async () => {
+  await click("创作设置");
+  const settings = host.querySelector<HTMLElement>('form[aria-label="创作设置"]')!;
+  expect(settings.textContent).toContain("目录生成");
+  const full = [...settings.querySelectorAll<HTMLInputElement>("input")].find(input => input.value === "full")!;
+  await act(async () => full.click());
+  expect(directorySettings.save).not.toHaveBeenCalled();
+  await click("保存", settings.closest(".book-creation-settings")!);
+  expect(directorySettings.save).toHaveBeenCalledExactlyOnceWith("book", "full");
+  expect(state.command).not.toHaveBeenCalled();
+  expect(host.querySelector('form[aria-label="创作设置"]')).toBeNull();
+  await click("创作设置");
+  expect(host.querySelector<HTMLInputElement>('input[value="full"]')?.checked).toBe(true);
+});
+
+it("persists the book's thinking and progression choices from the same settings without advancing the workflow", async () => {
+  await click("创作设置");
+  const settings = host.querySelector<HTMLFormElement>('form[aria-label="创作设置"]')!;
+  const thinking = settings.querySelector<HTMLInputElement>('input[name$="-thinking"][value="true"]')!;
+  const automatic = [...settings.querySelectorAll<HTMLInputElement>("input")].find(input => input.closest("label")?.textContent === "自动推进")!;
+  expect(thinking.checked).toBe(false);
+  expect(automatic.checked).toBe(false);
+  await act(async () => thinking.click());
+  await act(async () => automatic.click());
+  expect(creationSettings.saveThinking).toHaveBeenCalledExactlyOnceWith("book", true);
+  expect(creationSettings.saveAutoRun).toHaveBeenCalledExactlyOnceWith("book", true);
+  expect(state.command).not.toHaveBeenCalled();
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await act(async () => render());
+  await click("创作设置");
+  expect(host.querySelector<HTMLInputElement>('input[name$="-thinking"][value="true"]')?.checked).toBe(true);
+  expect([...host.querySelectorAll<HTMLInputElement>('form[aria-label="创作设置"] input')].find(input => input.closest("label")?.textContent === "自动推进")?.checked).toBe(true);
+});
+
+it.each([
+  ['503: {"message":"All available accounts exhausted","type":"server_error"}', true],
+  ["本章附带 JSON 格式修正 3 次后仍失败", false],
+])("refreshes the catalog only for model availability failures (%s)", async (error, shouldRefresh) => {
+  await act(async () => root.unmount());
+  state.phase = "failed";
+  catalog.error = error;
+  root = createRoot(host);
+  await act(async () => render());
+  const emit = (version: number, attempt: number) => act(async () => {
+    for (const handle of state.events) handle({ type: "creation-loop:advanced", data: { bookId: "book", snapshot: {
+      workflowId: "workflow", version, status: "failed", currentStepId: "chapter_write-1",
+      steps: [{ id: "chapter_write-1", type: "chapter_write", status: "failed", attempt, error, output: null }],
+    } } });
+  });
+  await emit(2, 1);
+  expect(catalog.reload).toHaveBeenCalledTimes(shouldRefresh ? 1 : 0);
+  if (shouldRefresh) expect(catalog.reload).toHaveBeenLastCalledWith(true);
+  await emit(3, 2);
+  expect(catalog.reload).toHaveBeenCalledTimes(shouldRefresh ? 2 : 0);
+  expect(state.command).not.toHaveBeenCalled();
+});
+
+it("applies a step-start notification without replacing the chapter directory or fetching it again", async () => {
+  const previewReads = state.previewReads.mock.calls.length;
+  await act(async () => {
+    for (const handle of state.events) handle({ type: "creation-loop:advanced", data: { bookId: "book", transition: "started", progress: {
+      workflowId: "workflow", version: 2, status: "running", currentStepId: "chapter_write-1",
+      steps: [{ id: "chapter_write-1", type: "chapter_write", status: "running", attempt: 2, output: null }],
+    } } });
+  });
+  expect(JSON.parse(host.querySelector(".cast")!.getAttribute("data-chapters")!)).toEqual([[1, "active"], [2, "done"]]);
+  expect(state.previewReads).toHaveBeenCalledTimes(previewReads);
+  await click("选第2章");
+  expect(host.querySelector(".wb-stage-title")?.textContent).toContain("第 2 章");
+});
 
 it("shows the saved outline and remaining profile work after pause and page reload", async () => {
   await act(async () => root.unmount());
@@ -378,7 +503,7 @@ it.each([["running", "暂停"], ["paused", "继续生成"], ["failed", "重试"]
   await act(async () => render());
   expect(host.querySelector('.agent-interaction-actions')?.textContent).toContain(label);
   expect(host.querySelector('.cop-quick')).toBeNull();
-  expect([...host.querySelectorAll<HTMLButtonElement>('#wb-sim-feed button')].find(button=>button.textContent?.includes('仿真设置'))).toBeTruthy();
+  expect([...host.querySelectorAll<HTMLButtonElement>('#wb-sim-feed button')].find(button=>button.textContent?.includes('创作设置'))).toBeTruthy();
   const entry = host.querySelector<HTMLButtonElement>('.wb-stage .wb-task-entry')!;
   await act(async () => entry.click());
   expect(document.querySelectorAll('.wb-task-summary-content button:not(.chapter-activity-head):not(.so-toggle)')).toHaveLength(0);
@@ -408,8 +533,11 @@ it.each(["worldview", "outline", "chapter_plan", "chapter_write"])("shows shared
   expect(panel.textContent).toContain("创作继续");
   expect(host.querySelector('[aria-label="助手草稿"]')).toBe(draft);
   expect(draft.value).toBe("保留我的讨论草稿");
-  await click("仿真设置", panel);
-  expect(panel.querySelector('[aria-label="配置仿真步骤"]')).toBeTruthy();
+  const settingsButtons = [...host.querySelectorAll("button")].filter(button => button.textContent?.trim() === "创作设置");
+  expect(settingsButtons).toHaveLength(1);
+  await click("创作设置", panel);
+  expect(panel.querySelector('.book-creation-settings input[name$="-thinking"]')).toBeTruthy();
+  expect(panel.querySelector('.book-creation-settings [aria-label="仿真配置"] [aria-label="配置仿真步骤"]')).toBeTruthy();
 });
 
 it.each(["intent", "title_synopsis"])("does not add simulation to %s", async step => {
@@ -461,7 +589,9 @@ it("clears the old error card and shows new streaming output once a failed step 
     state.preview = "";
     return {};
   });
+  expect(host.querySelector(".wb-failed-actions")?.textContent).not.toContain("换模型重试");
   await click("重新生成", host.querySelector(".wb-failed-actions")!);
+  expect(state.command).toHaveBeenCalledWith(expect.objectContaining({ kind: "retry", model: { service: "gaotk", model: "deepseek-flash" } }));
   expect(host.querySelector(".st-result.is-fail")).toBeNull();
   await act(async () => {
     for (const listener of state.events) {
@@ -471,4 +601,66 @@ it("clears the old error card and shows new streaming output once a failed step 
   expect(host.querySelector(".st-result.is-fail")).toBeNull();
   expect(host.querySelector("[data-generation-preview]")?.textContent).toContain("新一轮生成的正文内容");
   expect(host.querySelector("[data-generation-preview]")?.textContent).not.toContain("上一轮中断的残缺正文");
+});
+
+it("carries the currently selected model when regenerating a historical confirmed chapter", async () => {
+  state.regenerate.mockClear();
+  await click("选第2章");
+  await click("原样重跑本步");
+  expect(state.regenerate).toHaveBeenCalledWith(expect.objectContaining({
+    bookId: "book",
+    loopId: "loop",
+    stepId: "chapter_write-2",
+    service: "gaotk",
+    model: "deepseek-flash",
+  }));
+});
+
+it("shows prose during generation and recovers a missing section with one step read", async () => {
+  await act(async () => root.unmount());
+  state.phase = "running"; state.hasOutput = false;
+  root = createRoot(host); await act(async () => render());
+  const tag = {bookId:"book", stepId:"chapter_write-1", stage:"chapter_write", requestId:"preview", callId:"writer"};
+  const send = (data: Record<string, unknown>) => act(async () => {
+    for (const handle of state.events) handle({type:"creation-loop:text", data:{...tag, ...data}});
+  });
+  const body = () => host.querySelector("[data-generation-preview] .so-block-body")?.textContent;
+  const reads = state.previewReads.mock.calls.length;
+  await send({phase:"delta", text:"风起。", textOffset:0, revision:3, structured:true});
+  expect(body()).toBe("风起。");
+  expect(state.previewReads).toHaveBeenCalledTimes(reads);
+  state.preview = "风起。钟响。灯灭。";
+  await send({phase:"delta", text:"灯灭。", textOffset:6, revision:9});
+  expect(state.previewReads).toHaveBeenCalledTimes(reads + 1);
+  expect(state.previewReads).toHaveBeenLastCalledWith("book","chapter_write-1","textOnly");
+  expect(body()).toBe(state.preview);
+});
+
+it.each(["worldview", "title_synopsis", "outline", "chapter_plan", "chapter_write"])("streams %s thinking into the centre panel until renderable output arrives", async step => {
+  await act(async () => root.unmount());
+  state.phase = "running"; state.hasOutput = false; state.step = step;
+  root = createRoot(host); await act(async () => render());
+  // The resumption snapshot can still describe attempt 1 when attempt 2 starts streaming.
+  const tag = {bookId:"book", workflowId:"workflow", attempt:2, stepId:step === "chapter_write" ? "chapter_write-1" : step, requestId:"writer-attempt", startedAt:2};
+  const send = (type: string, data: Record<string, unknown>) => act(async () => {
+    for (const handle of state.events) handle({type, data:{...tag, ...data}});
+  });
+  const thought = () => host.querySelector(".wb-stage [data-chapter-thinking] .so-block-body")?.textContent;
+  await send("chapter:thinking",{offset:2,text:"钟声"});
+  expect(thought()).toBe("钟声");
+  await send("chapter:thinking",{offset:0,text:"先写钟"});
+  await send("chapter:thinking",{offset:2,text:"钟声"});
+  expect(thought()).toBe("先写钟声");
+  await send("chapter:thinking",{attempt:1,startedAt:1,text:"旧思考",offset:0});
+  await send("chapter:thinking",{bookId:"other",text:"别人的内容",offset:0});
+  expect(thought()).toBe("先写钟声");
+  if (step === "chapter_write") {
+    await send("creation-loop:text",{stage:step,phase:"delta",callId:"out",revision:2,textOffset:0,text:"远处响起一声钟。"});
+  } else {
+    await send("creation-loop:text",{stage:step,phase:"delta",callId:"out",revision:2,textOffset:0,structured:true,text:'{"goal":'});
+    expect(thought()).toBe("先写钟声");
+    await send("creation-loop:text",{stage:step,phase:"delta",callId:"out",revision:3,textOffset:8,structured:true,text:'"远处响起一声钟。"}'});
+  }
+  expect(thought()).toBeUndefined();
+  expect(host.querySelector(".wb-stage [data-generation-preview] .so-block-body")?.textContent).toBe("远处响起一声钟。");
 });

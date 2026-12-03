@@ -18,7 +18,7 @@ export function countChapterLength(
   content: string,
   countingMode: LengthCountingMode,
 ): number {
-  const normalized = stripMarkdownMetadata(splitChapterAgentCards(content).prose);
+  const normalized = chapterProse(content);
 
   if (countingMode === "en_words") {
     const words = normalized.match(/[A-Za-z0-9]+(?:'[A-Za-z0-9]+)?/g);
@@ -100,7 +100,8 @@ export function chooseNormalizeMode(
   return "none";
 }
 
-function stripMarkdownMetadata(content: string): string {
+export function chapterProse(markdown: string): string {
+  const { prose: content } = splitChapterAgentCards(markdown);
   const lines = content.replace(/\r\n/g, "\n").replace(/^\uFEFF/, "").split("\n");
   const proseLines: string[] = [];
   let index = 0;

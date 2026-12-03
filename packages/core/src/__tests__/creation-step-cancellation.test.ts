@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { MemoryStorage } from "@earendil-works/pi-durable";
+import { MemoryRuntimeStateStore } from "../agent/runtime/state-store.js";
 import { createAssistantMessageEventStream, type Api, type AssistantMessage, type Model } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { runCreationStepSession } from "../creation-loop/step-session.js";
@@ -32,7 +32,7 @@ it("passes an explicit pause through the durable Pi tool to the native provider 
     defaults: { temperature: 0.7, maxTokens: 0, thinkingBudget: 0, extra: {} } };
   const control = new AbortController();
   const outcome = runCreationStepSession({ context: { client, model: model.id, projectRoot: "/tmp" }, generation: "initial", stream,
-    openStorage: async () => new MemoryStorage(), execution: { input: { bookId: "pause-signal", inspiration: "保留已有创作" }, confirmedOutputs: {},
+    openStateStore: () => new MemoryRuntimeStateStore(), execution: { input: { bookId: "pause-signal", inspiration: "保留已有创作" }, confirmedOutputs: {},
       context: { workflowId: "pause-signal", stepId: "worldview", attempt: 1, signal: control.signal, artifacts: { write: vi.fn(), verify: vi.fn() }, recordUsage: vi.fn() } },
     handler: async execution => {
       await chatCompletion(client, model.id, [{ role: "user", content: "继续世界观" }], {

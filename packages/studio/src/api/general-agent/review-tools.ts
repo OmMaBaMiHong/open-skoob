@@ -4,7 +4,11 @@ import { GeneralAgentError, listBookRows, type GeneralAgentStore, type GeneralRu
 import { BookEvidenceReader, BookReviewRequest } from "./book-evidence-reader.js";
 import { runChapterReview, type ReviewInvocation } from "./review-runtime.js";
 
-export function chapterReviewEnabled(sessionId: string, input: Pick<AgentMessageInput, "creationMode">, sessions = process.env.SKOOB_OMP_REVIEW_SESSIONS ?? "") {
+export function chapterReviewEnabled(
+  sessionId: string,
+  input: Pick<AgentMessageInput, "creationMode">,
+  sessions = process.env.SKOOB_CHAPTER_REVIEW_SESSIONS ?? process.env.SKOOB_OMP_REVIEW_SESSIONS ?? "",
+) {
   return !input.creationMode && sessions.split(",").map(id => id.trim()).filter(Boolean).includes(sessionId);
 }
 
@@ -16,7 +20,7 @@ export function createChapterReviewTools(options: {
   if (!chapterReviewEnabled(lease.sessionId, input)) return [];
   const staged = new Map<string, StoredGeneralArtifact[]>();
   return [{ available: true, effect: "read", tool: {
-    name: "omp_list_review_books", label: "查找可审校书稿", description: "查找当前用户自己的已保存书稿，供用户明确要求的 OMP 联合审校使用。不会创建、续写或拆书。",
+    name: "list_review_books", label: "查找可审校书稿", description: "查找当前用户自己的已保存书稿，供用户明确要求的章节联合审校使用。不会创建、续写或拆书。",
     parameters: Type.Object({ title: Type.Optional(Type.String({ maxLength: 120 })) }, { additionalProperties: false }),
     execute: async (_callId, raw) => {
       const title = ((raw as { title?: string }).title ?? "").trim().toLocaleLowerCase();
@@ -27,7 +31,7 @@ export function createChapterReviewTools(options: {
     preflight: async raw => { await store.readRun(lease); await BookEvidenceReader.create(lease.ownerId, raw); },
     artifacts: async callId => staged.get(callId) ?? [],
     tool: {
-      name: "omp_review_chapter", label: "章节联合审校（OMP）",
+      name: "review_chapter", label: "章节联合审校",
       description: "用户明确要求多智能体联合审校时，对已保存的本人书稿启动人物一致性、时间线、伏笔三个只读子任务，返回证据、疑点、建议及报告。使用当前选定模型，消耗模型调用。不会修改正文、大纲、意图卡或创作进度；不替代写书/拆书步骤。bookId 来自作品清单；需明确目标章节，缺少则先询问。",
       parameters: Type.Object({ bookId: Type.String({ minLength: 1, maxLength: 256 }), chapter: Type.Integer({ minimum: 1 }),
         contextFromChapter: Type.Optional(Type.Integer({ minimum: 1 })), focus: Type.Optional(Type.String({ maxLength: 2000 })) }, { additionalProperties: false }),
@@ -57,7 +61,7 @@ export function createChapterReviewTools(options: {
         const report = `# 第 ${args.chapter} 章联合审校\n\n${result.answer}\n\n## 本次范围与用量\n\n模型：${input.model.service} / ${input.model.model}\n\n正文范围：第 ${reader.request.contextFromChapter}–${args.chapter} 章；设定为当前作者视角。\n\n${JSON.stringify(totals)}\n\n用量包含父子会话；费用以网关账单为准，不把缺失价格视为免费。\n\n## 独立子任务回执\n\n`
           + result.children.map(child => `### ${child.session.split("/").at(-1)}\n\n\`\`\`json\n${JSON.stringify(child.result, null, 2)}\n\`\`\``).join("\n\n");
         const artifact = await options.artifacts.stage(lease, callId, { kind: "report", title: `第 ${args.chapter} 章联合审校`,
-          filename: `chapter-${args.chapter}-omp-review.md`, mimeType: "text/markdown", bytes: Buffer.from(report), sourceRefs: [],
+          filename: `chapter-${args.chapter}-review.md`, mimeType: "text/markdown", bytes: Buffer.from(report), sourceRefs: [],
           metadata: { bookId: args.bookId, chapter: args.chapter, manifest, model: input.model, usageTotals: totals, usage: result.usage,
             sources: result.children.flatMap(child => child.reads), runtime: "skoob-shared-agent" } });
         staged.set(callId, [artifact]);

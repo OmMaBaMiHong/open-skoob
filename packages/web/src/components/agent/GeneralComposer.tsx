@@ -1,3 +1,4 @@
+import type { ModelThinkingControl } from "../ModelPicker";
 import { parseChapterSkillReference } from "../../../../engine-contracts/src/chapter-skill-reference";
 import { fetchRequestModel, fetchSkill, fetchSkills, useTianwangBook, type UseBookPayload, type CapabilityRef } from "../../lib/api";
 import { ModelErrorNotice } from "../ModelErrorNotice";
@@ -44,11 +45,13 @@ export type GeneralComposerToolbar = ReactNode | ((input: { text: string; disabl
 /** Durable message/answer adapter. Composer owns the actual selection, menu,
  * attachment and input controls for every protocol. This adapter never owns an
  * independent menu, file picker, keyboard handler or selection renderer. */
-export function GeneralComposer({ sessionId = null, conversationState, suggestion, strategy, capabilityRefs = [], resourceLabels = {}, banner, question, questionTarget, onSent, onAccepted, onRequireLogin, onReady, initialSelection, placeholder, officialPersonaId, context, skillDomain, execution, binding, onControl, toolbar, autoRun, onAutoRunChange, autoRunDisabled, transport, bookContext, theater, initialSummoned, onSummonedChange, graphId, disabled, profileSelection, initialDistill, initialMessage, autoSendInitial, tools, attachmentButton, capabilityMenuKinds, presentation, homeToolStyle, videoModelOptions, onComposerMenuControl, onPromptCommand }: {
+export function GeneralComposer({ sessionId = null, conversationState, suggestion, strategy, capabilityRefs = [], resourceLabels = {}, banner, question, questionTarget, onSent, onAccepted, onRequireLogin, onReady, initialSelection, placeholder, officialPersonaId, context, skillDomain, execution, binding, onControl, toolbar, autoRun, onAutoRunChange, autoRunDisabled, thinkingControl, artifactScope, transport, bookContext, theater, initialSummoned, onSummonedChange, graphId, disabled, profileSelection, initialDistill, initialMessage, autoSendInitial, tools, attachmentButton, capabilityMenuKinds, presentation, homeToolStyle, videoModelOptions, onComposerMenuControl, onPromptCommand }: {
   tools?: boolean;
   conversationState?: GeneralAgentState | null;
   initialMessage?: { text: string; files: ReadonlyArray<PendingFile>; model?: {service:string;id:string}|null }; autoSendInitial?: boolean;
   transport?: GeneralDraftTransport;
+  thinkingControl?: ModelThinkingControl;
+  artifactScope?: AgentMessageInput["artifactScope"];
   bookContext?: AgentMessageInput["bookContext"]; theater?: AgentMessageInput["theater"];
   initialSummoned?: Summoned; onSummonedChange?: (value: Summoned) => void; graphId?: string; disabled?: boolean; profileSelection?: boolean;
   /** 初始即开启蒸馏模式（从专项流程跳转过来时带着）。 */
@@ -176,8 +179,9 @@ export function GeneralComposer({ sessionId = null, conversationState, suggestio
       caps: (previous.capabilityRefs ?? capabilityRefs).filter(selectableResource).map(ref => ({ ref, label: resourceLabels[ref.id] ?? ref.id })) });
   }, [draft, initialSelection]);
   const resolvingModel = modelLookupDraft === draft;
-  const busy = resolvingModel || state.phase === "waiting_files" || state.phase === "sending" || !!execution?.running;
-  const frozen = state.phase !== "idle" || !!execution?.running || !!disabled;
+  const running = Boolean(execution?.running);
+  const busy = resolvingModel || state.phase === "waiting_files" || state.phase === "sending";
+  const frozen = state.phase !== "idle" || !!disabled;
   useEffect(() => onSummonedChange?.(selection), [selection, onSummonedChange]);
   useEffect(() => { onReady?.(draft); return () => onReady?.(null); }, [draft, onReady]);
   useEffect(() => { if (suggestion && draft.getSnapshot().phase === "idle") draft.setText(suggestion); }, [draft, suggestion]);
@@ -195,11 +199,11 @@ export function GeneralComposer({ sessionId = null, conversationState, suggestio
   };
   const perform = (action: () => void) => { try { action(); setError(null); } catch (cause) { setError(cause instanceof Error ? cause.message : "操作失败"); } };
   const send = async (answerOption?: number, override?: Partial<GeneralMessageSelection>, textOverride?: string, options?: Parameters<GeneralComposerControl["sendText"]>[3]) => {
-    if (execution?.running || disabled) return false;
+    if (disabled) return false;
     if (!readAuth()) { onRequireLogin?.(); return false; }
     try {
       if (!state.pending) draft.setSelectionPresentation(selection);
-      const thinking = readThinkingChoice() !== false;
+      const thinking = thinkingControl ? thinkingControl.value ?? undefined : readThinkingChoice() !== false;
       let model = override?.model ? { service: override.model.service, id: override.model.model } : null;
       if (!state.pending && !model) {
         setModelLookupDraft(draft);
@@ -208,8 +212,11 @@ export function GeneralComposer({ sessionId = null, conversationState, suggestio
       }
       if (!state.pending && (!model?.service || !model.id)) throw new Error("请先选择一个已配置的模型");
       const selectedOption = answerOption ?? question?.options.indexOf(draft.getSnapshot().text.trim()) ?? -1;
+      const imageChoice = dataRef.current.selectedImage;
       const selectedSkills = selection.skills.flatMap(skill => skill.assetId && !skill.sourceGraphId ? [skill.assetId] : []);
       const messageSelection = state.pending ?? { model: { service: model!.service, model: model!.id }, selectedSkillAssetIds: selectedSkills,
+        ...(imageChoice ? { imageModel: { service: imageChoice.service, model: imageChoice.id } } : {}),
+        ...(artifactScope ? { artifactScope } : {}),
         selectedSkillVersions: Object.fromEntries(selection.skills.flatMap(skill => skill.assetId && !skill.sourceGraphId && skill.version !== undefined ? [[skill.assetId, skill.version]] : [])),
         selectedAgentAssetIds: initialSelection?.selectedAgentAssetIds ?? [],
         capabilityRefs: mergePromptRefs([...(initialSelection?.capabilityRefs ?? capabilityRefs).filter(ref => !isPromptRef(ref) && !selectableResource(ref)), ...selection.caps.map(item => item.ref)], state.promptSelections ?? [], EMPTY_PROMPT_LIBRARY),
@@ -332,13 +339,13 @@ export function GeneralComposer({ sessionId = null, conversationState, suggestio
       bookId={graphId}
       initialDistill={initialDistill}
       distillRedirect={bookContext?.sessionKind === "book" ? () => navigate("/create", { state: { distillMode: true } }) : undefined}
-      onAbort={execution?.running ? execution.onStop : undefined} busy={busy} readOnly={frozen} disabled={disabled} textareaRef={textarea} rows={3}
-      inputLabel={question ? "回答问题" : "发送给智能体"} placeholder={placeholder ?? "聊聊想法，上传小说拆书，或让我帮你写作、看图、编写代码…"}
-      submitOn="enter" sendLabel={state.pending ? "重试确认" : question ? "回答并继续" : "发送"}
+      onAbort={running ? execution?.onStop : undefined} busy={busy} readOnly={frozen} disabled={disabled} textareaRef={textarea} rows={3}
+      inputLabel={question ? "回答问题" : running ? "发送补充或纠偏" : "发送给智能体"} placeholder={running && !question ? "运行中，可随时输入补充要求或纠偏…" : placeholder ?? "聊聊想法，上传小说拆书，或让我帮你写作、看图、编写代码…"}
+      submitOn="enter" sendLabel={state.pending ? "重试确认" : question ? "回答并继续" : running ? "发送补充" : "发送"}
       toolbar={typeof toolbar === "function" ? toolbar({ text: state.text, disabled: frozen,closeCapabilityMenu:()=>menuControl.current?.close() }) : toolbar}
       autoRun={autoRun} onAutoRunChange={onAutoRunChange} autoRunDisabled={autoRunDisabled}
       allowEmpty={!!state.pending || !!state.references.length} showSourceHint={false}
-      busyLabel={execution?.running ? undefined : resolvingModel ? "正在读取模型…" : state.phase === "waiting_files" ? "等待附件上传…" : "正在发送…"}
+      busyLabel={resolvingModel ? "正在读取模型…" : state.phase === "waiting_files" ? "等待附件上传…" : "正在发送…"}
       sendClassName={`ga-send${state.phase !== "idle" ? " is-busy" : ""}`}
       summoned={summoned} onSummonedChange={onSelection} skills={catalog} agents={profileSelection ? data.agents : []} genres={data.genres ?? []} templates={data.templates ?? []}
       agentSelection={profileSelection ? "profile" : "reference"} onLoadDirectory={loadDirectory} skillDirectoryLoading={skillsLoading} skillDirectoryError={skillsError}
@@ -346,7 +353,7 @@ export function GeneralComposer({ sessionId = null, conversationState, suggestio
         onPick: files => { if (!readAuth()) { onRequireLogin?.(); return; } perform(() => draft.addFiles(files)); },
         onRemove: id => perform(() => id.startsWith("reference:") ? draft.removeReference(Number(id.slice(10))) : draft.removeFile(id)),
         onRetry: (id, replacement) => perform(() => draft.retryFile(id, replacement)) }}
-      thinkingWhileBusy models={choices} selected={displayedModel ?? null} onModelChange={data.selectModel} videoModelOptions={videoModelOptions}
+      thinkingWhileBusy thinkingControl={thinkingControl} imageModels={data.imageModels} selectedImage={data.selectedImage} onImageModelChange={data.selectImageModel} models={choices} selected={displayedModel ?? null} onModelChange={data.selectModel} videoModelOptions={videoModelOptions}
       modelNotice={state.pending ? null : data.modelNotice} modelsLoading={data.modelsLoading} onLoadModels={data.loadModels}
       banner={<>{banner}{intentCard ? questionTarget ? createPortal(intentCard, questionTarget) : intentCard : question && <div className="ga-question"><p>{question.question}</p><div>{question.options.map((option, index) => <button key={index} type="button" disabled={frozen} onClick={() => perform(() => draft.setText(option))}>{option}</button>)}</div></div>}</>} />
     {(error || state.error) && <ModelErrorNotice error={error ?? state.error} />}

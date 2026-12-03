@@ -5,19 +5,19 @@ import { fetchGatewayKeys, type GatewayKeyInfo } from "../lib/api";
 
 export function GatewayConnection({ selected, onSelected, activeKeyId, disabled = false }: {
   readonly selected: GatewayKeyInfo | null;
-  readonly onSelected: (key: GatewayKeyInfo | null) => void;
+  readonly onSelected: (key: GatewayKeyInfo | null, refreshModels?: boolean) => void;
   readonly activeKeyId?: string | null;
   readonly disabled?: boolean;
 }) {
   const [keys, setKeys] = useState<ReadonlyArray<GatewayKeyInfo>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const load = useCallback(async () => {
+  const load = useCallback(async (refreshModels = false) => {
     setLoading(true); setError("");
     try {
       const available = (await fetchGatewayKeys()).filter((key) => key.status === "active" && (!key.expiresAt || Date.parse(key.expiresAt) > Date.now()));
       setKeys(available);
-      onSelected(available.find(key => key.id === selected?.id) ?? available.find(key => key.selected) ?? null);
+      onSelected(available.find(key => key.id === selected?.id) ?? available.find(key => key.selected) ?? null, refreshModels);
     } catch (e) { setError(e instanceof Error ? e.message : "读取中转站授权失败"); }
     finally { setLoading(false); }
   }, [onSelected, selected?.id]);
@@ -30,7 +30,7 @@ export function GatewayConnection({ selected, onSelected, activeKeyId, disabled 
         <option value="">{loading ? "正在读取中转站授权…" : keys.length ? "请选择要接入的 Key" : error ? "读取失败，请刷新重试" : "暂无可用 Key，请刷新列表"}</option>
         {keys.map((key) => <option key={key.id} value={key.id}>{key.name || "未命名"} · 尾号 {key.last4} · {key.groupName || (key.groupId ? `分组 ${key.groupId}` : "未分组")}{key.id === activeKeyId ? " · 当前在用" : ""}</option>)}
       </select>
-      <IconButton size="sm" variant="secondary" disabled={loading || disabled} onClick={() => void load()} title="刷新授权列表" aria-label="刷新授权列表">
+      <IconButton size="sm" variant="secondary" disabled={loading || disabled} onClick={() => void load(true)} title="刷新授权列表" aria-label="刷新授权列表">
         <RefreshCw size={14} className={loading ? "spin" : ""} />
       </IconButton>
     </div>

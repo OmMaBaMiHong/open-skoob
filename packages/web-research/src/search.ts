@@ -217,7 +217,7 @@ async function fetchZaiTool(
   };
 
   await post("initialize", {
-    protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "omp-coding-agent", version: "1.0.0" },
+    protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "skoob-agent", version: "1.0.0" },
   }, true);
   await post("notifications/initialized", {}, false);
   const attempts: Array<Record<string, unknown>> = [

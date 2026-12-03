@@ -1284,6 +1284,9 @@ export function CreateHomePage() {
             models={composerData.models}
             selected={homePending?.model ? {service:homePending.model.service,serviceLabel:homePending.model.service,id:homePending.model.model,name:homePending.model.model} : composerData.selected}
             onModelChange={value => { if (!homeFrozen && !sendLock.current) composerData.selectModel(value); }}
+            imageModels={composerData.imageModels}
+            selectedImage={composerData.selectedImage}
+            onImageModelChange={value => { if (!homeFrozen && !sendLock.current) composerData.selectImageModel(value); }}
             model={llm?.model}
             modelNotice={composerData.modelNotice}
             modelsLoading={composerData.modelsLoading}

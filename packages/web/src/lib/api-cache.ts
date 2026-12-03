@@ -75,7 +75,7 @@ function policy(path: string): { group: Group; ttl: number; scope: "global" | "u
   // 失效常驻键）。输入框挂载即读这份缓存，秒回且不打中转站。──
   if (route === "/services") return new URLSearchParams(path.split("?")[1]).get("refresh") === "1"
     ? null : { group: "catalog", ttl: PERMANENT_TTL, scope: "user" };
-  if (/^\/services\/[^/]+\/models$/.test(route)) {
+  if (route === "/services/image-models" || /^\/services\/[^/]+\/models$/.test(route)) {
     return new URLSearchParams(path.split("?")[1]).get("refresh") === "1"
       ? null // 手动刷新永远真请求，回包也不进缓存（常驻键由调用方失效后冷拉重建）
       : { group: "catalog", ttl: PERMANENT_TTL, scope: "user" };
@@ -219,12 +219,13 @@ export function invalidateApiCache(group?: Group): void {
   channel?.postMessage({ group: group ?? "all" });
 }
 
-/** 精确失效一条缓存键（refresh 类请求拿到新数据后清常驻键，让下次读取冷拉重建）。 */
-export function invalidateApiCacheKey(scope: string, path: string): void {
+/** 精确失效缓存键；服务目录可同时失效同一用户的 Key 查询变体。 */
+export function invalidateApiCacheKey(scope: string, path: string, includeQueryVariants = false): void {
   const matchesKey = (key: string): boolean => {
     try {
       const parts = JSON.parse(key.slice(PREFIX.length));
-      return Array.isArray(parts) && parts[0] === scope && parts[1] === path;
+      if (!Array.isArray(parts) || parts[0] !== scope || typeof parts[1] !== "string") return false;
+      return parts[1] === path || (includeQueryVariants && parts[1].startsWith(`${path}?`));
     } catch { return false; }
   };
   for (const key of [...memory.keys()]) if (matchesKey(key)) memory.delete(key);
@@ -240,6 +241,13 @@ export function resetApiCacheIdentity(): void {
 }
 
 export function invalidateApiCacheForMutation(path: string): void {
+  const changedBook = /^\/(?:tianyan\/)?books\/([^/?]+)(?:[/?]|$)/.exec(path)?.[1];
+  if (changedBook) {
+    for (const key of inflight.keys()) {
+      const [, resource] = JSON.parse(key.slice(PREFIX.length)) as [string, string];
+      if (bookReadScope(resource) === changedBook) inflight.delete(key);
+    }
+  }
   if (/^\/tianmo\/(funnel|brainstorm)\/events(?:\?|$)/.test(path)) return;
   // Evaluating or previewing a source changes neither the collected boards nor public cards.
   if (/^\/tianmo\/inspiration\/(assessment|plan)(?:\?|$)/.test(path)) return;
@@ -250,26 +258,42 @@ export function invalidateApiCacheForMutation(path: string): void {
   }
 }
 
+// Share only active workbench reads. Completed responses always come from the server.
+function bookReadScope(path: string): string | undefined {
+  return /^\/books\/([^/?]+)(?:\/(?:chapters(?:\/\d+)?|creation-loop-state|creation-preview|creation-loop\/auto-run|workspace\/status|room|branch(?:es)?|theater\/sessions))?(?:\?|$)/.exec(path)?.[1]
+    ?? /^\/tianyan\/books\/([^/?]+)\/simulation-settings(?:\?|$)/.exec(path)?.[1];
+}
+
+function cacheableCatalog(path: string, data: unknown): boolean {
+  if (path.split("?")[0] !== "/services/image-models") return true;
+  const errors = (data as { errors?: Record<string, string> } | null)?.errors;
+  // Pre-migration entries could store an upstream failure as an empty list.
+  return errors !== undefined && errors !== null && Object.keys(errors).length === 0;
+}
+
 export async function cachedApiRequest<T>(
   scope: string, path: string, init: RequestInit | undefined, load: () => Promise<T>,
 ): Promise<T> {
   const rule = policy(path);
   const method = init?.method?.toUpperCase() ?? "GET";
-  // Live deconstruction reads share pending work, never a persisted result.
-  if (method === "GET" && !init?.signal && !init?.headers && /^\/deconstructions\/[^/?]+(?:[/?]|$)/.test(path)) {
+  const book = bookReadScope(path);
+  const deconstruction = /^\/deconstructions\/[^/?]+(?:[/?]|$)/.test(path);
+  if (method === "GET" && !init?.signal && !init?.headers && (book || deconstruction)) {
     const identity = authRevision;
-    const revision = revisions.catalog;
+    const revision = deconstruction ? revisions.catalog : 0;
     const key = PREFIX + JSON.stringify([scope, path, identity, revision]);
     let pending = inflight.get(key);
     if (!pending) {
-      pending = Promise.resolve().then(load);
-      inflight.set(key, pending);
+      const flight = Promise.resolve().then(load).then(value => {
+        if (identity !== authRevision || (deconstruction && revision !== revisions.catalog) || inflight.get(key) !== flight) {
+          throw new DOMException("数据已更新，请重新加载", "AbortError");
+        }
+        return value;
+      }).finally(() => { if (inflight.get(key) === flight) inflight.delete(key); });
+      inflight.set(key, flight);
+      pending = flight;
     }
-    try {
-      const value = await pending;
-      if (identity !== authRevision || revision !== revisions.catalog) throw new DOMException("数据已更新，请重新加载", "AbortError");
-      return structuredClone(value) as T;
-    } finally { if (inflight.get(key) === pending) inflight.delete(key); }
+    return structuredClone(await pending) as T;
   }
   if (!rule || method !== "GET" || init?.signal || init?.headers || init?.cache === "no-store") {
     return load();
@@ -296,20 +320,20 @@ export async function cachedApiRequest<T>(
   })();
   // Expired signed media is unusable, unlike stale catalogue facts. Re-sign via
   // the existing read endpoint instead of replaying broken URLs through SWR.
-  const usableCandidate = staleCandidate && !expiredSkillPreview(path, staleCandidate.data) ? staleCandidate : null;
+  const usableCandidate = staleCandidate && cacheableCatalog(path, staleCandidate.data) && !expiredSkillPreview(path, staleCandidate.data) ? staleCandidate : null;
   if (usableCandidate && usableCandidate.expiresAt > Date.now()) {
     return structuredClone(usableCandidate.data) as T;
   }
   if (usableCandidate && !inflight.has(key)) {
     const revision = revisions[rule.group];
     const identity = authRevision;
-    const refresh = (async () => {
+    const refresh = Promise.resolve().then(async () => {
       const data = await load();
-      if (identity !== authRevision || revision !== revisions[rule.group]) return;
-      write(key, { data, expiresAt: Date.now() + rule.ttl });
-    })();
-    inflight.set(key, refresh.finally(() => { if (inflight.get(key) === refresh) inflight.delete(key); }));
-    refresh.catch(() => undefined); // 后台刷新失败静默：旧值仍然可用
+      if (identity !== authRevision || revision !== revisions[rule.group] || inflight.get(key) !== refresh) return;
+      if (cacheableCatalog(path, data)) write(key, { data, expiresAt: Date.now() + rule.ttl });
+    }).finally(() => { if (inflight.get(key) === refresh) inflight.delete(key); });
+    inflight.set(key, refresh);
+    void refresh.catch(() => undefined); // 后台刷新失败静默：旧值仍然可用
   }
   if (usableCandidate) return structuredClone(usableCandidate.data) as T;
   // 彻底没有条目：清掉可能存在的损坏残留，冷拉。
@@ -327,7 +351,7 @@ export async function cachedApiRequest<T>(
     if (revision !== revisions[rule.group] || inflight.get(key) !== pending) {
       throw new DOMException("数据已更新，请重新加载", "AbortError");
     }
-    write(key, { data, expiresAt: Date.now() + rule.ttl });
+    if (cacheableCatalog(path, data)) write(key, { data, expiresAt: Date.now() + rule.ttl });
     return data;
   })();
   inflight.set(key, pending);

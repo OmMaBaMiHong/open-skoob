@@ -1,3 +1,4 @@
+import { Button, buttonClass } from "../ui/Button";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Play } from "lucide-react";
@@ -53,8 +54,8 @@ export function TheaterMini({ books }: { books: readonly BookSummary[] }) {
     {line ? <div className="dh-line"><AgentAvatar name={line.senderName} hue={hueOf(line.senderName)} size="sm" />
       <p><b>{line.senderName}</b><span>{line.content.replace(/\s+/g, " ").slice(0, shown)}<span className="dh-cur is-warm" /></span></p></div>
       : <p className="dh-dim">{checked ? "开一场新戏，让角色带着记忆同台推演。" : ""}</p>}
-    {book && previewBookId !== book.id && <button type="button" className="dh-btn is-glass" onClick={() => setPreviewBookId(book.id)}>查看这本书的剧场</button>}
+    {book && previewBookId !== book.id && <Button surface="deskGlass" onClick={() => setPreviewBookId(book.id)}>查看这本书的剧场</Button>}
     <footer className="dh-foot">{scene && <span className="dh-dim">{scene.session.roundCount ?? 0} 轮 · {scene.session.members.length} 位角色</span>}
-      <Link to={href} className="dh-btn is-glass" onClick={e => ripple(e)}><Play size={13} />{scene ? "进剧场" : "开一场"}</Link></footer>
+      <Link to={href} className={buttonClass({ surface: "deskGlass" })} onClick={e => ripple(e)}><Play size={13} />{scene ? "进剧场" : "开一场"}</Link></footer>
   </div>;
 }

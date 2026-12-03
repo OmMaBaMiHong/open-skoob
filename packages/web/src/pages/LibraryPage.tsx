@@ -11,7 +11,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import {
   Loader2, AlertCircle, BookOpen, Search,
   Share2, Sparkles, RefreshCw, ChevronRight, Globe, Trash2,
-  Users,
+  Users, Download,
 } from "lucide-react";
 import {
   fetchBookDirectory, deleteBook,
@@ -29,6 +29,8 @@ import { LibraryResultsToolbar } from "../components/LibraryResultsToolbar";
 import { CloudLibraryWorkMenu, LibraryWorkMenu, type LibraryWorkAction } from "../components/LibraryWorkMenu";
 import { LibraryWorkShareDialog } from "../components/LibraryWorkShareDialog";
 import { LibraryWorkPublishDialog } from "../components/LibraryWorkPublishDialog";
+import { LibraryDownloadDialog } from "../components/LibraryDownloadDialog";
+import { useFeatureAllowed } from "../hooks/use-features";
 import { BookShareDialog } from "../components/BookShareDialog";
 import { CoCreateDialog } from "../components/CoCreateDialog";
 import { IconButton } from "../components/ui/IconButton";
@@ -147,6 +149,8 @@ function useBooksLibrary({kind,q,status,refresh,librarySource}: WorkListFilters 
   const [shareBook, setShareBook] = useState<BookSummary | null>(null);
   const [publishBook, setPublishBook] = useState<BookSummary | null>(null);
   const [coCreateBook, setCoCreateBook] = useState<{ id: string; title: string } | null>(null);
+  const [downloadBook, setDownloadBook] = useState<BookSummary | null>(null);
+  const exportAllowed = useFeatureAllowed("novel.export");
   const [deleteTarget, setDeleteTarget] = useState<BookSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
@@ -245,6 +249,9 @@ function useBooksLibrary({kind,q,status,refresh,librarySource}: WorkListFilters 
         { label: "共创与成员", icon: <Users size={15} />, run: () => setCoCreateBook(b) },
       );
     }
+    if (!cloud && (shortRow || exportAllowed)) {
+      actions.push({ label: "下载", icon: <Download size={15} />, run: () => setDownloadBook(b) });
+    }
     if (!cloud && (shortRow || owner)) {
       actions.push({ label: shortRow ? "删除短篇" : "永久删除作品", icon: <Trash2 size={15} />, danger: true, run: trigger => {
         returnFocus.current = trigger;
@@ -299,6 +306,10 @@ function useBooksLibrary({kind,q,status,refresh,librarySource}: WorkListFilters 
       {publishBook && <LibraryWorkPublishDialog kind={publishBook.kind === "short" ? "short" : "long"}
         id={publishBook.id} title={publishBook.title} onClose={() => setPublishBook(null)} />}
       {coCreateBook && <CoCreateDialog bookId={coCreateBook.id} title={coCreateBook.title} open onClose={() => setCoCreateBook(null)} onLeft={() => window.location.reload()} />}
+      {downloadBook && <LibraryDownloadDialog kind={downloadBook.kind === "short" ? "short" : "long"}
+        id={downloadBook.id} title={downloadBook.title}
+        hasContent={downloadBook.kind === "short" ? downloadBook.status === "succeeded" : (downloadBook.chaptersWritten ?? 0) > 0}
+        onClose={() => setDownloadBook(null)} />}
       {deleteTarget && <WorkDeleteConfirmation book={deleteTarget} busy={deleting} error={deleteError} returnFocus={returnFocus.current}
         onClose={() => { if (!deleting) setDeleteTarget(null); }} onConfirm={() => void remove()} />}
   </>;

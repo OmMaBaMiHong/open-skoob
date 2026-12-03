@@ -18,6 +18,7 @@ import type {
   Usage as PiUsage,
 } from "@earendil-works/pi-ai";
 import { getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
+import { createVisibleThinkingReader } from "./visible-thinking.js";
 import { resolveServiceBaseUrl, resolveServicePreset } from "./service-presets.js";
 import { UNIFIED_CONTEXT_WINDOW_TOKENS } from "./model-defaults.js";
 import { getEndpoint } from "./providers/index.js";
@@ -353,24 +354,41 @@ export class LLMOutputSinkError extends Error {
 function createAnswerStream(monitor: ReturnType<typeof createStreamMonitor>, onTextDelta?: (text: string) => unknown) {
   let stripper = createLeadingThinkTagStripper();
   let reportedReasoning = 0;
+  let sinkChain: Promise<void> = Promise.resolve();
+  let sinkError: unknown;
   const reportReasoning = (reasoning = stripper.reasoning()) => {
     monitor.onReasoning(reasoning.slice(reportedReasoning));
     reportedReasoning = reasoning.length;
   };
-  const publish = async (text: string) => {
+  const drainSink = async () => {
+    await sinkChain;
+    if (sinkError !== undefined) {
+      const cause = sinkError;
+      sinkError = undefined;
+      throw new LLMOutputSinkError(cause);
+    }
+  };
+  const publish = async (text: string, waitForSink = false) => {
+    if (sinkError !== undefined) await drainSink();
     if (text) {
       monitor.onChunk(text);
-      try { await onTextDelta?.(text); }
-      catch (error) { throw new LLMOutputSinkError(error); }
+      if (onTextDelta) {
+        sinkChain = sinkChain.then(async () => {
+          if (sinkError !== undefined) return;
+          try { await onTextDelta(text); }
+          catch (error) { sinkError = error; }
+        });
+      }
     }
+    if (waitForSink) await drainSink();
     return text;
   };
   return {
-    push: (text: string) => publish(stripper.push(text)),
+    push: (text: string) => publish(stripper.push(text), false),
     flush: () => {
       const text = stripper.flush();
       reportReasoning();
-      return publish(text);
+      return publish(text, true);
     },
     complete: (text: string) => {
       // 还未发出正文时，以终态全文替换增量缓冲，避免半截标签或 JSON 重复拼入答案。
@@ -379,7 +397,7 @@ function createAnswerStream(monitor: ReturnType<typeof createStreamMonitor>, onT
       stripper = createLeadingThinkTagStripper();
       const content = stripper.push(text) + stripper.flush();
       reportReasoning(stripper.reasoning() || priorReasoning);
-      return publish(content);
+      return publish(content, true);
     },
   };
 }
@@ -1191,9 +1209,24 @@ async function chatCompletionViaCustomAnthropicCompatible(
     thinkingFormat: compat && "thinkingFormat" in compat ? compat.thinkingFormat : undefined,
     api: "anthropic-messages",
   });
+  const anthropicMessages = buildAnthropicMessages(messages);
+  if (capabilities.supportsPromptCaching && anthropicMessages.length >= 2) {
+    const target = anthropicMessages[anthropicMessages.length - 2] as { content?: unknown };
+    if (typeof target.content === "string" && target.content) {
+      target.content = [{ type: "text", text: target.content, cache_control: { type: "ephemeral" } }];
+    } else if (Array.isArray(target.content)) {
+      for (let i = target.content.length - 1; i >= 0; i -= 1) {
+        const block = target.content[i] as Record<string, unknown> | undefined;
+        if (block && block.type !== "thinking" && block.type !== "redacted_thinking") {
+          block.cache_control = { type: "ephemeral" };
+          break;
+        }
+      }
+    }
+  }
   const payload: Record<string, unknown> = {
     model,
-    messages: buildAnthropicMessages(messages),
+    messages: anthropicMessages,
     stream: client.stream,
     // Anthropic 协议必填；沿用模型能力值，不添加任务预算。
     max_tokens: resolved.maxTokens ?? (resolvePiModel(client, model).outputLimitKnown === false ? undefined : resolvePiModel(client, model).maxTokens),
@@ -1987,6 +2020,7 @@ async function chatCompletionViaPiAi(
   }
 
   const eventStream = piStreamSimple(piModel, context, streamOpts);
+  const readThinking = createVisibleThinkingReader();
   const chunks: string[] = [];
   const monitor = createStreamMonitor(onStreamProgress);
   const answerStream = createAnswerStream(monitor, onTextDelta);
@@ -2005,9 +2039,11 @@ async function chatCompletionViaPiAi(
         const emittable = await answerStream.push(event.delta);
         if (emittable) chunks.push(emittable);
       }
-      if (event.type === "thinking_delta") monitor.onReasoning(event.delta);
+      const thought = readThinking.read(event);
+      if (thought) monitor.onReasoning(thought.text);
       if (event.type === "done" || event.type === "error") {
         const msg = event.type === "done" ? event.message : event.error;
+        for (const finalThought of readThinking.complete(msg)) monitor.onReasoning(finalThought.text);
         inputTokens = msg.usage?.input ?? 0;
         outputTokens = msg.usage?.output ?? 0;
         finalUsage = msg.usage;

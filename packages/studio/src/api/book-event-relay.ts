@@ -1,24 +1,14 @@
-/**
- * 书事件跨实例中继（多人共创 3d）。
- *
- * 实时广播只推给本进程上的 SSE 连接；多实例部署时，共创者 A 连在实例 1、B 连在实例 2，
- * A 触发的编剧室变化 B 就看不到。持久事件（chat:round、creation-loop:advanced）已经走
- * workbench outbox（PG）跨实例；这里补上**带书 id、低频**的实时事件，经 PG LISTEN/NOTIFY
- * 转给其他实例（不新增容器）。
- *
- * 不中继逐字流（theater:delta、draft:delta 这类）：量太大，丢了也只是观感。
- * NOTIFY 负载上限约 8KB，超了就不中继（接收方下一次刷新照样拿得到）。
- */
+/** Cross-process delivery for book-scoped events using the existing PostgreSQL channel. */
 import { randomUUID } from "node:crypto";
 import type { DatabaseConnection, DatabasePool } from "@skoob/core/db";
 
 export const RELAY_CHANNEL = "skoob_book_events";
 
-/** 会跨实例中继的事件：带 bookId、低频、观感之外还有意义。 */
 export const RELAY_EVENTS: ReadonlySet<string> = new Set([
   "room:gate", "theater:message", "theater:speaking-end",
   "creation-loop:reviewed", "creation-loop:completed", "creation-loop:error",
-  "craft:active", "book:deleted",
+  "chapter:thinking", "chapter:thinking-sync", "intent:thinking", "intent:thinking-sync",
+  "creation-loop:text", "creation-loop:catalog", "creation-loop:activity", "craft:active", "book:deleted",
 ]);
 
 const MAX_PAYLOAD = 7_500;
@@ -31,18 +21,46 @@ export class BookEventRelay {
   private deliver?: LocalDelivery;
   private retry?: ReturnType<typeof setInterval>;
 
+  private publishingByLane = new Map<string, Promise<void>>();
+
   constructor(private readonly pool: DatabasePool) {}
 
   /** 本实例广播了一条事件：符合条件就发给其他实例。 */
   publish(event: string, data: unknown, audience: string | null): void {
     if (!this.deliver || !RELAY_EVENTS.has(event)) return;
-    const bookId = (data as { bookId?: unknown } | null)?.bookId;
-    if (typeof bookId !== "string" || !bookId) return;
+    const { bookId, sessionId } = (data ?? {}) as { bookId?: unknown; sessionId?: unknown };
+    if (event === "intent:thinking" || event === "intent:thinking-sync") {
+      if (!audience || typeof sessionId !== "string" || !sessionId) return;
+    } else if (typeof bookId !== "string" || !bookId) return;
     let payload: string;
-    try { payload = JSON.stringify({ i: this.instanceId, e: event, d: data, a: audience }); }
+    // Watched books use the durable outbox. Other live subscribers can refetch
+    // the same saved catalog without shipping an entire planning batch.
+    const message = event === "creation-loop:catalog" ? { bookId, reloadCatalog: true } : data;
+    try { payload = JSON.stringify({ i: this.instanceId, e: event, d: message, a: audience }); }
     catch { return; }
-    if (Buffer.byteLength(payload) > MAX_PAYLOAD) return;
-    void this.pool.query("SELECT pg_notify($1, $2)", [RELAY_CHANNEL, payload]).catch(() => undefined);
+    if (Buffer.byteLength(payload) > MAX_PAYLOAD) {
+      const update = data as {stepId?: string; phase?: string; revision?: number; requestId?: string};
+      if (event === "creation-loop:text" && update.stepId) {
+        // NOTIFY is size-limited. This step's cumulative text is already durable.
+        payload = JSON.stringify({i: this.instanceId, e: event, a: audience, d: {
+          bookId, stepId: update.stepId, phase: update.phase, revision: update.revision, requestId: update.requestId, reloadText: true,
+        }});
+      } else return;
+    }
+    // Partition ordering per book/session & separate streaming deltas from control events
+    // so one work's high-frequency stream cannot head-of-line block other works or state events.
+    const isStreamEvent = event === "creation-loop:text" || event === "chapter:thinking" || event === "intent:thinking";
+    const scopeKey = typeof bookId === "string" && bookId ? `book:${bookId}`
+      : `session:${String(sessionId)}`;
+    const lane = isStreamEvent ? `${scopeKey}:${event}` : `${scopeKey}:control`;
+    const previous = this.publishingByLane.get(lane) ?? Promise.resolve();
+    const next = previous.then(async () => {
+      await this.pool.query("SELECT pg_notify($1, $2)", [RELAY_CHANNEL, payload]);
+    }).catch(error => console.warn("[book-event-relay] publish failed", event, error instanceof Error ? error.message : String(error)))
+      .finally(() => {
+        if (this.publishingByLane.get(lane) === next) this.publishingByLane.delete(lane);
+      });
+    this.publishingByLane.set(lane, next);
   }
 
   /** 接收其他实例的事件，交给本进程的订阅者。 */

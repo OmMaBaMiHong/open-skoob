@@ -83,3 +83,6 @@ deploy/scorer/model-cache/
 outputs/
 .env.data-source.*
 packages/web/public/brand/local-companions/
+
+# Temporary output while verifying a local package build
+.verify-dist-*/

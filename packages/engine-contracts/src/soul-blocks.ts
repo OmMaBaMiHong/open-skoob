@@ -31,7 +31,7 @@ export function soulMemoryContextForInput(input: {
 }
 
 /** Structurally the existing MemoryScope, without a dependency from contracts back to the memory package. */
-export interface SoulBlockScope { ownerId: string; domain: "user" | "book" | "task"; domainId: string; branchKey: string }
+export interface SoulBlockScope { ownerId: string; domain: "user" | "book" | "task" | "world"; domainId: string; branchKey: string }
 /** Trusted Host-only binding for an accepted task; never a network/model input or an access grant. */
 export type SoulMemoryContextBinding = {
   contextRef?: SoulMemoryContextRef; blockScope?: SoulBlockScope; experienceScope?: SoulBlockScope;
@@ -104,6 +104,8 @@ export interface SoulContextAssembly {
   /** Existing user/main methods are a separate read layer, never copied into a book/task block. */
   personalBlockScope?: SoulBlockScope; personalBlockRevisions?: Record<string, string | null>;
   stableText: string; variableText: string; text: string;
+  /** Present only for a dream originally assembled from this authorized scope. */
+  dreamScope?: SoulBlockScope;
   /** Host-rendered suffix, tracked separately so refreshed past-life views never accumulate on recovery. */
   pastLifeText?: string;
   /** Private memory can be disabled on a later turn without replaying notes from stableText. Older checkpoints may lack this. */

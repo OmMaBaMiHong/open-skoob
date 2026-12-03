@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Pause, Play } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, Pause, Play, Sparkle } from "lucide-react";
 import type { SimulationConfigStage, SimulationSettings, SimulationSettingsPatch } from "../lib/api";
 import { SIM_ACTION_LABELS, type SimRun } from "../lib/sim-feed";
 
@@ -16,7 +16,7 @@ export function shouldShowSimulation(strategy: "fast" | "simulate" | null, runs:
   return strategy === "simulate" || runs.length > 0;
 }
 
-export function SimulationPanel({ stage, label, runs, running, compact, settings, saving, error, onSave, onReload }: {
+export function SimulationPanel({ stage, label, runs, running, compact, settings, saving, error, onSave, onReload, creationSettings }: {
   readonly stage: SimulationConfigStage;
   readonly label: string;
   readonly runs: ReadonlyArray<SimRun>;
@@ -27,6 +27,11 @@ export function SimulationPanel({ stage, label, runs, running, compact, settings
   readonly error: string;
   readonly onSave: (patch: SimulationSettingsPatch) => void;
   readonly onReload: () => void;
+  readonly creationSettings?: {
+    open: boolean;
+    onToggle: () => void;
+    render: (simulationFields: ReactNode) => ReactNode;
+  };
 }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [recordsOpen, setRecordsOpen] = useState(false);
@@ -41,10 +46,16 @@ export function SimulationPanel({ stage, label, runs, running, compact, settings
   for (const run of runs) for (const round of run.rounds) for (const action of round.actions) {
     counts.set(action.agent, (counts.get(action.agent) ?? 0) + 1); speeches++;
   }
+  const simulationFields = settings
+    ? <SimSettingsCard stage={stage} settings={settings} saving={saving} onSave={onSave} />
+    : !error && <div className="wb-sim-notice" role="status">正在加载仿真设置…</div>;
   return (
-    <AgentConfigurationPanel className="wb-simfeed wb-simstage" id="wb-sim-feed" ariaLabel={`${label}仿真模拟`} running={live} open={settingsOpen} onToggle={() => setSettingsOpen(value => !value)} label="仿真设置"
-        settings={settings ? <SimSettingsCard stage={stage} settings={settings} saving={saving} onSave={onSave} /> : !error && <div className="wb-sim-notice" role="status">正在加载仿真设置…</div>}
-        title={<><span className="spark" aria-hidden>✦</span>仿真模拟 · {label}</>} summary={<>
+    <AgentConfigurationPanel className="wb-simfeed wb-simstage" id="wb-sim-feed" ariaLabel={`${label}仿真模拟`} running={live}
+        open={creationSettings?.open ?? settingsOpen}
+        onToggle={creationSettings?.onToggle ?? (() => setSettingsOpen(value => !value))}
+        label={creationSettings ? "创作设置" : "仿真设置"}
+        settings={creationSettings ? creationSettings.render(simulationFields) : simulationFields}
+        title={<><Sparkle size="1em" className="spark" aria-hidden />仿真模拟 · {label}</>} summary={<>
         <span className={`wb-sim-cast${live ? " is-running" : ""}`}>
           {[...counts.entries()].sort((a,b) => b[1]-a[1]).slice(0,5).map(([name]) => <span key={name} className="av" title={name} style={{ background: simAvatarColor(name) }}>{name.slice(0,1)}</span>)}
           {speeches > 0 && <span className="cast-more">{counts.size} 位参演 · {speeches} 条发言</span>}
@@ -151,7 +162,7 @@ function SimRunBlock({
   );
 }
 
-const SIM_AVATAR_COLORS = ["#E8590C", "#B8860B", "#7048E8", "#2F9E44", "#1971C2", "#C2255C"];
+const SIM_AVATAR_COLORS = ["var(--sim-avatar-orange)", "var(--sim-avatar-gold)", "var(--sim-avatar-violet)", "var(--sim-avatar-green)", "var(--sim-avatar-blue)", "var(--sim-avatar-rose)"];
 const simAvatarColor = (name: string) => SIM_AVATAR_COLORS[[...name].reduce((s, ch) => s + ch.charCodeAt(0), 0) % SIM_AVATAR_COLORS.length];
 const SIM_ROUND_OPTIONS = Array.from({ length: 23 }, (_, i) => i + 2);
 const SIM_PLATFORM_LABELS: Record<string, string> = { reddit: "讨论场 reddit", twitter: "舆情场 twitter", weibo: "热榜场 weibo" };

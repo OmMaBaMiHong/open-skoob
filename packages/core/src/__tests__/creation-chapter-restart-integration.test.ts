@@ -34,7 +34,7 @@ const validate = vi.fn();
 const save = vi.fn();
 const context = { model: "current-model", client: { _piModel: { contextWindow: 128_000 }, defaults: { maxTokens: 8_000 } }, projectRoot: "/tmp" };
 const request = () => ({
-  input: { bookId: "recovery-book", chapterNumber: 2, chapterWordCount: 2000, language: "zh", chapterGenerationRevision: "workflow:initial" },
+  input: { bookId: "recovery-book", chapterPlanStepId: "chapter_plan-2", chapterNumber: 2, chapterWordCount: 2000, language: "zh", chapterGenerationRevision: "workflow:initial" },
   signal: new AbortController().signal,
   parentExecution: { workflowId: "recovery-workflow", stepId: "chapter_write-2", attempt: 1 },
   cyclePlan: { active_chapter: { title: "来信", goal: "寻找来信的主人" } },
@@ -95,7 +95,7 @@ describe.runIf(hasTestDatabase)("chapter durable restart with PG workflow leases
     expect(seen.at(-1)).toEqual({ attempt: 3, revision: rejection.id });
   });
 
-  it.each([ ["fast", "review"], ["fast", "auto"], ["simulate", "review"], ["simulate", "auto"] ] as const)("%s/%s reopens the store and applies only the missing target", async (strategy, policy) => {
+  it.each([ ["fast", "review"], ["fast", "auto"], ["simulate", "review"], ["simulate", "auto"] ] as const)("%s/%s reopens the store and retries persistence from the saved prose without regenerating", async (strategy, policy) => {
     const pg = await createPgTestStore("chapter-recovery"); cleanups.push(pg.cleanup);
     await pg.schema.pool.query("CREATE TABLE chapter_test_files(book_id text NOT NULL, path text NOT NULL, content text NOT NULL, PRIMARY KEY(book_id,path)); CREATE TABLE chapter_test_books(book_id text PRIMARY KEY, config jsonb NOT NULL)");
     let fail = true;
@@ -144,7 +144,9 @@ describe.runIf(hasTestDatabase)("chapter durable restart with PG workflow leases
     await reopened.resume(wf); await reopened.runNext(wf);
     const final=await reopened.status(wf);
     expect(final.steps[0]).toMatchObject({attempt:2,status:policy==="review"?"awaiting_review":"confirmed"});
-    expect(chatCompletion).toHaveBeenCalledOnce(); expect(settle).not.toHaveBeenCalled(); expect(validate).not.toHaveBeenCalled(); expect(save).toHaveBeenCalledOnce();
+    expect(chatCompletion).toHaveBeenCalledOnce(); expect(settle).not.toHaveBeenCalled(); expect(validate).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save.mock.calls[1]).toEqual(save.mock.calls[0]);
     expect((await getBookPersistence().readFile("recovery-book","story/pending_hooks.md"))).toContain("伏笔");
     expect(await getBookPersistence().readFile("recovery-book","chapters/0001_前章.md")).toBe("已经确认的前章");
     expect(await getBookPersistence().readFile("recovery-book","chapters/0002_来信.md")).toBe(content);

@@ -11,18 +11,46 @@
  * 不会报错、只会安静地把别人的东西给出去。所以这条测试盯的是**约束本身**：
  * 中间件还在不在，以及它有没有被降级成「只校验路径安全」。
  */
-import { describe, expect, it } from "vitest";
-import { readFile } from "node:fs/promises";
+import { describe, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { ProjectConfigSchema } from "@skoob/core";
+import * as db from "@skoob/core/db";
+import { createStudioServer } from "./server.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const source = await readFile(join(here, "server.ts"), "utf-8");
 
 describe("书的归属校验", () => {
-  it("挂在 /books/:id 与 /books/:id/* 两条中间件上", async () => {
-    expect(source).toContain('app.use("/api/v1/books/:id/*", assertBookAccess)');
-    expect(source).toContain('app.use("/api/v1/books/:id", assertBookAccess)');
+  it("书籍根路径与子路径每次请求都按来访身份查一次权属", async () => {
+    const root = await mkdtemp(join(tmpdir(), "skoob-book-access-"));
+    const bookId = `guard-${randomUUID()}`;
+    const owner = randomUUID(), stranger = randomUUID();
+    const role = vi.spyOn(db, "bookRole");
+    try {
+      await db.saveBook({ id: bookId, title: "归属回归" }, owner);
+      const config = ProjectConfigSchema.parse({ name: "book-access", version: "0.1.0",
+        llm: { provider: "custom", baseUrl: "https://example.invalid", model: "test" } });
+      const app = createStudioServer(config, root, { authRequired: true });
+      for (const [suffix, ownerStatus] of [["?view=workbench-assets", 200], ["/chapters", 200], ["/chapters/1", 404]] as const) {
+        for (const [user, status] of [[owner, ownerStatus], [stranger, 403]] as const) {
+          role.mockClear();
+          const response = await app.request(`/api/v1/books/${bookId}${suffix}`, {
+            headers: { Authorization: `Bearer test-${user}`, "X-Skoob-User": user },
+          });
+          expect(response.status).toBe(status);
+          expect(role).toHaveBeenCalledExactlyOnceWith(bookId, user);
+          if (status === 403) await expect(response.json()).resolves.toMatchObject({ error: { code: "NOT_YOUR_BOOK" } });
+        }
+      }
+    } finally {
+      role.mockRestore();
+      await db.deleteBook(bookId);
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it("中间件真的在查归属，不只是校验路径安全", async () => {

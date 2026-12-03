@@ -1,3 +1,4 @@
+import { useBookChapterCatalog } from "./use-book-chapter-catalog";
 import { modelChoiceParams } from "../lib/model-choice";
 import { readAuth } from "../lib/auth-storage";
 import { syncChatMessages } from "../lib/workbench-sync";
@@ -19,10 +20,10 @@ import type { ChatMessageDto } from "../lib/api";
  */
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import {
-  AgentEventSource, fetchBook,
+  AgentEventSource,
   fetchGraphAgents, fetchLoopState, reviewLoopStep,
   createChatGroup,
-  type AgentEvent, type GraphAgent, type ChapterSummary, type UserAgentCard,
+  type AgentEvent, type GraphAgent, type UserAgentCard,
 } from "../lib/api";
 import {
   fetchChatSessions, markChatSessionRead,
@@ -92,7 +93,7 @@ export function useSimulationTheater(bookId: string, sessionId: string | null, o
   const [snapshot, setSnapshot] = useState<WorkflowSnapshot | null>(null);
   const [loopId, setLoopId] = useState<string | null>(null);
   const [hasSimulation, setHasSimulation] = useState(false);
-  const [chapters, setChapters] = useState<ReadonlyArray<ChapterSummary>>([]);
+  const { chapters, loading: catalogLoading, reload: reloadCatalog } = useBookChapterCatalog(bookId);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -126,7 +127,7 @@ export function useSimulationTheater(bookId: string, sessionId: string | null, o
   const [loopChecked, setLoopChecked] = useState(false);
 
   useEffect(() => {
-    chatCache.current = {}; setChatSessions([]); setMessagesByUid({}); setUserMessages({}); setUserSessions([]); setAgents([]); setTyping({}); setSpectators([]); setSnapshot(null); setLoopId(null); setLoopChecked(false); setBookStrategy(null); setHasSimulation(false); setChapters([]); setSending(false); setConnected(false); setError(null); setLoading(!!bookId); setActiveSessionId(null);
+    chatCache.current = {}; setChatSessions([]); setMessagesByUid({}); setUserMessages({}); setUserSessions([]); setAgents([]); setTyping({}); setSpectators([]); setSnapshot(null); setLoopId(null); setLoopChecked(false); setBookStrategy(null); setHasSimulation(false); setSending(false); setConnected(false); setError(null); setLoading(!!bookId); setActiveSessionId(null);
   }, [bookId, userKey, scope]);
 
   /* ── 名册 + 快照轮询 ── */
@@ -179,13 +180,7 @@ export function useSimulationTheater(bookId: string, sessionId: string | null, o
     let cancelled = false;
     void (async () => {
       try {
-        // 章节列表给右栏正文用；群聊一次查询就够（原来要抓几十个会话文件）。
-        const [detail] = await Promise.all([
-          fetchBook(bookId).catch(() => null),
-          reloadSessions(),
-        ]);
-        if (cancelled) return;
-        if (detail) setChapters(detail.chapters ?? []);
+        await reloadSessions();
       } catch (e) {
         if (!cancelled) setError(e instanceof Error ? e.message : "加载群聊失败");
       } finally {
@@ -295,9 +290,13 @@ export function useSimulationTheater(bookId: string, sessionId: string | null, o
           });
           break;
         }
+        case "creation-loop:catalog":
+          if (d.bookId === bookId) reloadCatalog(event.sequence);
+          break;
         case "creation-loop:reviewed":
         case "book:created":
         case "stream:resync":
+          if (event.type === "stream:resync" && d.bookId === bookId) reloadCatalog(event.sequence);
           setTyping({});
           void reloadSessions().catch(() => undefined);
           void refreshLoop().catch(() => undefined);
@@ -306,7 +305,7 @@ export function useSimulationTheater(bookId: string, sessionId: string | null, o
         case "agent:complete":
           if (d.bookId === bookId || d.sessionId === sessionId) {
             void refreshLoop().catch(() => undefined);
-            if (bookId) void fetchBook(bookId).then(detail => { if (scopeRef.current === scope) setChapters(detail.chapters ?? []); }).catch(() => undefined);
+            reloadCatalog();
             void reloadSessions().catch(() => undefined);
           }
           break;
@@ -316,7 +315,7 @@ export function useSimulationTheater(bookId: string, sessionId: string | null, o
     const src = new AgentEventSource(handle, undefined, { sessionId, ...(bookId ? { watchBookId: bookId } : {}), pauseWhenHidden: true, onConnectionChange: (state) => { if (scopeRef.current !== scope) return; setConnected(state === "connected"); if (state === "connected") { void refreshLoop().catch(() => undefined); void reloadSessions().catch(() => undefined); eventRef.current?.({ type: "stream:resync", data: { sessionId } } as AgentEvent); } } });
     src.connect();
     return () => src.disconnect();
-  }, [bookId, sessionId, refreshLoop, reloadSessions, scope]);
+  }, [bookId, sessionId, refreshLoop, reloadSessions, reloadCatalog, scope]);
 
   /* ── 派生：后端 DTO → 界面群聊 ── */
   const running = isLoopRunning(snapshot?.status);
@@ -529,7 +528,7 @@ export function useSimulationTheater(bookId: string, sessionId: string | null, o
   }, []);
 
   return {
-    loading,
+    loading: loading || catalogLoading,
     error,
     clearError,
     simState,

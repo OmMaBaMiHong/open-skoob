@@ -13,10 +13,11 @@ export interface CreationProgressEvent {
 }
 
 export interface AgentContext {
+  readonly onThinkingText?: (text: string, blockId: string) => void;
   readonly onExecutionProgress?: (event: CreationProgressEvent) => void;
   readonly onStageText?: (event: { phase: "start" | "delta" | "complete"; stage: string; label?: string; structured?: boolean; text?: string; workflowId?: string; stepId?: string; attempt?: number; requestId?: string; callId?: string; dependencyKey?: string }) => unknown;
   /** Uncommitted formal output, matched to the current stage's generation/input identity. */
-  readonly readGenerationDraft?: (stage: string, dependencyKey: string) => Promise<{ readonly text?: string; readonly phase?: string; readonly structured?: boolean } | null>;
+  readonly readGenerationDraft?: (stage: string, dependencyKey: string, priorRequestIds?: readonly string[]) => Promise<{ readonly text?: string; readonly phase?: string; readonly structured?: boolean } | null>;
   readonly client: LLMClient;
   readonly model: string;
   readonly projectRoot: string;
@@ -27,6 +28,17 @@ export interface AgentContext {
   readonly requestId?: string;
   readonly retryProviderRequest?: boolean;
   readonly webResearch?: WebResearchPort;
+}
+
+export function creationThinkingProgress(
+  { onThinkingText, onStreamProgress }: Pick<AgentContext, "onThinkingText" | "onStreamProgress">,
+  blockId: string,
+): OnStreamProgress | undefined {
+  if (!onThinkingText) return onStreamProgress;
+  return progress => {
+    onStreamProgress?.(progress);
+    if (progress.reasoningDelta) onThinkingText(progress.reasoningDelta, blockId);
+  };
 }
 
 export abstract class BaseAgent {

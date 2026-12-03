@@ -16,9 +16,10 @@ export async function prepareTemplateBookCreation(
     input?: string; files?: readonly PendingFile[]; summoned?: Summoned; skills?: readonly SkillInfo[]; strategy?: CreationStrategy; cloud?: boolean;
   } = {},
 ) {
-  // Choosing a reference does not grant access. The execution path resolves the current grant.
   const cloudRef = book.slug.startsWith("cloud:") ? book.slug : `cloud:${book.slug}`;
-  const payload = cloud ? { title: book.title, graphId: book.slug, skillId: null }
+  const payload = cloud ? action === "novel" && book.slug.startsWith("cloud:")
+    ? await useTianwangBook(cloudRef,true)
+    : { title: book.title, graphId: book.slug, skillId: null }
     : await useTianwangBook(book.assetId ?? book.graphId ?? book.slug, true);
   const selected: Summoned = cloud ? { ...summoned,
     caps: [...summoned.caps.filter(cap => cap.ref.kind !== "cloud-template"), { ref: { kind: "cloud-template", id: cloudRef }, label: `《${payload.title}》专家团` }],

@@ -24,7 +24,8 @@ import { listAgents, listBookCast, setAgentProfileExtraKey } from "../db/agent-s
 import { listBookParticipantAvatars, setUserAssistantProfileExtraKey, updateUserAssistantProfileExtra, type UserAvatar } from "../db/user-store.js";
 import { AgentMemoryStore } from "@skoob/memory/storage/agent-memory-store";
 import { UserMemory } from "./user-memory.js";
-import { retainAgentExperience } from "./experience.js";
+import { canonProfileFields, canonProfileKey } from "./canon-profile.js";
+import { participantTheaterScope, publicTheaterTaskId, retainAgentExperience } from "./experience.js";
 import { readOptionalMemory } from "@skoob/memory/optional-read";
 import { digestSimulation, speechesFromActions, type SimulationDigestLlm } from "../creation-loop/simulation-digest.js";
 import { putBookFile } from "../db/book-store.js";
@@ -53,6 +54,13 @@ export interface RecordSimulationMemoryInput {
   readonly chapter?: number;
   readonly trajectory: Readonly<Record<string, unknown>>;
   readonly llm: SimulationDigestLlm;
+  /**
+   * 正史写入策略（2026-12-01 双轨隔离裁决）：
+   * - `"canon"`：创作流水线仿真，写入 `book/main` 记忆与角色卡摘要并允许人物进化；
+   * - `"living-overlay"`：剧场闲聊/陪伴演绎默认策略，只沉淀到隔离的 `theater` 分支与用户侧经历，
+   *   绝不覆写小说正史人物卡、导演手册或世界推演定论（仅当作者显式采纳入正史时才传 `"canon"`）。
+   */
+  readonly canonPolicy?: "canon" | "living-overlay";
   /** 进化口：传了就在沉淀后对够格的角色做大模型改写 + 技能提炼（同一书队列内串行）。 */
   readonly evolve?: EvolveAgentPort;
   /** 个人智能体的进化口：传了就对够格的化身做同样的大模型改写 + 技能提炼（结果只作补充，不覆盖用户手写画像）。 */
@@ -96,6 +104,7 @@ interface SinkTarget {
   readonly uid: string;
   readonly name: string;
   readonly plotWeight: number;
+  readonly ownerUserId?: string | null;
   readonly profileExtra?: Readonly<Record<string, unknown>>;
   /** 有值 = 个人智能体：摘要写 user_assistant，进化走 evolveAvatar。 */
   readonly avatar?: UserAvatar;
@@ -111,18 +120,24 @@ async function loadCast(bookId: string): Promise<ReadonlyArray<SinkTarget>> {
 }
 
 async function recordSimulationMemoryNow(input: RecordSimulationMemoryInput, markReady: () => void): Promise<SimulationMemoryResult> {
+  const canonPolicy = input.canonPolicy ?? (input.stage === "theater" ? "living-overlay" : "canon");
+  const isCanon = canonPolicy === "canon";
   const run = distillSimulationRun(input.trajectory, { runId: input.runId, stage: input.stage, ...(input.chapter ? { chapter: input.chapter } : {}) });
   // 全场前情只提炼公开发言；私信仍由双方各自的角色记忆消费。
   const speaking = speechesFromActions((Array.isArray(input.trajectory.actions) ? input.trajectory.actions : [])
     .filter(action => CONTENT_ACTIONS.has(String(action?.action_type ?? ""))));
-  const previous = await readOptionalMemory(() => readPrecedent(input.bookId, [PRECEDENT_KEY]), "");
-  const compressed = (await digestSimulation([
-    ...(previous ? [{ agent: "此前推演记忆", content: previous }] : []), ...speaking,
-  ], { stage: `memory.${input.stage}`, title: "此前推演记忆", llm: input.llm })).markdown;
-  // 书级导演手册：本场 FAIL 进死路、CLAIM 进待验证素材（等正文来判采纳）。
-  await updateDirectorHandbook(input.bookId, handbook => absorbRun(handbook, run)).catch((error: unknown) => {
-    console.warn(`[agent-memory] ${input.bookId} 导演手册更新失败：${message(error)}`);
-  });
+  const previous = isCanon ? await readOptionalMemory(() => readPrecedent(input.bookId, [PRECEDENT_KEY]), "") : "";
+  const compressed = isCanon
+    ? (await digestSimulation([
+        ...(previous ? [{ agent: "此前推演记忆", content: previous }] : []), ...speaking,
+      ], { stage: `memory.${input.stage}`, title: "此前推演记忆", llm: input.llm })).markdown
+    : "";
+  // 书级导演手册仅收录正史仿真：剧场闲聊不污染小说导演手册。
+  if (isCanon) {
+    await updateDirectorHandbook(input.bookId, handbook => absorbRun(handbook, run)).catch((error: unknown) => {
+      console.warn(`[agent-memory] ${input.bookId} 导演手册更新失败：${message(error)}`);
+    });
+  }
   const cast = await loadCast(input.bookId);
   const byUid = new Map(cast.map(record => [record.uid, record]));
   const byName = new Map(cast.filter(record => cast.filter(other => other.name === record.name).length === 1).map(record => [record.name, record]));
@@ -132,10 +147,42 @@ async function recordSimulationMemoryNow(input: RecordSimulationMemoryInput, mar
     if (!record || !runHasSubstance(agent)) continue;
     const previous = readAgentMemoryDigest(record.profileExtra);
     const personalRun = record.avatar ? { ...run, runId: `${input.bookId}:${run.runId}` } : run;
-    if (previous?.runIds.includes(personalRun.runId)) continue;
+    if (isCanon && previous?.runIds.includes(personalRun.runId)) continue;
     updates.push({ record, agent, digest: mergeRunIntoDigest(previous, agent, personalRun) });
   }
-  if (!updates.length && !run.world.length && !compressed) return { agents: 0, memoryItems: 0, skipped: "no_agent_substance" };
+  if (!updates.length && (!isCanon || (!run.world.length && !compressed))) return { agents: 0, memoryItems: 0, skipped: "no_agent_substance" };
+
+  // 剧场/非正史活体演绎：只沉淀到隔离的 theater 分支，绝不改写正史人物卡与世界定论。
+  if (!isCanon) {
+    const owner = (await queryStrict<{ owner_user_id: string }>("SELECT owner_user_id FROM book WHERE slug=$1", [input.bookId]).catch(() => []))[0]?.owner_user_id;
+    let theaterItems = 0;
+    for (const { record, agent } of updates) {
+      const dialogue = [
+        ...agent.experiences.map(text => `经历：${text}`),
+        ...agent.facts.map(text => `对话要点：${text}`),
+        ...agent.fails.map(text => `未成/受阻：${text}`),
+      ];
+      const shared = !record.avatar && input.trajectory.theaterVisibility !== "direct";
+      const personal = [...(shared ? [] : dialogue), ...agent.relations.map(text => `往来：${text}`)];
+      const participant = record.avatar?.userId ?? record.ownerUserId;
+      const retain = async (lines: string[], context: Parameters<typeof retainAgentExperience>[1]) => {
+        if (!lines.length) return;
+        try {
+          const decision = await retainAgentExperience(requirePool(), context, { ticketId: `${input.bookId}:${input.runId}`,
+            title: `剧场演绎 · ${input.bookId}`, report: lines.join("\n") });
+          if (decision.accepted) theaterItems++;
+        } catch (error) {
+          console.warn(`[agent-memory] ${record.name} 剧场隔离沉淀失败：${message(error)}`);
+        }
+      };
+      if (participant) await retain(personal, { ownerId: participant, taskId: `theater:${input.runId}`, agentUid: record.uid,
+        namespace: record.avatar ? "user_assistant" : "agent", memoryScope: participantTheaterScope(participant, input.bookId) });
+      if (shared && owner) await retain(dialogue, { ownerId: owner, taskId: publicTheaterTaskId(input.runId), agentUid: record.uid,
+        namespace: "agent", memoryScope: { ownerId: owner, domain: "book", domainId: input.bookId, branchKey: "theater" } });
+    }
+    markReady();
+    return { agents: updates.length, memoryItems: theaterItems, evolved: 0 };
+  }
 
   const sourcePath = `story/agents/runs/${safeSegment(input.stage)}-${safeSegment(input.runId)}.md`;
   let memoryItems = 0;
@@ -156,34 +203,9 @@ async function recordSimulationMemoryNow(input: RecordSimulationMemoryInput, mar
               ...update.agent.experiences, ...update.agent.relations, ...update.agent.facts.map(text => `仿真确认：${text}`), ...update.agent.fails.map(text => `仿真证伪：${text}`)].join("\n"),
             evidence: { type: "source", sourceRef, revisionId: personalSource.revisionId, contentHash: personalSource.contentHash! } });
         } catch (error) { console.warn(`[agent-memory] ${update.record.name} 用户范围沉淀失败：${message(error)}`); }
-        continue;
       }
-      if (!owner) continue;
-      // Dual-track memory bridge: sync book character simulation experiences into SoulEngine's AgentExperience track
-      // so chat, theater, and novel Bot assemblies recall the exact same lived memories.
-      try {
-        const lines = [
-          ...update.agent.experiences.map(text => `经历：${text}`),
-          ...update.agent.relations.map(text => `往来：${text}`),
-          ...update.agent.facts.map(text => `确认事实：${text}`),
-          ...update.agent.fails.map(text => `吃过的亏/证伪：${text}`),
-        ];
-        if (lines.length) {
-          await retainAgentExperience(requirePool(), {
-            ownerId: owner,
-            taskId: `sim:${input.stage}:${input.runId}`,
-            agentUid: update.record.uid,
-            namespace: "agent",
-            bookId: input.bookId,
-          }, {
-            ticketId: `${input.bookId}:${input.runId}`,
-            title: `作品 ${input.bookId} · ${stageLabel(input.stage)}${input.chapter ? ` 第${input.chapter}章` : ""} 仿真经历`,
-            report: lines.join("\n"),
-          });
-        }
-      } catch (error) {
-        console.warn(`[agent-memory] ${update.record.name} Soul 经历桥接失败（原摘要保留）：${message(error)}`);
-      }
+      // Book characters already wrote structured `agent:<uid>:经历/关系/底账/手段` into book/main above
+      // via proposeMemories(), and readAgentExperience() reads those canonical entries directly—no dual-write needed.
     }
   } catch (error) {
     console.warn(`[agent-memory] ${input.bookId} 本场记忆证据链写入失败（角色卡摘要照常更新）：${message(error)}`);
@@ -216,7 +238,7 @@ async function recordSimulationMemoryNow(input: RecordSimulationMemoryInput, mar
   markReady(); // 前情已落库，读取方无需等角色进化的模型调用。
   let evolved = 0;
   if (input.evolve || input.evolveAvatar) {
-    evolved = await evolveUpdatedAgents(input.bookId, input.runId, updates, input.evolve, input.evolveAvatar);
+    evolved = await evolveUpdatedAgents(input.bookId, input.runId, updates, input.evolve, input.evolveAvatar, input.chapter);
     if (evolved > 0) await persistDigests(true);
   }
   return { agents: updates.length, memoryItems, sourcePath, evolved };
@@ -335,6 +357,7 @@ async function evolveUpdatedAgents(
   updates: ReadonlyArray<{ record: SinkTarget; digest: AgentMemoryDigest }>,
   evolve: EvolveAgentPort | undefined,
   evolveAvatar: EvolveAvatarPort | undefined,
+  chapter?: number,
 ): Promise<number> {
   const chosen = updates
     .filter(update => shouldEvolve(update.digest, update.record.plotWeight))
@@ -363,6 +386,12 @@ async function evolveUpdatedAgents(
     try {
       await putBookFile(bookId, evolutionPath, renderEvolutionFile(record.name, runId, result), { memorySources: true });
       const who = `${record.name}（${record.uid}）`;
+      const chapterSnapshotEntry: MemoryEntry[] = typeof chapter === "number" && chapter > 0 ? [{
+        uid: record.uid,
+        key: `${canonProfileKey(record.uid)}:${encodeURIComponent(runId)}`,
+        kind: "summary" as const,
+        content: JSON.stringify({ chapter, runId, before: canonProfileFields(result.before), after: canonProfileFields(result.card) }),
+      }] : [];
       const { revisions } = await acceptMemories(bookId, evolutionPath, `${runId}:evolve`, `${record.name} 进化（${runId}）`, [
         { uid: record.uid, key: `agent:${record.uid}:画像`, kind: "summary", content: [
           `${who}的当前画像（${result.changes || "按历次推演改写"}）：`,
@@ -370,6 +399,7 @@ async function evolveUpdatedAgents(
           "上一版（可回滚）：",
           ...EVOLVED_FIELDS.flatMap(field => result!.before[field] ? [`- ${field}：${String(result!.before[field])}`] : []),
         ].join("\n") },
+        ...chapterSnapshotEntry,
         ...(skillLines.length ? [{ uid: record.uid, key: `agent:${record.uid}:手段`, kind: "summary" as const, content: `${who}的手段（历次推演提炼）：\n${skillLines.join("\n")}` }] : []),
       ]);
       const own = revisions.get(record.uid);

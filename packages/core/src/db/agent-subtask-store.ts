@@ -287,7 +287,7 @@ export class AgentSubtaskStore {
         AND status IN ('queued','running','uncertain') LIMIT 1`, [task.ownerId, task.id]);
       if (children.rowCount) throw new Error("SUBTASK_CHILDREN_UNFINISHED");
       const unknown = await db.query(`SELECT 1 FROM agent_subtask_events WHERE task_id=$1 AND attempt=$2
-        AND kind='tool' AND payload->>'status'<>'completed'
+        AND kind='tool' AND payload->>'status'<>'completed' AND NOT (payload @> '{"replaySafeRead":true,"status":"prepared"}')
         AND NOT ($3::boolean AND event_key LIKE 'tool:memory:%' AND payload->>'status'='prepared'
           AND COALESCE(payload->>'name','') IN ('native_memory_status','native_memory_prepare','native_memory_search','native_memory_sources','native_memory_read','native_memory_retain'))
         LIMIT 1`, [task.id, task.attempt, current.contextPacket?.memoryLifecycle === 1]);
@@ -345,17 +345,18 @@ export class AgentSubtaskStore {
     });
   }
 
-  async prepareTool(lease: AgentSubtaskLease, callId: string, name: string, args: unknown): Promise<{ status: "prepared" } | { status: "completed"; result: unknown }> {
+  async prepareTool(lease: AgentSubtaskLease, callId: string, name: string, args: unknown, replaySafeRead = false): Promise<{ status: "prepared" } | { status: "completed"; result: unknown }> {
     return this.locked(lease, async db => {
       const key = `tool:${callId}`; const digest = subtaskDigest({ name, args });
       const found = await db.query("SELECT payload FROM agent_subtask_events WHERE task_id=$1 AND attempt=$2 AND event_key=$3", [lease.id, lease.attempt, key]);
       if (found.rows[0]) {
         const previous = found.rows[0].payload;
         if (previous.digest !== digest) throw new Error("IDEMPOTENCY_CONFLICT: 工具调用参数改变");
+        if (previous.status === "prepared" && previous.replaySafeRead && replaySafeRead) return { status: "prepared" };
         if (previous.status !== "completed") throw new Error("TOOL_RESULT_UNCERTAIN: 工具调用已发送，不能重复执行");
         return { status: "completed", result: previous.result };
       }
-      await this.insertEvent(db, lease, key, "tool", { name, digest, status: "prepared" });
+      await this.insertEvent(db, lease, key, "tool", { name, digest, status: "prepared", ...(replaySafeRead ? { replaySafeRead } : {}) });
       return { status: "prepared" };
     });
   }
@@ -545,7 +546,9 @@ export class AgentSubtaskStore {
                 AND (e#>>'{metadata,continuationRef}') IS NOT DISTINCT FROM p.continuation_ref)
             AND EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(r.checkpoint->'messages','[]')) m
               WHERE m->>'role'='toolResult' AND m->>'toolName'='delegate_task'
-                AND m->>'toolCallId'=p.parent->>'stepKey' AND m->>'isError'='false'
+                AND (m->>'toolCallId'=p.parent->>'stepKey'
+                  OR 'call-sha256:'||encode(sha256(convert_to(m->>'toolCallId','UTF8')),'hex')=p.parent->>'stepKey')
+                AND m->>'isError'='false'
                 AND m->'details'=c.receipt->'details')
         )) OR (p.parent->>'kind'='book-chat' AND EXISTS (
           SELECT 1 FROM agent_session session JOIN agent_session_event e ON e.session_id=session.slug
@@ -560,16 +563,16 @@ export class AgentSubtaskStore {
             AND e.payload#>>'{message,details,taskId}'=s.slug AND e.payload#>>'{message,details,inputDigest}'=s.input_digest
             AND e.payload#>>'{message,details,status}'='completed'
         )) OR (p.parent->>'kind'='creation' AND EXISTS (
-          SELECT 1 FROM workflow_streams w,
-            jsonb_array_elements(COALESCE(w.snapshot_json->'steps','[]')) step,
-            jsonb_array_elements(COALESCE(step#>'{output,reviewEvidenceRefs}','[]')) evidence,
+          SELECT 1 FROM workflow_streams w
+            JOIN workflow_steps step ON step.workflow_id=w.workflow_id AND step.step_id=p.parent->>'stepId',
+            jsonb_array_elements(COALESCE(step.output_json->'reviewEvidenceRefs','[]'::jsonb)) evidence,
             jsonb_array_elements(s.spec#>'{context,evidence}') source
           WHERE w.workflow_id=p.parent->>'workflowId' AND w.owner_user_id=s.owner_id
-            AND w.book_id=s.spec#>>'{context,bookId}' AND w.status<>'cancelled'
-            AND w.snapshot_json->>'workflowId'=w.workflow_id AND w.snapshot_json->>'mode'='write'
-            AND w.snapshot_json->>'version'=w.version::text AND w.snapshot_json->>'status'<>'cancelled'
-            AND step->>'type'='chapter_write' AND step->>'id'=p.parent->>'stepId'
-            AND step->'attempt'=s.spec#>'{parent,attempt}' AND step->>'status' IN ('completed','awaiting_review','confirmed')
+            AND w.book_id=s.spec#>>'{context,bookId}' AND w.status<>'cancelled' AND w.mode='write'
+            AND w.projection_version=w.version
+            AND step.type='chapter_write'
+            AND to_jsonb(step.attempt)=s.spec#>'{parent,attempt}'
+            AND step.status IN ('completed','awaiting_review','confirmed')
             AND evidence->>'taskId'=s.slug AND evidence->>'inputDigest'=s.input_digest
             AND evidence->'parentExecution'=p.parent-'kind'
             AND source->>'ref'='review-snapshot' AND source->>'required'='true'

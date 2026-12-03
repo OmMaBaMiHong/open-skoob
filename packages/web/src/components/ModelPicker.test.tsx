@@ -114,3 +114,51 @@ it("shows the server's always-on capability as minimum depth without changing th
     expect(change).not.toHaveBeenCalled();
   } finally { await act(async () => root.unmount()); writeThinkingChoice(null); }
 });
+
+it("selects novel writing and illustration models without closing the menu", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host), change = vi.fn(), changeImage = vi.fn();
+  const textModel = { service: "deepseek", serviceLabel: "DeepSeek", id: "deepseek-v4", name: "deepseek-v4" };
+  const altModel = { service: "deepseek", serviceLabel: "DeepSeek", id: "deepseek-r1", name: "deepseek-r1" };
+  const imgModel = { service: "custom:Agnes", serviceLabel: "Agnes 生图", id: "agnes-image-2.5", name: "agnes-image-2.5" };
+  try {
+    await act(async () => root.render(
+      <ModelPicker
+        models={[textModel, altModel]}
+        selected={textModel}
+        onChange={change}
+        imageModels={[imgModel]}
+        selectedImage={imgModel}
+        onImageChange={changeImage}
+      />,
+    ));
+    const trigger = host.querySelector<HTMLButtonElement>('[aria-label="当前模型"]')!;
+    expect(trigger.querySelector(".cp-model-badge--text")?.textContent).toContain("deepseek-v4");
+    expect(trigger.querySelector(".cp-model-badge--image")?.textContent).toContain("agnes-image-2.5");
+    await act(async () => trigger.querySelector<HTMLElement>(".cp-model-badge--image")!.click());
+    const menu = host.querySelector('[role="listbox"]')!;
+    const tabs = [...menu.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    expect(tabs).toHaveLength(2);
+    expect(tabs[1]!.getAttribute("aria-selected")).toBe("true");
+    expect(menu.textContent).toContain("小说封面与插图");
+    const imgOption = [...menu.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(b => b.textContent?.includes("agnes-image-2.5"))!;
+    await act(async () => imgOption.click());
+    expect(changeImage).toHaveBeenCalledWith(imgModel);
+    expect(host.querySelector('[role="listbox"]')).not.toBeNull();
+
+    // Switching to 文本 tab selects a text model without closing prematurely.
+    await act(async () => tabs[0]!.click());
+    expect(tabs[0]!.getAttribute("aria-selected")).toBe("true");
+    expect(menu.textContent).toContain("Agent 对话与小说写作");
+    const altOption = [...menu.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(b => b.textContent?.includes("deepseek-r1"))!;
+    await act(async () => altOption.click());
+    expect(change).toHaveBeenCalledWith(altModel);
+    expect(host.querySelector('[role="listbox"]')).not.toBeNull();
+
+    // Clicking 完成 closes the multi-modal dropdown.
+    const doneBtn = [...menu.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "完成")!;
+    await act(async () => doneBtn.click());
+    expect(host.querySelector('[role="listbox"]')).toBeNull();
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});

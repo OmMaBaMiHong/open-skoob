@@ -253,15 +253,18 @@ async function readTruthFiles(fs: BookContextFilePort, storyDir: string): Promis
   const prioritySet = new Set(PRIORITY_FILES);
   const prioritized = PRIORITY_FILES.filter(file => files.includes(file));
   const rest = files.filter(file => !prioritySet.has(file)).sort();
-  const sections: TruthFileSection[] = [];
-  for (const fileName of [...prioritized, ...rest]) {
-    try {
-      sections.push({ name: fileName, content: await fs.readFile(join(storyDir, fileName)) });
-    } catch {
-      // An unavailable optional truth file does not block the current request.
-    }
-  }
-  return sections;
+  const ordered = [...prioritized, ...rest];
+  const loaded = await Promise.all(
+    ordered.map(async (fileName): Promise<TruthFileSection | null> => {
+      try {
+        return { name: fileName, content: await fs.readFile(join(storyDir, fileName)) };
+      } catch {
+        // An unavailable optional truth file does not block the current request.
+        return null;
+      }
+    }),
+  );
+  return loaded.filter((section): section is TruthFileSection => section !== null);
 }
 
 async function listTruthMarkdownFiles(fs: BookContextFilePort, storyDir: string): Promise<string[]> {

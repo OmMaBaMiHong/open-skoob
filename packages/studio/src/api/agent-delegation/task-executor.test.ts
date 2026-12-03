@@ -70,9 +70,8 @@ describe("Skoob shared task runtime", () => {
     expect(first.result.status).toBe("completed");
     const file = join(first.invocation.directory, "native", `${first.invocation.taskId}.jsonl`);
     const entries = (await readFile(file, "utf8")).trim().split("\n").map(line => JSON.parse(line));
-    const commits = entries.filter(entry => entry.customType === "pi_durable" && entry.data.type === "commit");
-    expect(commits.some(entry => entry.data.writes.some((write: any) => write.type === "task" && write.value.kind === "pi.tool"))).toBe(true);
-    expect(commits.some(entry => entry.data.writes.some((write: any) => write.type === "task" && write.value.kind === "pi.generation"))).toBe(true);
+    expect(entries.some(entry => entry.type === "message" && entry.message?.role === "toolResult")).toBe(true);
+    expect(entries.some(entry => entry.type === "custom" && entry.customType === "skoob_yield")).toBe(true);
     const invoke = vi.fn();
     const recovered = await runNativeTask({ request: first.invocation, service: "fixture", apiKey: "private-fixture-key",
       signal: new AbortController().signal, assertActive: async () => {}, invoke });
@@ -80,6 +79,67 @@ describe("Skoob shared task runtime", () => {
     expect(recovered.result).toEqual(first.result.result);
     expect(invoke).not.toHaveBeenCalled();
     expect(first.calls).toHaveLength(2);
+  });
+
+  it.each(["completed", "ordinary-error", "uncertain"] as const)("recovers the unpaired original tool ID from the host ledger (%s)", async state => {
+    const first = await fixture();
+    const file = first.result.nativeSessionRef!;
+    const rows = (await readFile(file, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+    const assistantIndex = rows.findIndex(row => row.message?.role === "assistant");
+    const call = rows[assistantIndex].message.content.find((item: { type: string }) => item.type === "toolCall");
+    await writeFile(file, rows.slice(0, assistantIndex + 1).map(row => JSON.stringify(row)).join("\n") + "\n");
+    const invoke = vi.fn(async () => {
+      if (state === "uncertain") throw new Error("TOOL_RESULT_UNCERTAIN: 原外部请求已经发出");
+      if (state === "ordinary-error") throw new Error("Chapter not found");
+      return { source: "previous committed receipt" };
+    });
+    const result = await runNativeTask({ request: first.invocation, service: "fixture", apiKey: "private-fixture-key",
+      signal: new AbortController().signal, assertActive: async () => {}, invoke,
+      readAccounting: async () => ({ sequence: 4, requests: 2, usage: { input: 24, output: 8, totalTokens: 32, cacheRead: 0, cacheWrite: 0 } }) });
+    expect(invoke).toHaveBeenCalledExactlyOnceWith(call.id, call.name, call.arguments, expect.any(AbortSignal));
+    const entries = (await readFile(file, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+    expect(entries.filter(entry => entry.message?.role === "user" && entry.message.generalMessageId)).toHaveLength(1);
+    if (state === "uncertain") {
+      expect(result.status).toBe("uncertain"); expect(accounting.beforeCall).toHaveBeenCalledTimes(2);
+      expect(entries.some(entry => entry.message?.toolCallId === call.id)).toBe(false);
+    } else {
+      expect(result.status, result.error).toBe("completed");
+      expect(accounting.beforeCall).toHaveBeenCalledTimes(3);
+      expect(accounting.beforeCall).toHaveBeenLastCalledWith("model-3", first.invocation.model.id);
+      expect(result.usage.totalTokens).toBe(48);
+      expect(entries.find(entry => entry.message?.toolCallId === call.id).message).toMatchObject({ isError: state === "ordinary-error" });
+    }
+  });
+
+  it("recovers a saved final answer without another model request or fabricated yield", async () => {
+    const first = await fixture();
+    const file = first.result.nativeSessionRef!;
+    const rows = (await readFile(file, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+    const assistantIndex = rows.findIndex(row => row.message?.role === "assistant");
+    rows[assistantIndex].message = { ...rows[assistantIndex].message, content: [{ type: "text", text: "已收到的最终答复" }], stopReason: "stop" };
+    await writeFile(file, rows.slice(0, assistantIndex + 1).map(row => JSON.stringify(row)).join("\n") + "\n");
+    accounting.beforeCall.mockClear();
+    const invoke = vi.fn();
+    const result = await runNativeTask({ request: first.invocation, service: "fixture", apiKey: "fixture",
+      signal: new AbortController().signal, assertActive: async () => {}, invoke });
+    expect(result).toMatchObject({ status: "partial", output: "已收到的最终答复", usage: { totalTokens: 16 } });
+    expect(accounting.beforeCall).not.toHaveBeenCalled(); expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("keeps the recorded billing when the provider returned but the assistant reply is missing", async () => {
+    const first = await fixture();
+    const file = first.result.nativeSessionRef!;
+    const rows = (await readFile(file, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+    const assistantIndex = rows.findIndex(row => row.message?.role === "assistant");
+    await writeFile(file, rows.slice(0, assistantIndex).map(row => JSON.stringify(row)).join("\n") + "\n");
+    accounting.beforeCall.mockClear();
+    const invoke = vi.fn();
+    const receipt = await runNativeTask({ request: first.invocation, service: "fixture", apiKey: "fixture",
+      signal: new AbortController().signal, assertActive: async () => {}, invoke,
+      readAccounting: async () => ({ sequence: 2, requests: 1, lastTaskResponse: 1,
+        usage: { input: 12, output: 4, totalTokens: 16, cacheRead: 0, cacheWrite: 0 } }) });
+    expect(receipt).toMatchObject({ status: "uncertain", usage: { totalTokens: 16 }, error: expect.stringContaining("SUBTASK_MODEL_RESULT_UNCERTAIN") });
+    expect(accounting.beforeCall).not.toHaveBeenCalled(); expect(invoke).not.toHaveBeenCalled();
   });
 
   it("persists a long-history summary and reuses it on the next invocation", async () => {
@@ -386,7 +446,10 @@ describe("in-process executor trust boundary", () => {
     expect(accounting.finishCall).toHaveBeenCalledTimes(1); expect(accounting.close).toHaveBeenCalledOnce();
     expect(await readNativeTaskReceipt(invocation.directory, invocation)).toEqual(result);
     if (child) {
-      expect(sessionInvoke.mock.calls.some(([operation]) => operation.op === "writeFull" && operation.content.includes("blocked-call"))).toBe(true);
+      expect(sessionInvoke.mock.calls.some(([operation]) =>
+        (operation.op === "append" && operation.line.includes("blocked-call"))
+        || (operation.op === "writeFull" && operation.content.includes("blocked-call")),
+      )).toBe(true);
       expect(sessionInvoke.mock.calls.some(([operation]) => operation.op === "checkpoint")).toBe(false);
     } else {
       const raw = await readFile(join(invocation.directory, "native", `${invocation.taskId}.jsonl`), "utf8");
@@ -422,7 +485,7 @@ describe("in-process executor trust boundary", () => {
     const held = new Promise<void>(resolve => { release = resolve; });
     const sessionInvoke = vi.fn(async (operation: any) => {
       if ((mode === "session-open" && operation.op === "readFull")
-        || (mode === "session-append" && operation.op === "writeFull" && operation.content.includes('"role":"user"'))) {
+        || (mode === "session-append" && ((operation.op === "append" && operation.line.includes('"role":"user"')) || (operation.op === "writeFull" && operation.content.includes('"role":"user"'))))) {
         started(); await held;
       }
       return operation.op === "readFull" ? null : undefined;

@@ -1,12 +1,15 @@
 import { parseModelJson } from "../utils/model-json.js";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { z } from "zod";
-import type { AgentContext } from "../agents/base.js";
+import { creationThinkingProgress, type AgentContext } from "../agents/base.js";
 import { chatCompletion } from "../llm/provider.js";
+import { withLlmCallScope } from "../llm/call-log.js";
 import { completeStructured } from "../llm/structured-output.js";
 import { workflowUsageFromLLMUsage } from "../llm/usage-cost.js";
 import { mergeWorkflowUsage } from "../workflow/usage.js";
 import { getBookPersistence } from "../state/book-persistence.js";
+import { retrieveMemorySelection } from "../utils/memory-retrieval.js";
 import { getChapterOutlineDirectorySpec, getStepSkillProtocol, renderSkill } from "./skill-assembly.js";
 import { promptContextFromInput } from "./prompt-library.js";
 import { createOutlineCheckpoints } from "./outline-checkpoints.js";
@@ -29,6 +32,26 @@ type Request = Parameters<CyclePlanPort["generateCyclePlan"]>[0];
 const text = z.string().trim().min(1);
 const volumeSchema = z.object({ id: text, title: text, goal: text, chapterRange: text }).passthrough();
 const span = (range: string) => range.match(/\d+/g)?.map(Number) ?? [];
+
+const directoryChapter = z.object({
+  chapter_num: z.coerce.number().int(), title: text, summary: text,
+  core_event: z.string().trim().default(""), ending_hook: z.string().trim().default(""),
+  breakthrough: z.string().trim().default(""),
+  // 章纲要素由「章节章纲 Skill」定义：skill 列出的其余要素（目标情绪/主角
+  // 选择/新信息等）原样保留进 active_chapter 供正文消费，不在代码里穷举。
+}).passthrough();
+function chapterEntry(chapter: z.input<typeof directoryChapter> & { chapter_num: number; title: string; summary: string }, nextTitle?: string): CyclePlanOutput["chapters"][number] {
+  return { role_in_cycle: "", target_emotion: "", purpose: "", state_delta: "", core_event: "", ending_hook: "",
+    next_chapter_bridge: nextTitle ? `下一章《${nextTitle}》` : "", ...chapter, id: `chapter-${chapter.chapter_num}` };
+}
+const directorySchema = () => z.object({
+  chapters: z.array(directoryChapter),
+  agents: z.array(z.object({ name: text, roleInCycle: z.string().optional(), isNew: z.boolean().optional() }).passthrough()).default([]),
+  roles: z.array(z.unknown()).optional(),
+  entities: z.array(z.object({ name: text, type: z.string().optional(), description: z.string().optional() })).optional(),
+  relations: z.array(BookTemplateRelationSchema).optional(),
+}).refine(value => new Set(value.chapters.map(ch => ch.chapter_num)).size === value.chapters.length,
+  "目录章号不能重复。");
 
 /** 保留档案全文；只移除全文中已有同名标签和相同值的重复字段，不裁剪设定。 */
 function archiveContext(value: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
@@ -125,20 +148,18 @@ function volumeSourceKey(request: Request, volumeId: string): string {
 }
 
 /**
- * 全书章节目录（2026-10-01 老板口径）：
- * - 已授权的 simulate 仿真模式生成**全书**目录；fast 引导模式只展开当前小循环——按卷、按小循环一批一批调模型，
+ * 章节目录：
+ * - 按作品选择展开当前小循环或全书，按卷和小循环分批调模型；
  *   已生成部分写进章节索引，正文后面逐章再补；
  * - 每章目录：标题、因果摘要、核心事件、章尾钩子；当前章场景仍在正文步骤生成；
  * - 之后每个小循环的 chapter_plan 步骤直接复用已生成的目录，不再调模型；
  * - 卷前推演只为当前卷跑一次（仿真是成本大头），后面各卷按总纲 + 前面的目录规划；
  * - 作者对目录的修改意见只重做当前这一批，其余批次保留；
- * - 已有局部目录在切入仿真模式时补齐其余批次，已有的批次不动。
+ * - 已有局部目录只补其余批次，保留已有批次。
  */
 export async function generateVolumeCyclePlan(context: AgentContext, request: Request) {
-  const fullCatalog = request.input.strategy === "simulate";
-  // 章纲要素标准来自「章节章纲 Skill」（用户可订阅覆盖，缺节回落内置）——
-  // 每章要哪些要素、写到什么标准不再写死在本文件。
-  const outlineSpec = await getChapterOutlineDirectorySpec();
+  const fullCatalog = request.catalogMode === "full";
+  const simulate = request.input.strategy === "simulate";
   const volumes = z.array(volumeSchema).min(1).parse(request.outline.bigCycles);
   const current = volumes.find(v => { const [start, end] = span(v.chapterRange); return request.activeChapterNum >= start && request.activeChapterNum <= end; });
   if (!current) throw new Error(`总纲没有第${request.activeChapterNum}章所属的卷，请核对卷篇幅预算。`);
@@ -147,50 +168,102 @@ export async function generateVolumeCyclePlan(context: AgentContext, request: Re
 
   // 已有目录：每卷取展开最全的一份（新版在 catalog 里，旧版只有当前卷的 volumePlan）。已确认的修订也是权威目录。
   const priorByVolume = new Map<string, VolumePlan>();
-  for (const plan of request.previousPlans ?? []) {
-    for (const volumePlan of [...(plan.catalog ?? []), ...(plan.volumePlan ? [plan.volumePlan] : [])]) {
-      if (volumePlan.sourceKey !== volumeSourceKey(request, volumePlan.volumeId)) continue;
-      const have = priorByVolume.get(volumePlan.volumeId);
-      if (!have || chapterCount(volumePlan) > chapterCount(have)) priorByVolume.set(volumePlan.volumeId, volumePlan);
-    }
-  }
+  const sourceKeys = new Map(volumes.map(volume => [volume.id, volumeSourceKey(request, volume.id)]));
   const complete = (volume: Volume) => {
     const plan = priorByVolume.get(volume.id);
     const [start, end] = span(volume.chapterRange);
     return Boolean(plan && chapterCount(plan) === end - start + 1);
   };
+  for await (const plan of request.previousPlans ?? []) {
+    for (const volumePlan of [...(plan.catalog ?? []), ...(plan.volumePlan ? [plan.volumePlan] : [])]) {
+      if (!sourceKeys.has(volumePlan.volumeId) || volumePlan.sourceKey !== sourceKeys.get(volumePlan.volumeId)) continue;
+      const have = priorByVolume.get(volumePlan.volumeId);
+      if (!have || chapterCount(volumePlan) > chapterCount(have)) priorByVolume.set(volumePlan.volumeId, volumePlan);
+    }
+    // Equal-size plans already retain the first confirmed candidate. Once every chapter in every
+    // volume is accounted for in order, another saved catalog cannot add a missing chapter.
+    if (volumes.every(volume => {
+      if (!complete(volume)) return false;
+      let [next] = span(volume.chapterRange);
+      return priorByVolume.get(volume.id)!.cycles.every(cycle => cycle.chapters.every(chapter => chapter.chapter_num === next++));
+    })) break;
+  }
   const coveringOf = (plan: VolumePlan | undefined) => plan?.cycles.find(c => {
     const [start, end] = span(c.chapter_range);
     return request.activeChapterNum >= start && request.activeChapterNum <= end;
   });
   const rework = Boolean(generation && priorByVolume.get(current.id)?.generationRevision !== generation);
-  if (!feedback && !rework && (fullCatalog ? volumes.every(complete) : coveringOf(priorByVolume.get(current.id)))) {
+  if (!request.cycleToComplete && !feedback && !rework && (!fullCatalog || volumes.every(complete))) {
     const plan = priorByVolume.get(current.id)!;
     const covering = coveringOf(plan);
     if (covering) {
-      for (const saved of priorByVolume.values()) for (const cycle of saved.cycles) await request.onChapterPlan?.(cycle);
+      // A saved catalog can repair missing index entries together. Newly generated batches still publish immediately.
+      if (request.onChapterPlan) {
+        const chapters = Array.from(priorByVolume.values()).flatMap(volume => volume.cycles.flatMap(cycle => cycle.chapters));
+        await request.onChapterPlan({ chapters });
+      }
       return { output: { ...covering, ...(plan.pendingChapters?.length ? { pendingEffects: true } : {}), volumePlan: plan, catalog: volumes.flatMap(v => { const prior = priorByVolume.get(v.id); return prior ? [prior] : []; }) }, usage: { tokens: 0, costUsd: 0 } };
     }
   }
 
+  // 章纲要素标准来自「章节章纲 Skill」（用户可订阅覆盖，缺节回落内置）——
+  // 每章要哪些要素、写到什么标准不再写死在本文件。
+  const outlineSpec = await getChapterOutlineDirectorySpec();
   const persistence = getBookPersistence();
   const bookId = String(request.input.bookId);
-  const catalogKey = createHash("sha256").update(JSON.stringify([volumes.map(v => volumeSourceKey(request, v.id)), request.activeChapterNum, feedback, ...(generation ? [generation] : [])])).digest("hex");
+  const generationKey = request.cycleToComplete
+    ? chapterDigest([request.cycleToComplete.plan.cycle, request.cycleToComplete.plan.chapters, request.cycleToComplete.plan.active_chapter])
+    : generation;
+  const catalogKey = createHash("sha256").update(JSON.stringify([volumes.map(v => sourceKeys.get(v.id)), request.activeChapterNum, feedback, ...(generationKey ? [generationKey] : [])])).digest("hex");
   const checkpoints = await createOutlineCheckpoints({ bookId, buildKey: `book-catalog-v1-${catalogKey}`, signal: request.signal, model: context.model,
-    metadata: async () => ({
-      skill: renderSkill(await getStepSkillProtocol("chapter_plan", undefined, promptContextFromInput(request.input))),
-      state: await persistence.readFile(bookId, "story/current_state.md") ?? "",
-      recent: (await persistence.readFile(bookId, "story/chapter_summaries.md") ?? "").slice(-6000),
-    }),
+    metadata: async () => {
+      const [skill, rawState, rawRecent] = await Promise.all([
+        getStepSkillProtocol("chapter_plan", undefined, promptContextFromInput(request.input)).then(renderSkill),
+        persistence.readFile(bookId, "story/current_state.md").then(v => v ?? ""),
+        persistence.readFile(bookId, "story/chapter_summaries.md").then(v => (v ?? "").slice(-6000)),
+      ]);
+      // Enrich volume/cycle planning with unified memory retrieval (open hooks, volume arcs & derived memories).
+      let recent = rawRecent;
+      try {
+        const bookDir = join(context.projectRoot, "books", bookId);
+        const selection = await retrieveMemorySelection({
+          bookDir,
+          chapterNumber: request.activeChapterNum,
+          goal: `${current.title} ${current.goal}`.trim(),
+          outlineNode: current.id,
+        });
+        const sections: string[] = [];
+        if (selection.summaries.length > 0) {
+          sections.push("### 相关前文摘要\n" + selection.summaries.slice(-12).map(s =>
+            `- 第${s.chapter}章《${s.title}》：${s.events}${s.stateChanges ? `｜变化：${s.stateChanges}` : ""}`).join("\n"));
+        } else if (rawRecent.trim()) {
+          sections.push(rawRecent);
+        }
+        const historicalVolumes = selection.volumeSummaries.filter(item => item.scope === "historical");
+        if (historicalVolumes.length > 0) {
+          sections.push("### 既往卷主线摘要\n" + historicalVolumes.slice(-3).map(v => `- ${v.heading}：${v.content.slice(0, 400)}`).join("\n"));
+        }
+        if (selection.hooks.length > 0) {
+          sections.push("### 待回收伏笔\n" + selection.hooks.slice(0, 12).map(h =>
+            `- [${h.hookId}](${h.status}/${h.type}) 预期回收：${h.expectedPayoff}；说明：${h.notes}`).join("\n"));
+        }
+        if (selection.derived && selection.derived.length > 0) {
+          sections.push("### 书内推演定论与角色沉淀\n" + selection.derived.slice(0, 6).map(d =>
+            `- [${d.logicalKey}] ${d.brief.replace(/\s+/gu, " ").slice(0, 260)}`).join("\n"));
+        }
+        if (sections.length > 0) recent = sections.join("\n\n").slice(0, 8000);
+      } catch {
+        // Fallback to raw recent summaries when memory DB/store is unavailable.
+      }
+      return { skill, state: rawState, recent };
+    },
   });
   const frozen = checkpoints.metadata;
   // 境界天梯：目录按它排每卷的境界区间与突破节点章（没有天梯的题材为空）。
-  const realmLadder = renderRealmLadders(await readBookRealmLadders(bookId), 1500);
 
   // 卷前推演：只为当前卷、且当前卷确实要（重新）生成目录时才跑；已有的复用。
   const currentPrior = priorByVolume.get(current.id);
   const runSimulation = async () => currentPrior?.simulation !== undefined ? currentPrior.simulation : (await checkpoints.stage("simulation", { volume: current }, value => z.string().parse(value), async () => {
-    if (!fullCatalog) return { output: "", usage: { tokens: 0, costUsd: 0 } };
     const hook = getSimulationHooks(bookId)?.preVolumeSimulation;
     if (!hook) throw new Error(`当前卷规划缺少 preVolumeSimulation：${bookId}`);
     try {
@@ -230,10 +303,11 @@ export async function generateVolumeCyclePlan(context: AgentContext, request: Re
   const currentSimulation = () => (simulationMemo ??= runSimulation().then(digestLegacySimulation));
 
   let failedUsage = { tokens: 0, costUsd: 0 } as ReturnType<typeof workflowUsageFromLLMUsage>;
-  const run = async <T>(key: string, label: string, base: string, dependency: unknown, schema: z.ZodType<T, z.ZodTypeDef, unknown>, instruction: string) => {
-    const dependencyKey = chapterDigest([request.input.creationGenerationRevision, key, dependency, base, instruction]);
+  const run = async <T>(key: string, label: string, base: string, dependency: unknown, schema: z.ZodType<T, z.ZodTypeDef, unknown>, instruction: string,
+    recoveredDraft?: Awaited<ReturnType<NonNullable<AgentContext["readGenerationDraft"]>>>) => {
+    const dependencyKey = chapterDigest([generationKey, key, dependency, base, instruction]);
     const result = await checkpoints.stage(key, dependency, value => schema.parse(value), async () => {
-      const draft = await context.readGenerationDraft?.(`volume-plan-${key}`, dependencyKey);
+      const draft = recoveredDraft ?? await context.readGenerationDraft?.(`volume-plan-${key}`, dependencyKey);
       let usage = { tokens: 0, costUsd: 0 } as ReturnType<typeof workflowUsageFromLLMUsage>;
       try {
         const result = await completeStructured({
@@ -246,12 +320,12 @@ export async function generateVolumeCyclePlan(context: AgentContext, request: Re
             await context.onStageText?.({ phase: "start", stage: `volume-plan-${key}`, label, structured: true, dependencyKey });
             const prefix = options.responseFormat ? "" : [...messages].reverse().find(message => message.role === "assistant")?.content;
             if (prefix) await context.onStageText?.({ phase: "delta", stage: `volume-plan-${key}`, text: prefix, structured: true, dependencyKey });
-            const response = await chatCompletion(context.client, context.model, messages, {
+            const response = await withLlmCallScope({ node: "creation.volume_cycle_plan", stage: `volume-plan-${key}` }, () => chatCompletion(context.client, context.model, messages, {
               responseFormat: options.responseFormat, temperature: usage.tokens ? 0.3 : 0.6,
               signal: request.signal, requestId: `${request.requestId ?? bookId}:${key}`, retry: request.retryProviderRequest ?? false,
-              onStreamProgress: context.onStreamProgress,
+              onStreamProgress: creationThinkingProgress(context, randomUUID()),
               onTextDelta: value => context.onStageText?.({ phase: "delta", stage: `volume-plan-${key}`, text: value, structured: true, dependencyKey }),
-            });
+            }));
             usage = mergeWorkflowUsage(usage, workflowUsageFromLLMUsage(response.usage));
             return { content: response.content, finishReason: response.finishReason };
           },
@@ -265,6 +339,60 @@ export async function generateVolumeCyclePlan(context: AgentContext, request: Re
     await context.onStageText?.({ phase: "complete", stage: `volume-plan-${key}`, label: `${label} · 已保存`, text: JSON.stringify(result.output), structured: true, dependencyKey });
     return result.output;
   };
+
+  // Complete the same approved cycle. Each successful batch has its own checkpoint,
+  // so partial provider output can survive a pause or retry without buying it again.
+  if (request.cycleToComplete) {
+    const { plan: saved, missingChapter } = request.cycleToComplete;
+    const [start, end] = span(saved.chapter_range);
+    if (!start || !end || missingChapter < start || missingChapter > end) {
+      throw new Error(`第${missingChapter}章超出当前规划范围「${saved.chapter_range}」。`);
+    }
+    const { catalog, volumePlan, ...cycle } = saved;
+    const chapters = new Map(cycle.chapters.map(ch => [ch.chapter_num, ch]));
+    if (cycle.active_chapter?.summary && !chapters.has(cycle.active_chapter.chapter_num)) {
+      chapters.set(cycle.active_chapter.chapter_num, chapterEntry({ ...cycle.active_chapter, summary: cycle.active_chapter.summary }));
+    }
+    const range = Array.from({ length: end - start + 1 }, (_, index) => start + index);
+    const base = buildVolumePlanBase({ request, volume: current, frozen, simulation: volumePlan?.simulation ?? "" })
+      + (cycle.active_chapter ? `\n已确认的详细章纲：${JSON.stringify(cycle.active_chapter)}` : "");
+    let missing = range.filter(number => !chapters.has(number));
+    while (missing.length) {
+      const requested = new Set(missing);
+      const existing = [...chapters.values()].sort((a, b) => a.chapter_num - b.chapter_num);
+      const batch = await run(`${cycle.cycle.id}:missing:${missing.join("-")}`, `${cycle.cycle.title} · 补齐本循环章纲`,
+        base, { cycle: cycle.cycle, active: cycle.active_chapter, existing, missing }, z.object({ chapters: z.array(directoryChapter) })
+          .refine(value => value.chapters.some(row => requested.has(row.chapter_num)), `请返回待补章号 ${missing.join("、")} 对应的章纲。`),
+        `小循环规划：${JSON.stringify(cycle.cycle)}。已有章纲：${JSON.stringify(existing)}。只生成第 ${missing.join("、")} 章的章纲，承接已有情节。返回 {chapters:[...]}。\n${outlineSpec}`);
+      const added: CyclePlanOutput["chapters"][number][] = [];
+      for (const row of batch.chapters) {
+        if (!requested.delete(row.chapter_num)) continue;
+        const chapter = chapterEntry(row);
+        chapters.set(row.chapter_num, chapter);
+        added.push(chapter);
+      }
+      await request.onChapterPlan?.({ chapters: added });
+      missing = missing.filter(number => !chapters.has(number));
+    }
+    const { pendingChapters: previouslyMissing, pendingEffects, ...original } = cycle;
+    const otherPending = cycle.unassignedChapters?.length || cycle.pendingEntities?.length ||
+      cycle.agentSync?.ok === false || cycle.graphSync?.ok === false;
+    const completed = { ...original, chapters: [...chapters.values()].sort((a, b) => a.chapter_num - b.chapter_num),
+      ...(pendingEffects && (otherPending || !previouslyMissing?.length) ? { pendingEffects: true } : {}) };
+    function updateVolume(volume: VolumePlan): VolumePlan {
+      if (!volume.cycles.some(candidate => candidate.cycle.id === cycle.cycle.id)) return volume;
+      const { pendingChapters: pending, ...fields } = volume;
+      const remaining = pending?.filter(number => !chapters.has(number));
+      return { ...fields, cycles: volume.cycles.map(candidate => candidate.cycle.id === cycle.cycle.id ? completed : candidate),
+        ...(remaining?.length ? { pendingChapters: remaining } : {}) };
+    }
+    const updatedVolume = volumePlan ? updateVolume(volumePlan) : undefined;
+    return { output: { ...completed, ...(updatedVolume ? { volumePlan: updatedVolume } : {}),
+      ...(updatedVolume?.pendingChapters?.length ? { pendingEffects: true } : {}),
+      ...(catalog ? { catalog: catalog.map(updateVolume) } : {}) }, usage: checkpoints.totalUsage() };
+  }
+
+  const realmLadder = renderRealmLadders(await readBookRealmLadders(bookId), 1500);
 
   /** 前面各卷压成轮次级概要（标题 + 目标 + 末章钩子），给后面的卷承接，不把几百章全文塞进去。 */
   const condensed = (plans: readonly VolumePlan[]) => plans.flatMap(plan => plan.cycles.map(cycle => {
@@ -281,22 +409,8 @@ export async function generateVolumeCyclePlan(context: AgentContext, request: Re
       ...sourceReferenceBase(request.input),
       stage: "volume", query: `${String(volume.title)}：${String(volume.goal)}`, chapterStart: start, chapterEnd: end, signal: request.signal,
     }, (message) => context.onExecutionProgress?.({ stage: "source", status: "error", message }));
-    const simulation = isCurrent ? await currentSimulation() : "";
+    const simulation = isCurrent && simulate ? await currentSimulation() : "";
     const base = [buildVolumePlanBase({ request, volume, frozen: { ...frozen, source }, simulation }), realmLadder].filter(Boolean).join("\n");
-    const directorySchema = () => z.object({
-        chapters: z.array(z.object({
-          chapter_num: z.coerce.number().int(), title: text, summary: text,
-          core_event: z.string().trim().default(""), ending_hook: z.string().trim().default(""),
-          breakthrough: z.string().trim().default(""),
-          // 章纲要素由「章节章纲 Skill」定义：skill 列出的其余要素（目标情绪/主角
-          // 选择/新信息等）原样保留进 active_chapter 供正文消费，不在代码里穷举。
-        }).passthrough()),
-        agents: z.array(z.object({ name: text, roleInCycle: z.string().optional(), isNew: z.boolean().optional() }).passthrough()).default([]),
-        roles: z.array(z.unknown()).optional(),
-        entities: z.array(z.object({ name: text, type: z.string().optional(), description: z.string().optional() })).optional(),
-        relations: z.array(BookTemplateRelationSchema).optional(),
-      }).refine(value => new Set(value.chapters.map(ch => ch.chapter_num)).size === value.chapters.length,
-        "目录章号不能重复；错轮或缺失章节由程序保留待补，不自动生成内容。");
     const structureSchema = z.object({ smallCycles: z.array(z.object({ title: text, goal: text, chapterCount: z.coerce.number().int().positive() })).min(1) });
     // 旧版卷计划（v1）没存 structure，但已含整卷所有轮次：从中还原，避免重定结构把已写批次的章号边界挪动。
     const priorStructure = prior?.structure ?? (prior && chapterCount(prior) === end - start + 1
@@ -305,12 +419,22 @@ export async function generateVolumeCyclePlan(context: AgentContext, request: Re
     const recoveredStructure = priorStructure ? undefined : await checkpoints.readCompleted(`${volume.id}:structure`, { volume, frozen }, value => structureSchema.parse(value));
     let structure = priorStructure ? { smallCycles: [...priorStructure] } : recoveredStructure?.output;
     let initialDirectory: z.infer<ReturnType<typeof directorySchema>> | undefined;
-    if (!structure && !fullCatalog) {
+    if (!structure && isCurrent) {
       const combinedSchema = z.intersection(structureSchema, directorySchema());
-      const initial = await run(`${volume.id}:initial`, `${volume.title} · 当前循环目录`, base, { volume, frozen }, combinedSchema,
-        `承接本卷${start}–${end}章的总纲概念，给出本卷小循环结构smallCycles:[{title,goal,chapterCount}]，章数合计${end - start + 1}。同一次响应仅展开第${request.activeChapterNum}章所属小循环的chapters，从该循环起点连续编排，不生成其他循环或全书目录；chapters 各项按下方章纲要素标准逐项写。已有档案复用，新增档案roles、entities:[{name,type,description}]和relations:[{from,to,type,evidence,chapters}]随本次JSON返回；没有关系显式给[]。\n${renderAgentCardContract(request.input.language === "en" ? "en" : "zh")}\n\n## 章纲要素标准\n${outlineSpec}`);
-      structure = { smallCycles: initial.smallCycles };
-      initialDirectory = initial;
+      const key = `${volume.id}:initial`;
+      const dependency = { volume, frozen };
+      const instruction = `承接本卷${start}–${end}章的总纲概念，给出本卷小循环结构smallCycles:[{title,goal,chapterCount}]，章数合计${end - start + 1}。同一次响应仅展开第${request.activeChapterNum}章所属小循环的chapters，从该循环起点连续编排，不生成其他循环或全书目录；chapters 各项按下方章纲要素标准逐项写。已有档案复用，新增档案roles、entities:[{name,type,description}]和relations:[{from,to,type,evidence,chapters}]随本次JSON返回；没有关系显式给[]。\n${renderAgentCardContract(request.input.language === "en" ? "en" : "zh")}\n\n## 章纲要素标准\n${outlineSpec}`;
+      let initial = (await checkpoints.readCompleted(key, dependency, value => combinedSchema.parse(value)))?.output;
+      if (!initial) {
+        const draft = await context.readGenerationDraft?.(`volume-plan-${key}`, chapterDigest([generationKey, key, dependency, base, instruction]));
+        if (draft?.structured && draft.text?.trim()) {
+          initial = await run(key, `${volume.title} · 当前循环目录`, base, dependency, combinedSchema, instruction, draft);
+        }
+      }
+      if (initial) {
+        structure = { smallCycles: initial.smallCycles };
+        initialDirectory = initial;
+      }
     }
     if (!structure) structure = await run(`${volume.id}:structure`, `${volume.title} · 小循环规划`, base, { volume, frozen }, structureSchema,
         `承接总纲已有的小循环概念及基础设定，拆分本卷${start}–${end}章。只返回{smallCycles:[{title:轮名,goal:本轮事件概要,chapterCount:本轮章数}]}。一轮预期15章左右，仅作参考；实际章数可多可少，没有小循环章数上限，卷尾余量可缩短，目标合计${end - start + 1}章。这里只确定轮次与章节数量，目录摘要下一批再逐轮生成。${realmLadder ? "有境界天梯时，在每轮 goal 里写清主角本轮从哪一级到哪一级（可以不升级，但不能倒退或跳级）。" : ""}`
@@ -319,6 +443,10 @@ export async function generateVolumeCyclePlan(context: AgentContext, request: Re
     const smallCycles = structure.smallCycles.map(cycle => ({ ...cycle }));
     let next = start;
     for (let i = 0; next <= end; i++) {
+      if (!fullCatalog && next > request.activeChapterNum) {
+        cycles.push(...(prior?.cycles.filter(cycle => span(cycle.chapter_range)[0]! >= next) ?? []));
+        break;
+      }
       if (i === smallCycles.length) {
         // Continue past a short saved structure only when the requested catalog needs its tail.
         const remaining = await run(`${volume.id}:structure:${next}`, `${volume.title} · 补充循环`, base,
@@ -336,7 +464,7 @@ export async function generateVolumeCyclePlan(context: AgentContext, request: Re
       const redo = isCurrent && (feedback || rework) && request.activeChapterNum >= cycleStart && request.activeChapterNum <= cycleEnd;
       const kept = prior?.cycles.find(cycle => cycle.chapter_range === range);
       if (kept && !redo) { cycles.push(kept); await request.onChapterPlan?.(kept); continue; }
-      if (!fullCatalog && (request.activeChapterNum < cycleStart || request.activeChapterNum > cycleEnd)) continue;
+      if (!fullCatalog && request.activeChapterNum > cycleEnd) continue;
 
       // 章尾钩子是提示词里的要求、不是硬门槛：个别章没给也不拦整批（正文步骤细化章纲时还会补钩子）。
       const earlier = cycles.map(cycle => ({ 轮次: cycle.cycle.title, 章节: cycle.chapters.map(ch => `${ch.chapter_num}《${ch.title}》${ch.summary}`) }));
@@ -357,8 +485,9 @@ export async function generateVolumeCyclePlan(context: AgentContext, request: Re
         directory.agents.push(...batch.agents.filter(a => !directory.agents.some(kept => kept.name === a.name)));
         await request.onChapterPlan?.(batch);
       };
-      const first = initialDirectory ?? await run(id, `${volume.title} · ${c.title}目录摘要`, base, dependency, directorySchema(), instruction);
-      initialDirectory = undefined;
+      const isInitialCycle = request.activeChapterNum >= cycleStart && request.activeChapterNum <= cycleEnd;
+      const first = (isInitialCycle ? initialDirectory : undefined)
+        ?? await run(id, `${volume.title} · ${c.title}目录摘要`, base, dependency, directorySchema(), instruction);
       // The agreed structure owns the range. A short or wrong-cycle response
       // cannot move its boundary; keep paid out-of-range entries visibly aside.
       const unassignedChapters = first.chapters.filter(chapter => chapter.chapter_num < cycleStart || chapter.chapter_num > cycleEnd);
@@ -368,10 +497,7 @@ export async function generateVolumeCyclePlan(context: AgentContext, request: Re
       const knownRoles = readFoundationRoles(request.character.roles);
       const roles = [...knownRoles, ...readFoundationRoles(first.roles).filter(role => !knownRoles.some(card => card.name === role.name))];
       const pendingEntities = (first.entities ?? first.agents).filter(entity => !roles.some(role => role.name === entity.name));
-      const chapters = directory.chapters.map((ch, j) => ({
-        ...ch, id: `chapter-${ch.chapter_num}`, role_in_cycle: "", target_emotion: "", purpose: "", state_delta: "",
-        next_chapter_bridge: directory.chapters[j + 1]?.title ? `下一章《${directory.chapters[j + 1]!.title}》` : "",
-      }));
+      const chapters = directory.chapters.map((ch, j) => chapterEntry(ch, directory.chapters[j + 1]?.title));
       const activeNumber = request.activeChapterNum >= cycleStart && request.activeChapterNum <= cycleEnd ? request.activeChapterNum : cycleStart;
       const activeChapter = chapters.find(chapter => chapter.chapter_num === activeNumber);
       cycles.push({
@@ -384,26 +510,28 @@ export async function generateVolumeCyclePlan(context: AgentContext, request: Re
         ...(pendingChapters.length || unassignedChapters.length ? { pendingEffects: true } : {}),
         ...(activeChapter ? { active_chapter: { chapter_num: activeNumber, title: activeChapter.title, summary: activeChapter.summary, pov: "", opening_hook: "", five_part_arc: "", scenes: [], protagonist_reaction: "", bystander_feedback: "", reversal: "", payoff: "", gain_review: "", foreshadow: [], ending_hook: activeChapter.ending_hook } as CyclePlanOutput["active_chapter"] } : {}),
       });
-      if (!fullCatalog) break;
     }
     const plannedThrough = start + smallCycles.reduce((count, cycle) => count + cycle.chapterCount, 0) - 1;
     const pendingChapters = [...new Set([
       ...cycles.flatMap(cycle => cycle.pendingChapters ?? []),
-      ...Array.from({ length: Math.max(0, end - plannedThrough) }, (_, index) => plannedThrough + index + 1),
+      ...(fullCatalog ? Array.from({ length: Math.max(0, end - plannedThrough) }, (_, index) => plannedThrough + index + 1) : []),
     ])].sort((a, b) => a - b);
     return {
-      sourceKey: volumeSourceKey(request, volume.id), volumeId: volume.id, cycles, structure: smallCycles,
+      sourceKey: sourceKeys.get(volume.id)!, volumeId: volume.id, cycles, structure: smallCycles,
       ...(pendingChapters.length ? { pendingChapters } : {}),
       ...(generation ? { generationRevision: generation } : {}),
-      ...(isCurrent ? { simulation } : prior?.simulation !== undefined ? { simulation: prior.simulation } : {}),
+      ...(isCurrent && simulate ? { simulation } : prior?.simulation !== undefined ? { simulation: prior.simulation } : {}),
     };
   };
 
-  // 引导模式只展开当前循环；仿真模式展开所有卷。切换模式仍保留已有目录。
+  // 两种范围共用分批与检查点，当前循环模式也保留已确认的其他卷目录。
   const catalog: VolumePlan[] = [];
   for (const volume of volumes) {
     const prior = priorByVolume.get(volume.id);
-    if (!fullCatalog && volume.id !== current.id) { if (prior) catalog.push(prior); continue; }
+    if (!fullCatalog && volume.id !== current.id) {
+      if (prior) catalog.push(prior);
+      continue;
+    }
     const keep = complete(volume) && !(volume.id === current.id && (feedback || rework));
     catalog.push(keep ? prior! : await planVolume(volume, prior, catalog));
   }

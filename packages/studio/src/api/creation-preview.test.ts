@@ -14,8 +14,11 @@ it('batches deltas and persists the latest text with book and attempt identity',
  for(const text of ['开','始','写']) preview.onStageText({phase:'delta',stage:'outline-1',text});
  expect(broadcast).toHaveBeenCalledTimes(1);
  await preview.flush();
- expect(broadcast).toHaveBeenLastCalledWith('creation-loop:text',expect.objectContaining({bookId:'book',requestId:'request-2',stepId:'outline',text:'开始写',updatedAt:expect.any(Number)}));
+ expect(broadcast).toHaveBeenLastCalledWith('creation-loop:text',expect.objectContaining({bookId:'book',requestId:'request-2',stepId:'outline',text:'开始写',textOffset:0,updatedAt:expect.any(Number)}));
  expect(JSON.parse(putFile.mock.calls.at(-1)![2])).toMatchObject({text:'开始写',stage:'outline-1'});
+ await preview.onStageText({phase:'delta',stage:'outline-1',text:'作。'});
+ await preview.flush();
+ expect(broadcast).toHaveBeenLastCalledWith('creation-loop:text',expect.objectContaining({text:'作。',textOffset:3}));
  preview.onStageText({phase:'start',stage:'outline-2',label:'卷二'});
  preview.onStageText({phase:'delta',stage:'outline-2',text:'下一卷'});
  await preview.flush();
@@ -116,6 +119,21 @@ it('reads every saved step and original call after a retry and a fresh preview h
  expect((await readCreationPreview('book','outline'))?.text).toBe('大纲生成中的正式文本');
  expect((await readCreationPreview('book'))?.stepId).toBe('outline');
  await Promise.all([retry.flush(),next.flush()]);
+});
+
+it('continues pre-index chapter prose only from a prior attempt of the same generation', async () => {
+ const first = createCreationPreview('book', 'chapter_write-4', 'wf:chapter_write-4:2', vi.fn());
+ const event = {stage:'chapter_write', callId:'old', dependencyKey:'old-prompt-digest'};
+ await first.onStageText({...event, phase:'start'});
+ await first.onStageText({...event, phase:'delta', text:'已经写好的半章'});
+ const retry = createCreationPreview('book', 'chapter_write-4', 'wf:chapter_write-4:3', vi.fn());
+ const prior = ['wf:chapter_write-4:2'];
+ expect((await retry.readDraft(event.stage, 'book-skill:new', prior))?.text).toBe('已经写好的半章');
+ expect(await retry.readDraft(event.stage, 'book-skill:new', [])).toBeNull();
+ expect(await retry.readDraft(event.stage, 'book-skill:new', ['wf:chapter_write-4:1'])).toBeNull();
+ await first.onStageText({...event, phase:'complete',text:'整章'});
+ expect(await retry.readDraft(event.stage, 'book-skill:new', prior)).toBeNull();
+ await Promise.all([first.flush(),retry.flush()]);
 });
 
 it('reports a failed durable write and retries its latest received text on flush',async()=>{

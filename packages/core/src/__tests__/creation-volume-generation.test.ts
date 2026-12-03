@@ -13,9 +13,10 @@ const directory = (start: number) => ({ chapters: Array.from({ length: 10 }, (_,
 const response = (output: unknown) => ({ content: JSON.stringify(output), usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 } });
 function setup() {
   const request = {
+    catalogMode: "full" as const,
     input: { bookId: "book", language: "zh", targetChapters: 40, chapterWordCount: 2000, strategy: "simulate" },
     signal: new AbortController().signal, requestId: "cycle-request", worldview: {}, titleSynopsis: {}, character: {}, tianyanContext: "", activeChapterNum: 21,
-    // 已确认的大纲没有新版本标记，也只走当前卷规划。
+    // 已确认的大纲没有新版本标记，显式选择整书目录。
     outline: { volumeMap: "不应重复传入的两万字总纲", bigCycles: [
       { id: "B1", title: "起步", chapterRange: "1-20", goal: "起步" },
       { id: "B2", title: "古城", chapterRange: "21—40", goal: "入城", volume: { name: "古城" } },
@@ -204,7 +205,13 @@ describe("current volume structured generation", () => {
     const { agent, request } = setup();
     const first = await agent.generateCyclePlan(request);
     vi.mocked(chatCompletion).mockClear();
-    const second = await agent.generateCyclePlan({ ...request, activeChapterNum: 31, previousPlans: [first.output] });
+    async function* previousPlans() {
+      yield first.output;
+      throw new Error("A complete, matching catalog already covered every volume.");
+    }
+    const publish = vi.fn(async () => undefined);
+    const second = await agent.generateCyclePlan({ ...request, activeChapterNum: 31, previousPlans: previousPlans(), onChapterPlan: publish });
+    expect(publish).toHaveBeenCalledOnce();
     expect(chatCompletion).not.toHaveBeenCalled();
     expect(second.output.chapters[0]?.chapter_num).toBe(31);
   });

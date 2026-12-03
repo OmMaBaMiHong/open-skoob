@@ -11,6 +11,7 @@
  * 模型返回的有效内容完整接收。失败批次只记日志，原始发言仍由仿真轨迹保存。
  */
 import { withLlmCallScope } from "../llm/call-log.js";
+import { withMechanicalThinkingPolicy } from "../llm/thinking-policy.js";
 
 export interface SimulationUtterance {
   readonly round?: number | string | null;
@@ -222,7 +223,8 @@ export async function digestSimulation(
   const batches = packUtterances(valid, batchChars);
   let failedBatches = 0;
 
-  const mapped = await withLlmCallScope({ node: `sim.digest.${options.stage}` }, () => mapWithConcurrency(batches, concurrency, async (batch, index) => {
+  const digestNode = `sim.digest.${options.stage}`;
+  const mapped = await withLlmCallScope({ node: digestNode }, () => withMechanicalThinkingPolicy(digestNode, () => mapWithConcurrency(batches, concurrency, async (batch, index) => {
     options.signal?.throwIfAborted();
     try {
       const messages = [
@@ -245,7 +247,7 @@ export async function digestSimulation(
       failedBatches += 1;
       return null;
     }
-  }));
+  })));
 
   let layer: DigestItems[] = mapped.filter((m): m is DigestItems => m !== null);
   let reduceLevels = 0;
@@ -264,7 +266,7 @@ export async function digestSimulation(
     if (group.length > 0) groups.push(group);
     // 单组无法再合并（每份都超过批大小）时，按两两合并保证收敛。
     const effective = groups.length === layer.length ? layer.reduce<DigestItems[][]>((acc, part, i) => { if (i % 2 === 0) acc.push([part]); else acc[acc.length - 1]!.push(part); return acc; }, []) : groups;
-    layer = await withLlmCallScope({ node: `sim.digest.${options.stage}` }, () => mapWithConcurrency(effective, 1, async (parts) => {
+    layer = await withLlmCallScope({ node: digestNode }, () => withMechanicalThinkingPolicy(digestNode, () => mapWithConcurrency(effective, 1, async (parts) => {
       if (parts.length === 1) return parts[0]!;
       options.signal?.throwIfAborted();
       // 按类别分别合并：整份一次合并的输出（约百条）实测超出模型输出上限、JSON 被截断
@@ -303,7 +305,7 @@ export async function digestSimulation(
         }
       });
       return { ...EMPTY, ...Object.fromEntries(merged) } as DigestItems;
-    }));
+    })));
   }
 
   const final = layer[0] ?? EMPTY;

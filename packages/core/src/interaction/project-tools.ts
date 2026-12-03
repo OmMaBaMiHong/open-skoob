@@ -81,19 +81,7 @@ async function withBookMutationLock<T>(
   }
 }
 
-export function buildChapterFileLookup(files: ReadonlyArray<string>): ReadonlyMap<number, string> {
-  const lookup = new Map<number, string>();
-  for (const file of files) {
-    if (!file.endsWith(".md") || !/^\d{4}/.test(file)) {
-      continue;
-    }
-    const chapterNumber = parseInt(file.slice(0, 4), 10);
-    if (!lookup.has(chapterNumber)) {
-      lookup.set(chapterNumber, file);
-    }
-  }
-  return lookup;
-}
+export { buildChapterFileLookup } from "./export-artifact.js";
 
 async function exportBookToPath(state: StateLike, bookId: string, options: {
   readonly format?: "txt" | "md" | "epub";
@@ -129,6 +117,7 @@ export function createInteractionToolsFromDeps(
           details: {
             outputPath: result.outputPath,
             chaptersExported: result.chaptersExported,
+            missingChapters: result.missingChapters,
             totalWords: result.totalWords,
             format: result.format,
           },

@@ -477,7 +477,7 @@ export class AgentMemorySessionStore {
   }
 
   async readCheckpoint(ownerId: string, reference: string): Promise<AgentMemorySessionCheckpoint> {
-    if (!reference.startsWith("omp-pg:")) throw notFound();
+    if (!reference.startsWith("session-pg:") && !reference.startsWith("omp-pg:")) throw notFound();
     const result = await this.pool.query<CheckpointRow>(`SELECT c.*,b.lease_epoch FROM agent_memory_session_checkpoints c
       JOIN agent_memory_session_bindings b ON b.id=c.binding_id WHERE c.owner_id=$1 AND c.reference=$2`, [ownerId, reference]);
     if (!result.rows[0]) throw notFound();

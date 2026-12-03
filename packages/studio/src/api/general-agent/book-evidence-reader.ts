@@ -1,11 +1,10 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { MemoryDB } from "@skoob/core";
-import { GeneralAgentError, readBook, canWriteBook, listChapters, listBookFiles, readBookFile, type BookRow, type ChapterRow } from "@skoob/core/db";
+import { GeneralAgentError, readBook, canWriteBook, listChapters, listBookFiles, readBookFile, memoryAllFactsAt, memorySummaries, type BookRow, type ChapterRow } from "@skoob/core/db";
 
 export const BookReviewRequest = z.object({ bookId: z.string().min(1).max(256), chapter: z.number().int().positive(),
   contextFromChapter: z.number().int().positive().optional(), focus: z.string().max(2000).optional() }).strict();
-export type OmpReviewInput = z.infer<typeof BookReviewRequest>;
+export type BookReviewInput = z.infer<typeof BookReviewRequest>;
 const digest = (text: string) => createHash("sha256").update(text).digest("hex");
 const Empty = z.object({}).strict();
 const Chapter = z.object({ chapter: z.number().int().positive(), offset: z.number().int().nonnegative().default(0) }).strict();
@@ -19,15 +18,14 @@ export interface BookEvidencePort {
   read(id: string, path: string): Promise<string | null>;
   memory(id: string, through: number, query: string): Promise<unknown>;
 }
-export const ompBookPort: BookEvidencePort = { book: readBook, chapters: listChapters, files: listBookFiles, read: readBookFile,
-  /** 记忆证据走统一记忆中枢（@skoob/memory 组装根），禁止直查 memory_fact/memory_summary 表。 */
+export const defaultBookEvidencePort: BookEvidencePort = { book: readBook, chapters: listChapters, files: listBookFiles, read: readBookFile,
+  /** 记忆证据走统一记忆中枢（@skoob/memory PG 叙事存储），按规范 domain='book' 查询，避免相对路径报错。 */
   async memory(id, through, query) {
-    const db = new MemoryDB(`books/${id}`);
     const needle = query.toLowerCase();
     const hit = (...parts: ReadonlyArray<string>) => parts.join(" ").toLowerCase().includes(needle);
     const [allFacts, summaries] = await Promise.all([
-      db.getAllFactsAt(through),
-      db.getSummaries(1, through),
+      memoryAllFactsAt("book", id, through),
+      memorySummaries("book", id, 1, through),
     ]);
     const facts = allFacts
       .filter(fact => fact.sourceChapter <= through && hit(fact.subject, fact.predicate, fact.object))
@@ -57,10 +55,10 @@ async function writableBy(book: { readonly id: string; readonly ownerUserId: str
 export class BookEvidenceReader {
   private snapshots = new Map<string, Promise<string>>();
   private memorySnapshots = new Map<string, Promise<unknown>>();
-  private constructor(readonly ownerId: string, readonly request: OmpReviewInput, readonly book: BookRow,
+  private constructor(readonly ownerId: string, readonly request: BookReviewInput, readonly book: BookRow,
     readonly chapters: ReadonlyArray<ChapterRow>, readonly storyFiles: string[], readonly port: BookEvidencePort) {}
 
-  static async create(ownerId: string, raw: unknown, port: BookEvidencePort = ompBookPort) {
+  static async create(ownerId: string, raw: unknown, port: BookEvidencePort = defaultBookEvidencePort) {
     const request = BookReviewRequest.parse(raw);
     const book = await port.book(request.bookId);
     if (!book || !await writableBy(book, ownerId)) throw new GeneralAgentError("NOT_FOUND", "书籍不存在或不属于当前用户", 404);
@@ -73,7 +71,7 @@ export class BookEvidenceReader {
     return new BookEvidenceReader(ownerId, { ...request, contextFromChapter: from }, book, chapters, files, port);
   }
   /** Author chat can inspect its own saved book; the pinned chapter list still bounds every read. */
-  static async forConversation(ownerId: string, bookId: string, port: BookEvidencePort = ompBookPort) {
+  static async forConversation(ownerId: string, bookId: string, port: BookEvidencePort = defaultBookEvidencePort) {
     const book = await port.book(bookId);
     if (!book || !await writableBy(book, ownerId)) throw new GeneralAgentError("NOT_FOUND", "书籍不存在或不属于当前用户", 404);
     const chapters = await port.chapters(bookId);

@@ -14,6 +14,7 @@ export const WORKFLOW_EVENT_TYPES = new Set<WorkflowEventType>([
   "workflow.succeeded",
   "workflow.cancelled",
   "workflow.steps-inserted",
+  "workflow.chapter-plans-linked",
   "step.started",
   "step.usage-recorded",
   "step.output-written",

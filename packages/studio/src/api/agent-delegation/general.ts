@@ -231,7 +231,7 @@ export function createGeneralDelegationCapability(options: GeneralDelegationOpti
         const host = createReadHost(capabilities, lease.ownerId, refs, allowedToolNames, assertActive);
         const originLink = { sessionId: origin.run.sessionId, runId: origin.run.id, stepKey: origin.task.stepKey, callId: origin.task.callId };
         const port = service.bind({ ownerId: lease.ownerId, ...selected, model, tools: host.tools, context: hostContext,
-          outputSchema: reportOutputSchema, continuationParent, assertActive, invoke: host.invoke,
+          outputSchema: reportOutputSchema, continuationParent, assertActive, invoke: host.invoke, replaySafeReads: host.replaySafeReads,
           validateResult: value => { if (typeof value !== "string" || !value.trim()) throw new Error("SUBTASK_REPORT_EMPTY"); },
           beforeStart: async continued => {
             signal?.throwIfAborted();
@@ -298,7 +298,7 @@ export function createGeneralDelegationCapability(options: GeneralDelegationOpti
         promptVersion: "general-research-v2", toolContractVersion: "general-read-v1",
       });
       const port = service.bind({ ownerId: lease.ownerId, ...selected, model, tools: host.tools, context: hostContext,
-        outputSchema: reportOutputSchema, assertActive, invoke: host.invoke,
+        outputSchema: reportOutputSchema, assertActive, invoke: host.invoke, replaySafeReads: host.replaySafeReads,
         validateResult: value => {
           if (typeof value !== "string" || !value.trim()) throw new Error("SUBTASK_REPORT_EMPTY");
         },

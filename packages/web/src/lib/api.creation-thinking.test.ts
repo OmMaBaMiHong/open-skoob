@@ -4,7 +4,7 @@ import { writeThinkingChoice } from "./model-choice";
 
 afterEach(() => { writeThinkingChoice(null); vi.unstubAllGlobals(); });
 
-it.each([true, false])("carries visible thinking=%s through creation confirmation, review and recovery requests", async thinking => {
+it.each([true, false])("keeps creation thinking=%s on explicit controls and defers regeneration and resume to the saved book setting", async thinking => {
   writeThinkingChoice(thinking);
   const request = vi.fn(async (url: string) => ({ ok: true, json: async () => url.endsWith("/agent/jobs")
     ? { jobId: "job" } : url.endsWith("/agent/jobs/job") ? { status: "completed", httpStatus: 200, response: {} } : {} }));
@@ -16,7 +16,7 @@ it.each([true, false])("carries visible thinking=%s through creation confirmatio
   await callAgent({ sessionId: "session", instruction: "continue" });
   const bodies = request.mock.calls.filter(call => (call as unknown as [string, RequestInit])[1]?.method === "POST")
     .map(call => JSON.parse((call as unknown as [string, RequestInit])[1].body as string));
-  expect(bodies.map(body => body.thinking)).toEqual(Array(5).fill(thinking));
+  expect(bodies.map(body => body.thinking)).toEqual([thinking, thinking, undefined, undefined, thinking]);
 });
 
 it("retains an explicit false even when the window has thinking enabled", async () => {

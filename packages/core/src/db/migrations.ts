@@ -148,6 +148,10 @@ export async function applyMigrations(pool: Pool, options: ApplyOptions = {}): P
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
+      if (file.name === "218_retire_pi_execution_log.sql") {
+        const { convertLegacyPi } = await import("./migrations/218/convert-legacy.mjs");
+        await convertLegacyPi(client);
+      }
       await client.query(file.sql);
       await client.query(
         `INSERT INTO schema_migration (name, sha256) VALUES ($1,$2)

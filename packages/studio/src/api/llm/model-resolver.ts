@@ -406,6 +406,40 @@ const NON_TEXT_MODEL_ID_PARTS = [
   "moderation",
 ] as const;
 
+const IMAGE_SERVICE_RE = /(?:生图|绘画|画图|制图|image|flux|midjourney|ideogram|jimeng|seedream|dall[-_]?e)/iu;
+const IMAGE_MODEL_RE = /(?:^|[-_/.:])(?:agnes-image|gpt-image|dall[-_]?e|flux|sdxl|stable-diffusion|seedream|kolors|imagen|ideogram|recraft|wanx|cogview|midjourney|mj|jimeng|kling-image|qwen-image|gemini-[^/\s]*image)(?:$|[-_/.:\d])|(?:^image-|[-_]image(?:$|[-_\d]))/iu;
+const VIDEO_MODEL_RE = /(?:^|[-_/.:])(?:agnes-video|sora|veo|kling|runway|pika|minimax-h3|hailuo|vidu|wan2|luma|seedance|grok-imagine-video)(?:$|[-_/.:\d])|(?:^video-|[-_]video(?:$|[-_\d]))/iu;
+
+export function isImageGenerationModelId(modelId: string, serviceLabel = "", serviceKey = ""): boolean {
+  const normalized = modelId.trim();
+  if (!normalized || VIDEO_MODEL_RE.test(normalized)) return false;
+  if (/(?:embedding|embed|rerank|tts|speech|audio|moderation)/iu.test(normalized)) return false;
+  return IMAGE_MODEL_RE.test(normalized) || IMAGE_SERVICE_RE.test(`${serviceLabel} ${serviceKey}`);
+}
+
+export const modelListCache = new Map<string, { models: Array<{ id: string; name: string; maxOutput?: number; contextWindow?: number }>; at: number }>();
+export const rawServiceModelCache = new Map<string, { models: Array<{ id: string; name: string }>; at: number; stale?: boolean }>();
+export const modelListByService = new Map<string, { models: Array<{ id: string }>; at: number }>();
+
+export function clearUserModelListCache(userId?: string | null, service?: string): void {
+  if (!userId) {
+    modelListCache.clear();
+    rawServiceModelCache.clear();
+    modelListByService.clear();
+    return;
+  }
+  const normalizedService = service?.startsWith("cover:") ? service.slice("cover:".length) : service;
+  const matchesServiceKey = (key: string): boolean => {
+    if (!normalizedService) return key.startsWith(`[${JSON.stringify(userId)},`);
+    const exact = JSON.stringify([userId, normalizedService]);
+    const coverExact = JSON.stringify([userId, `cover:${normalizedService}`]);
+    return key === exact || key === coverExact || key.startsWith(`${exact}::`) || key.startsWith(`${coverExact}::`);
+  };
+  for (const key of [...modelListCache.keys()]) if (matchesServiceKey(key)) modelListCache.delete(key);
+  for (const key of [...rawServiceModelCache.keys()]) if (matchesServiceKey(key)) rawServiceModelCache.delete(key);
+  for (const key of [...modelListByService.keys()]) if (matchesServiceKey(key)) modelListByService.delete(key);
+}
+
 export interface ServiceConfigEntry {
   service: string;
   name?: string;

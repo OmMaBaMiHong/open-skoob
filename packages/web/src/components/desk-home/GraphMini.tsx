@@ -1,3 +1,5 @@
+import { cssToken } from "../../lib/css-token";
+import { Button } from "../ui/Button";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { Maximize2, Waypoints } from "lucide-react";
@@ -5,7 +7,7 @@ import { fetchGraphData, type GraphData } from "../../lib/api";
 import { uiShellHref } from "../../lib/ui-shell";
 import { reducedMotion } from "./effects";
 
-const KIND_COLOR: Record<string, string> = { Book: "#23201D", Character: "#EE5A1E", Faction: "#B45309", Organization: "#B45309", Location: "#0EA5E9", Item: "#D97706", Artifact: "#D97706", Concept: "#DB2777", Rule: "#DB2777", Event: "#7C3AED" };
+const KIND_TOKEN: Record<string, string> = { Book: "--desk-graph-book", Character: "--desk-graph-character", Faction: "--desk-graph-faction", Organization: "--desk-graph-faction", Location: "--desk-graph-location", Item: "--desk-graph-item", Artifact: "--desk-graph-item", Concept: "--desk-graph-concept", Rule: "--desk-graph-concept", Event: "--desk-graph-event" };
 const MAX_NODES = 18;
 
 /** 知识图谱浓缩版：取本书权重最高的一批实体做力导向小图，节点轻漂、连线有光点流过；悬停高亮邻居，可拖动。 */
@@ -27,6 +29,9 @@ export function GraphMini({ graphId, title }: { graphId: string | null; title: s
   useEffect(() => {
     const cv = canvas.current, ctx = cv?.getContext("2d");
     if (!cv || !ctx || !graph?.nodes.length) return;
+    const kindColors = Object.fromEntries(Object.entries(KIND_TOKEN).map(([kind, token]) => [kind, cssToken(token)]));
+    const fallbackColor = cssToken("--desk-graph-unknown");
+    const outlineColor = cssToken("--desk-graph-outline");
     const kind = (n: GraphData["nodes"][number]) => n.type ?? n.kind;
     // 以本书节点为中心（书 → 实体是图谱里最完整的一层关系），再补上实体之间的关系边；同名书节点只留一个
     const books = graph.nodes.filter(n => kind(n) === "Book");
@@ -74,13 +79,13 @@ export function GraphMini({ graphId, title }: { graphId: string | null; title: s
         const on = hov >= 0 && (i === hov || j === hov);
         ctx.strokeStyle = on ? "rgba(238,90,30,.75)" : hov >= 0 ? "rgba(35,32,29,.06)" : "rgba(35,32,29,.14)"; ctx.lineWidth = on ? 1.6 : 1;
         ctx.beginPath(); ctx.moveTo(pts[i].x, pts[i].y); ctx.lineTo(pts[j].x, pts[j].y); ctx.stroke();
-        if (!still && (on || hov < 0)) { const q = ((t * 40 + i * 7) % 100) / 100; ctx.fillStyle = on ? "#EE5A1E" : "rgba(124,58,237,.35)"; ctx.beginPath(); ctx.arc(pts[i].x + (pts[j].x - pts[i].x) * q, pts[i].y + (pts[j].y - pts[i].y) * q, on ? 2 : 1.2, 0, 7); ctx.fill(); }
+        if (!still && (on || hov < 0)) { const q = ((t * 40 + i * 7) % 100) / 100; ctx.fillStyle = on ? kindColors.Character : "rgba(124,58,237,.35)"; ctx.beginPath(); ctx.arc(pts[i].x + (pts[j].x - pts[i].x) * q, pts[i].y + (pts[j].y - pts[i].y) * q, on ? 2 : 1.2, 0, 7); ctx.fill(); }
       }
       pts.forEach((p, k) => {
         ctx.globalAlpha = hov >= 0 && k !== hov && !near.has(k) ? .25 : 1;
-        ctx.fillStyle = KIND_COLOR[p.kind] ?? "#64748B"; ctx.beginPath(); ctx.arc(p.x, p.y, p.r + (k === hov ? 2 : 0), 0, 7); ctx.fill();
-        ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; ctx.stroke();
-        if (k < 4 || k === hov || near.has(k)) { ctx.fillStyle = "#23201D"; ctx.font = "500 10px Inter, PingFang SC, sans-serif"; ctx.fillText(p.kind === "Book" ? "本书" : p.label.slice(0, 6), p.x + p.r + 3, p.y + 3); }
+        ctx.fillStyle = kindColors[p.kind] ?? fallbackColor; ctx.beginPath(); ctx.arc(p.x, p.y, p.r + (k === hov ? 2 : 0), 0, 7); ctx.fill();
+        ctx.strokeStyle = outlineColor; ctx.lineWidth = 1.5; ctx.stroke();
+        if (k < 4 || k === hov || near.has(k)) { ctx.fillStyle = kindColors.Book; ctx.font = "500 10px Inter, PingFang SC, sans-serif"; ctx.fillText(p.kind === "Book" ? "本书" : p.label.slice(0, 6), p.x + p.r + 3, p.y + 3); }
         ctx.globalAlpha = 1;
       });
       if (still && settle > 200) return;
@@ -95,7 +100,7 @@ export function GraphMini({ graphId, title }: { graphId: string | null; title: s
     <canvas ref={canvas} aria-label={`《${title}》知识图谱预览`} />
     <header className="dh-head is-over"><span className="dh-ic" data-tone="violet"><Waypoints size={13} /></span><h2>知识图谱</h2><p>{graph ? `《${title}》${graph.nodes.length} 实体` : failed ? "暂未加载" : graphId ? previewGraphId === graphId ? "读取中…" : `《${title}》` : "这本书还没有图谱"}</p>
       <Link to={href} className="dh-link">展开<Maximize2 size={12} /></Link></header>
-    {graphId && previewGraphId !== graphId && <button type="button" className="dh-btn" onClick={() => setPreviewGraphId(graphId)}>查看这本书的图谱</button>}
+    {graphId && previewGraphId !== graphId && <Button surface="desk" onClick={() => setPreviewGraphId(graphId)}>查看这本书的图谱</Button>}
     {tip && <span className="dh-graph-tip">{tip}</span>}
   </div>;
 }

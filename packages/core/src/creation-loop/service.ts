@@ -1,4 +1,5 @@
-import { overlayFoundationTruth } from "./foundation-truth.js";
+import type { CyclePlanOutput, CyclePlanPort } from "./cycle-plan-adapter.js";
+import { overlayFoundationTruth, readFoundationTruth } from "./foundation-truth.js";
 import { readTaskPromptReferences } from "./prompt-library.js";
 import { createHash } from "node:crypto";
 import { requestThinkingOverride, withRequestThinkingOverride } from "../llm/thinking-policy.js";
@@ -11,7 +12,7 @@ import type {
   WorkflowStepExecutor,
   WorkflowStepResult,
 } from "../workflow/contracts.js";
-import type { PgWorkflowEventStore } from "../workflow/pg-event-store.js";
+import type { PgWorkflowEventStore, WorkflowSnapshotOptions } from "../workflow/pg-event-store.js";
 import type { WorkflowHarness, WorkflowRunOptions } from "../workflow/harness.js";
 import { projectWorkflow } from "../workflow/projection.js";
 import { abortableDelay } from "../utils/abortable-delay.js";
@@ -25,6 +26,11 @@ import {
 export interface CreationLoopStepExecution {
   readonly context: WorkflowStepContext;
   readonly input: Readonly<Record<string, unknown>>;
+  readonly priorChapterRequestIds?: readonly string[];
+  readonly cycleToComplete?: Parameters<CyclePlanPort["generateCyclePlan"]>[0]["cycleToComplete"];
+  readonly previousChapterPlans?: () => AsyncIterable<CyclePlanOutput>;
+  readonly listConfirmedMaterials?: () => Promise<readonly string[]>;
+  readonly readConfirmedMaterial?: (stepId: string) => Promise<Readonly<Record<string, unknown>> | null>;
   readonly confirmedOutputs: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
   readonly reviewFeedback?: string;
   readonly expertBotPrompt?: string;
@@ -41,6 +47,69 @@ export type CreationLoopStepHandlers = {
   readonly [Type in CreationLoopStepType]: CreationLoopStepHandler;
 };
 
+async function readExecutionMaterials(
+  eventStore: PgWorkflowEventStore, context: WorkflowStepContext,
+  input: Readonly<Record<string, unknown>>, type: CreationLoopStepType,
+) {
+  if (type === "intent") return { confirmedOutputs: {} as CreationLoopStepExecution["confirmedOutputs"] };
+  const bookId = typeof input.bookId === "string" ? input.bookId : "";
+  const excludeTypes = ["chapter_write", "anchor"];
+  const indexed = typeof eventStore.confirmedWriterPlan === "function";
+  if (indexed) excludeTypes.push("chapter_plan");
+  // Writing already has its plan reference. Only the author's confirmed intent is needed
+  // beside it on startup; the existing material reader serves other steps on demand.
+  const indexedWriter = indexed && type === "chapter_write";
+  const rawConfirmed = indexedWriter ? [] : typeof eventStore.confirmedStepOutputs === "function"
+    ? await eventStore.confirmedStepOutputs(context.workflowId, { excludeTypes })
+    : ((await eventStore.snapshot?.(context.workflowId)) ?? projectWorkflow(await eventStore.read(context.workflowId))).steps
+        .filter(s => s.status === "confirmed" && s.output && !excludeTypes.includes(s.type))
+        .map(s => ({ id: s.id, type: s.type, status: s.status, output: s.output! }));
+  const confirmedOutputs: Record<string, Readonly<Record<string, unknown>>> = Object.create(null);
+  for (const step of await overlayFoundationTruth(bookId, rawConfirmed)) confirmedOutputs[step.id] = step.output;
+  let planId = typeof input.chapterPlanStepId === "string" && input.chapterPlanStepId.trim()
+    ? input.chapterPlanStepId.trim() : undefined;
+  if (indexedWriter) {
+    // Fallback for legacy/unlinked steps (e.g. if migration 212 ran before workflow_steps backfill):
+    // locate the latest confirmed chapter_plan covering this chapter number via indexed lookup.
+    if (!planId && typeof eventStore.confirmedMaterialIds === "function") {
+      const chapterNum = Number(input.chapterNumber ?? 0);
+      const planIds = await eventStore.confirmedMaterialIds(context.workflowId, "chapter_plan");
+      const matching = [...planIds].reverse().find(id => {
+        const match = /^chapter_plan-(\d+)$/.exec(id);
+        return match ? Number(match[1]) <= chapterNum : id === "adopted-chapter-outlines";
+      });
+      if (matching) {
+        planId = matching;
+        (input as Record<string, unknown>).chapterPlanStepId = matching;
+      }
+    }
+    const plan = planId ? await eventStore.confirmedWriterPlan(context.workflowId, planId) : null;
+    const intent = plan?.intent;
+    const steps = [...(plan ? [plan] : []), ...(intent ? [{ id: "intent", type: "intent", status: "confirmed", output: intent }] : [])];
+    for (const resolved of await overlayFoundationTruth(bookId, steps, "cycle")) {
+      confirmedOutputs[resolved.id] = resolved.output;
+    }
+  }
+  if (!indexed) return { confirmedOutputs };
+
+  const readConfirmedMaterial = async (id: string) => {
+    if (Object.hasOwn(confirmedOutputs, id) && !(indexedWriter && id.startsWith("chapter_plan-"))) return confirmedOutputs[id]!;
+    const step = await eventStore.confirmedMaterial(context.workflowId, id);
+    if (!step) return null;
+    return (await overlayFoundationTruth(bookId, [step]))[0]!.output;
+  };
+  async function* previousChapterPlans() {
+    for (const id of await eventStore.confirmedMaterialIds(context.workflowId, "chapter_plan")) {
+      context.signal.throwIfAborted();
+      const truth = bookId ? await readFoundationTruth(bookId, id) : null;
+      const plan = truth ?? (await eventStore.confirmedMaterial(context.workflowId, id))?.output;
+      if (plan) yield plan as unknown as CyclePlanOutput;
+    }
+  }
+  return { confirmedOutputs, readConfirmedMaterial, listConfirmedMaterials: () => eventStore.confirmedMaterialIds(context.workflowId),
+    ...(type === "chapter_plan" ? { previousChapterPlans } : {}) };
+}
+
 /** Native execution adapter; fixed Plan order and workflow persistence stay in this service. */
 export type CreationLoopStepRunner = (input: {
   type: CreationLoopStepType;
@@ -54,6 +123,7 @@ export function createCreationLoopExecutors(
   eventStore: PgWorkflowEventStore,
   handlers: Partial<CreationLoopStepHandlers>,
   runStep?: CreationLoopStepRunner,
+  readSavedThinking?: (bookId: string) => Promise<boolean | undefined>,
 ): ReadonlyArray<WorkflowStepExecutor> {
   return [
     ...CREATION_LOOP_STEP_TYPES.map((type) => {
@@ -66,10 +136,12 @@ export function createCreationLoopExecutors(
           return createHash("sha256").update(JSON.stringify(input)).digest("hex");
         },
         async execute(context: WorkflowStepContext, input: Readonly<Record<string, unknown>>) {
-          const events = await eventStore.read(context.workflowId);
+          const stepEvents = context.previousStepEvents ?? (typeof eventStore.readStepEvents === "function"
+            ? await eventStore.readStepEvents(context.workflowId, context.stepId)
+            : (await eventStore.read(context.workflowId)).filter((e) => e.data.stepId === context.stepId));
           // Provider/storage retries still import. Only an explicit rejection authorizes regeneration.
           const restored = input.restoredStep as { output: Record<string, unknown>; sourceFiles: string[] } | undefined;
-          if (restored && !events.some(e => e.type === "step.rejected" && e.data.stepId === context.stepId)) {
+          if (restored && !stepEvents.some(e => e.type === "step.rejected" && e.data.stepId === context.stepId)) {
             const output = { ...restored.output, restoredFromFiles: restored.sourceFiles };
             const artifact = await context.artifacts.write({
               workflowId: context.workflowId, stepId: context.stepId,
@@ -78,53 +150,79 @@ export function createCreationLoopExecutors(
             });
             return { artifacts: [artifact], output, usage: { tokens: 0, costUsd: 0 } };
           }
-          const snapshot = projectWorkflow(events);
-          const confirmedOutputs: Record<string, Readonly<Record<string, unknown>>> = {};
-          // 基础设定以书稿真相源为准（作者在确认之后的编辑、改名要生效），没有才用步骤快照。
-          const steps = await overlayFoundationTruth(typeof input.bookId === "string" ? input.bookId : "", snapshot.steps);
-          for (const step of steps) {
-            if (step.status === "confirmed" && step.output) confirmedOutputs[step.id] = step.output;
-          }
-          const reviewFeedback = latestReviewFeedback(events, context.stepId);
-          const generation = [...events].reverse().find(event =>
+          const materials = await readExecutionMaterials(eventStore, context, input, type);
+          const reviewFeedback = latestReviewFeedback(stepEvents, context.stepId);
+          const generation = [...stepEvents].reverse().find(event =>
             (event.type === "step.rejected" || event.type === "step.stale" || event.type === "step.revised")
               && event.data.stepId === context.stepId)?.id ?? `${context.workflowId}:initial`;
           // An explicit rejection starts a new outline generation, even with identical/empty feedback.
           // Event identity survives restarts and retries; attempt numbers do not identify a generation.
           const outlineGenerationRevision = type === "outline"
-            ? [...events].reverse().find((event) => event.type === "step.rejected" && event.data.stepId === context.stepId)?.id ?? `${context.workflowId}:initial`
+            ? [...stepEvents].reverse().find((event) => event.type === "step.rejected" && event.data.stepId === context.stepId)?.id ?? `${context.workflowId}:initial`
             : undefined;
           const chapterGenerationRevision = type === "chapter_write"
-            ? [...events].reverse().find((event) => event.type === "step.rejected" && event.data.stepId === context.stepId)?.id ?? `${context.workflowId}:initial`
+            ? [...stepEvents].reverse().find((event) => event.type === "step.rejected" && event.data.stepId === context.stepId)?.id ?? `${context.workflowId}:initial`
             : undefined;
           const { restoredStep: _restoredStep, ...rawInput } = input;
           // 意图卡以**已确认的最新一版**为准：作者重新生成过意图卡，后面每一步的创作灵感都要跟着变，
           // 不能继续用建书时冻结在计划里的原文。
-          const handlerInput = type === "intent" ? rawInput : withConfirmedIntent(rawInput, confirmedOutputs.intent);
-          // 上一次产出从事件里取：步骤开跑时投影会清掉它的 output。
-          const previousOutput = [...events].reverse()
+          const handlerInput = type === "intent" ? rawInput : withConfirmedIntent(rawInput, materials.confirmedOutputs.intent);
+          // 上一次产出从本步事件里按需读取：步骤开跑时投影会清掉它的 output。
+          const previousOutput = [...stepEvents].reverse()
             .find((event) => event.type === "step.output-written" && event.data.stepId === context.stepId)
             ?.data.output as Readonly<Record<string, unknown>> | undefined;
-          const taskRefs = typeof input.bookId === "string" ? await readTaskPromptReferences(input.bookId, `${context.workflowId}:${context.stepId}`) : undefined;
-          const userTransition = type === "chapter_write"
-            ? [...events].reverse().find(event => (event.type === "workflow.resumed" && event.data.source === "user")
-              || (event.type === "step.rejected" && event.data.stepId === context.stepId))
+          const planningAction = type === "chapter_plan" ? [...stepEvents].reverse().find(event =>
+            event.type === "step.confirmed" || (event.type === "step.rejected" &&
+              (event.data.missingChapter !== undefined || event.data.feedback !== undefined))) : undefined;
+          const missingChapter = planningAction?.data.missingChapter;
+          const cycleToComplete = typeof missingChapter === "number"
+            ? ((typeof input.bookId === "string" ? await readFoundationTruth(input.bookId, context.stepId) : null) ?? previousOutput) as unknown as CyclePlanOutput
             : undefined;
+          if (typeof missingChapter === "number" && !cycleToComplete) {
+            throw new Error(`无法读取第${missingChapter}章所属小循环的已确认规划。`);
+          }
+          const taskRefs = typeof input.bookId === "string" ? await readTaskPromptReferences(input.bookId, `${context.workflowId}:${context.stepId}`) : undefined;
+          let retryPendingEffects = false;
+          let priorChapterRequestIds: string[] | undefined;
+          if (type === "chapter_write") {
+            const lastRevision = [...stepEvents].reverse().find(e => e.type === "step.rejected" || e.type === "step.stale" || e.type === "step.revised");
+            priorChapterRequestIds = stepEvents
+              .filter(e => e.type === "step.started" && e.sequence > (lastRevision?.sequence ?? 0) && Number(e.data.attempt) < context.attempt)
+              .map(e => `${context.workflowId}:${context.stepId}:${e.data.attempt}`);
+            const lastRejectedSeq = [...stepEvents].reverse().find((e) => e.type === "step.rejected")?.sequence ?? 0;
+            const latestResume = typeof eventStore.latestWorkflowEvent === "function"
+              ? await eventStore.latestWorkflowEvent(context.workflowId, ["workflow.resumed"], "user")
+              : [...await eventStore.read(context.workflowId)].reverse().find((e) => e.type === "workflow.resumed" && e.data.source === "user") ?? null;
+            if (
+              latestResume
+              && latestResume.sequence > lastRejectedSeq
+              && latestResume.data.source === "user"
+              && latestResume.data.pendingEffectsStepId === context.stepId
+            ) {
+              retryPendingEffects = true;
+            }
+          }
           const execution: CreationLoopStepExecution = {
             context,
-            input: { ...handlerInput, ...(outlineGenerationRevision ? { outlineGenerationRevision } : {}), ...(chapterGenerationRevision ? { chapterGenerationRevision } : {}), ...(taskRefs ? { promptRefs: taskRefs } : {}), ...(restored?.output.priorChapterPlan ? { priorChapterPlan: restored.output.priorChapterPlan } : {}) },
-            confirmedOutputs,
+            input: { ...handlerInput, ...(outlineGenerationRevision ? { outlineGenerationRevision } : {}), ...(chapterGenerationRevision ? { chapterGenerationRevision } : {}), ...(taskRefs ? { promptRefs: taskRefs } : {}) },
+            ...materials,
+            ...(cycleToComplete && typeof missingChapter === "number" ? { cycleToComplete: { plan: cycleToComplete, missingChapter } } : {}),
             ...(reviewFeedback ? { reviewFeedback } : {}),
-            ...(userTransition?.type === "workflow.resumed" && userTransition.data.pendingEffectsStepId === context.stepId ? { retryPendingEffects: true } : {}),
+            ...(retryPendingEffects ? { retryPendingEffects: true } : {}),
+            ...(priorChapterRequestIds?.length ? { priorChapterRequestIds } : {}),
             ...(previousOutput ? { previousOutput } : {}),
           };
           // The intent step is deterministic. The host can supply the writer Bot to the existing chapter session.
-          const thinking = requestThinkingOverride() ?? (typeof input.thinking === "boolean" ? input.thinking : undefined);
+          // Read the book at each step, including steps in an already running automatic progression.
+          const thinking = (type !== "intent" && typeof input.bookId === "string" && input.bookId
+            ? await readSavedThinking?.(input.bookId) : undefined)
+            ?? requestThinkingOverride()
+            ?? (typeof input.thinking === "boolean" ? input.thinking : undefined);
           if (!runStep || type === "intent") return withRequestThinkingOverride(thinking, () => handler({
             ...execution, input: { ...execution.input, creationGenerationRevision: generation === `${context.workflowId}:initial` ? undefined : generation },
           }));
           return withRequestThinkingOverride(thinking, () => runStep({ type, execution, handler, generation,
-            readPlan: async () => projectWorkflow(await eventStore.read(context.workflowId)) }));
+            readPlan: async () => (await eventStore.snapshot?.(context.workflowId, { view: "state" })) ?? projectWorkflow(await eventStore.read(context.workflowId)) }));
         },
       };
     }),
@@ -263,6 +361,8 @@ export class AdvanceIterationLimitError extends Error {
 export interface CreationLoopAdvanceOptions extends WorkflowRunOptions {
   /** 调用方显式指定的单次推进预算；默认持续执行既定 Plan，不按步数截停。 */
   readonly maxIterations?: number;
+  /** Include a regeneration target when checking the initial stop condition. */
+  readonly targetStepId?: string;
   /** 自定义停止谓词,默认 {@link defaultAdvanceGuard}。 */
   readonly guard?: AdvanceGuard;
   /**
@@ -274,7 +374,6 @@ export interface CreationLoopAdvanceOptions extends WorkflowRunOptions {
    * 还没做这个决定，开关就只能等下一次推进才起作用。
    */
   readonly autoReview?: boolean | (() => boolean | Promise<boolean>);
-  readonly onSnapshot?: (snapshot: WorkflowSnapshot) => void | Promise<void>;
 }
 
 export class CreationLoopService {
@@ -289,18 +388,8 @@ export class CreationLoopService {
   /**
    * @param onStepConfirmed 某一步**变成 confirmed** 时回调一次（不阻塞推进）。
    *
-   * 为什么按快照比对，而不是挂在 `review()` 上：
-   * 一个步骤有三种变 confirmed 的方式——
-   *   1. 人点确认       → `review(decision:"confirm")`
-   *   2. autoReview     → advance 内部替人调 `review()`
-   *   3. **全自动模式**  → `approvalPolicy:"auto"` 让每一步 `requiresReview:false`，
-   *                        步骤在 harness 里直接从 running 变 confirmed，
-   *                        `review()` 一次都不会被调用
-   * 挂在 review 上只覆盖前两种。「世界观确认后跑天衍流水线」曾经挂在第 1 种
-   * 上，于是全自动跑完整本书、图谱里没有一个实体、没有一份画像，
-   * 每个 chapter_plan 还要白等十分钟再靠补跑兜底。
-   *
-   * 比对快照覆盖全部三种：谁把它变成 confirmed 的不重要，变了就通知。
+   * 人工和自动审阅在 review 提交后通知，免审步骤在执行器提交后通知。
+   * 两条路径都带上本次确认的步骤；重启后不会重放旧步骤的副作用。
    */
   constructor(
     harness: WorkflowHarness,
@@ -343,58 +432,38 @@ export class CreationLoopService {
     return verdict === "proceed";
   }
 
-  /*
-   * 每个 loop 已经通知过的步骤 id。
-   *
-   * 第一次见到某个 loop 时**只登记、不通知**——服务重启后重建工作流，
-   * 那些早就确认过的步骤不该再触发一轮副作用（天衍流水线会重跑一遍）。
-   */
-  private readonly notifiedByLoop = new Map<string, Set<string>>();
-
-  private notifyConfirmed(loopId: string, snapshot: WorkflowSnapshot): WorkflowSnapshot {
-    if (!this.onStepConfirmed) return snapshot;
-    const confirmed = (snapshot.steps ?? []).filter((s) => s.status === "confirmed");
-    const seen = this.notifiedByLoop.get(loopId);
-    if (!seen) {
-      // 首次观测：登记现状，不回调。
-      this.notifiedByLoop.set(loopId, new Set(confirmed.map((s) => s.id)));
-      return snapshot;
+  private notifyConfirmed(loopId: string, step: WorkflowSnapshot["steps"][number]): void {
+    if (!this.onStepConfirmed || step.output?.restoredFromFiles) return;
+    try {
+      this.onStepConfirmed({
+        loopId, stepId: step.id, stepType: step.type,
+        bookId: this.bookIdByLoop.get(loopId) ?? "", output: step.output ?? null,
+      });
+    } catch (error) {
+      console.warn(`[creation-loop] onStepConfirmed 回调失败：${error instanceof Error ? error.message : String(error)}`);
     }
-    for (const step of confirmed) {
-      if (seen.has(step.id)) continue;
-      if (step.output?.restoredFromFiles) { seen.add(step.id); continue; }
-      seen.add(step.id);
-      // 回调里抛错不能把推进带崩——这一步在 harness 里已经落定了。
-      try {
-        this.onStepConfirmed({
-          loopId, stepId: step.id,
-          stepType: step.type ?? step.id.split("-")[0] ?? step.id,
-          bookId: this.bookIdByLoop.get(loopId) ?? "",
-          output: step.output ?? null,
-        });
-      } catch (error) {
-        console.warn(`[creation-loop] onStepConfirmed 回调失败（不影响推进）：${error instanceof Error ? error.message : String(error)}`);
-      }
-    }
-    return snapshot;
   }
 
   async start(input: CreationLoopStartInput): Promise<WorkflowSnapshot> {
     this.bookIdByLoop.set(input.loopId, input.bookId);
-    const snapshot = await this.harness.start(buildCreationLoopPlan(input));
-    // 新 loop：登记空现状，之后每一步确认都会通知。
-    this.notifiedByLoop.set(input.loopId, new Set(
-      (snapshot.steps ?? []).filter((s) => s.status === "confirmed").map((s) => s.id),
-    ));
-    return snapshot;
+    return this.harness.start(buildCreationLoopPlan(input));
   }
 
-  async status(loopId: string): Promise<WorkflowSnapshot> {
-    return this.harness.status(loopId);
+  stepSnapshot(workflowId: string, stepId: string) {
+    return this.harness.stepSnapshot(workflowId, stepId);
+  }
+
+  unprojectedMaterialIds(workflowId: string, projected: Readonly<Record<string, string>>) {
+    return this.harness.unprojectedMaterialIds(workflowId, projected);
+  }
+
+  async status(loopId: string, options?: WorkflowSnapshotOptions): Promise<WorkflowSnapshot> {
+    return this.harness.status(loopId, options);
   }
 
   async runNext(loopId: string, options?: WorkflowRunOptions): Promise<WorkflowSnapshot> {
-    return this.notifyConfirmed(loopId, await this.harness.runNext(loopId, options));
+    return this.harness.runNext(loopId, this.onStepConfirmed
+      ? { ...options, onConfirmed: step => this.notifyConfirmed(loopId, step) } : options);
   }
 
   /** Execute the existing Plan in order, yielding between steps for pause/cancel.
@@ -416,7 +485,10 @@ export class CreationLoopService {
       return v === true;
     };
     const signal = options?.signal;
-    let snapshot = await this.status(loopId);
+    const progressOnly = options?.progressOnly ?? (!options?.guard && !options?.onSnapshot);
+    const finish = (state: WorkflowSnapshot) => progressOnly && !options?.progressOnly
+      ? this.status(loopId) : state;
+    let snapshot = await this.status(loopId, progressOnly ? { view: "progress", targetStepId: options?.targetStepId } : undefined);
     await options?.onSnapshot?.(snapshot);
     for (let iteration = 0; iteration < maxIterations; iteration += 1) {
       if (signal?.aborted) throw await this.abortAdvance(loopId, signal.reason);
@@ -426,21 +498,20 @@ export class CreationLoopService {
         // 终态(failed/cancelled/succeeded)仍停。
         if (snapshot.status === "awaiting_review" && snapshot.currentStepId && await wantsAutoReview()) {
           const before = snapshot.currentStepId;
-          await this.review(loopId, snapshot.currentStepId, { decision: "confirm" });
-          snapshot = await this.status(loopId);
+          snapshot = await this.review(loopId, snapshot.currentStepId, { decision: "confirm" }, { resultView: progressOnly ? { view: "progress", targetStepId: before } : undefined });
           await options?.onSnapshot?.(snapshot);
           // 编剧室把确认改成了「提交评审」：闸门还停在同一步，交给编剧室，不要原地打转。
-          if (snapshot.status === "awaiting_review" && snapshot.currentStepId === before) return snapshot;
-          if (guard(snapshot).stop && snapshot.status !== "awaiting_review") return snapshot;
+          if (snapshot.status === "awaiting_review" && snapshot.currentStepId === before) return finish(snapshot);
+          if (guard(snapshot).stop && snapshot.status !== "awaiting_review") return finish(snapshot);
           continue;
         }
-        return snapshot;
+        return finish(snapshot);
       }
-      if (snapshot.status !== "queued" && snapshot.status !== "running") return snapshot;
+      if (snapshot.status !== "queued" && snapshot.status !== "running") return finish(snapshot);
       try {
         // 轻退避:让出事件循环,使 abort / pause / cancel 与状态轮询有机会插入。
         await abortableDelay(0, signal);
-        snapshot = await this.runNext(loopId, { signal, onSnapshot: options?.onSnapshot });
+        snapshot = await this.runNext(loopId, { signal, progressOnly, onSnapshot: options?.onSnapshot });
         await options?.onSnapshot?.(snapshot);
       } catch (error) {
         // 让步/单步因外部取消而抛错:同样先落 cancelled,再转抛统一的中断错误。
@@ -461,22 +532,22 @@ export class CreationLoopService {
    */
   private async abortAdvance(loopId: string, reason: unknown): Promise<CreationLoopAbortError> {
     try {
-      if ((await this.status(loopId)).status !== "paused") await this.harness.cancel(loopId);
+      if ((await this.status(loopId, { view: "interaction" })).status !== "paused") await this.harness.cancel(loopId);
     } catch {
       // 已终态 / 事件流不可写:忽略,仍如实抛出中断错误。
     }
     return new CreationLoopAbortError(loopId, reason);
   }
 
-  async pause(loopId: string): Promise<WorkflowSnapshot> {
-    return this.harness.pause(loopId);
+  async pause(loopId: string, resultView?: WorkflowSnapshotOptions): Promise<WorkflowSnapshot> {
+    return this.harness.pause(loopId, resultView);
   }
 
   async bindExecutionHost(workflowId: string): Promise<void> {
     await this.harness.bindExecutionHost(workflowId);
   }
 
-  async resume(loopId: string, options?: { source?: "user" | "automatic"; pendingEffectsStepId?: string }): Promise<WorkflowSnapshot> {
+  async resume(loopId: string, options?: { source?: "user" | "automatic"; pendingEffectsStepId?: string; resultView?: WorkflowSnapshotOptions }): Promise<WorkflowSnapshot> {
     return this.harness.resume(loopId, options);
   }
 
@@ -484,8 +555,12 @@ export class CreationLoopService {
   async review(loopId: string, stepId: string, review: WorkflowReview, options?: CreationLoopReviewOptions): Promise<WorkflowSnapshot> {
     // 驳回只有一种：和「重新生成」同一条路径（任何可重做的状态都接受，设定步骤作废后面的产出）。
     if (review.decision === "reject") return this.rejectStep(loopId, stepId, review.feedback ?? "", options);
-    if (!await this.gate(loopId, stepId, "confirm", review.feedback ?? "", options)) return this.status(loopId);
-    return this.notifyConfirmed(loopId, await this.harness.review(loopId, stepId, review));
+    const resultView = options?.resultView;
+    if (!await this.gate(loopId, stepId, "confirm", review.feedback ?? "", options)) return this.status(loopId, resultView);
+    const result = await this.harness.review(loopId, stepId, review, { resultView });
+    const confirmed = result.steps.find(step => step.id === stepId && step.status === "confirmed");
+    if (confirmed) this.notifyConfirmed(loopId, confirmed);
+    return result;
   }
 
   async revise(loopId: string, stepId: string, sourceDigest: string): Promise<WorkflowSnapshot> {
@@ -494,11 +569,11 @@ export class CreationLoopService {
 
   /** 驳回 / 重新生成（界面按钮、聊天工具、确认门共用这一个）——标 rejected，设定步骤再作废后面的产出。 */
   async rejectStep(loopId: string, stepId: string, feedback: string, options?: CreationLoopReviewOptions): Promise<WorkflowSnapshot> {
-    if (!await this.gate(loopId, stepId, "reject", feedback, options)) return this.status(loopId);
+    if (!await this.gate(loopId, stepId, "reject", feedback, options)) return this.status(loopId, options?.resultView);
     // 前面的设定步骤重新生成，后面基于旧设定的产出全部作废，按流程从这一步重新往下走。
     // 章节不在此列：重写第 1 章不作废第 2 章（章节有自己的修订链路）。
     return this.harness.rejectStep(loopId, stepId, feedback, {
-      staleDownstream: FOUNDATION_STEPS.has(stepId), restartFailedAtVersion: options?.restartFailedAtVersion,
+      staleDownstream: FOUNDATION_STEPS.has(stepId), restartFailedAtVersion: options?.restartFailedAtVersion, resultView: options?.resultView,
     });
   }
 
@@ -509,6 +584,7 @@ export class CreationLoopService {
 
 /** 确认 / 打回的来源。编剧室定案回写时为 `room`，不再过编剧室闸门。 */
 export interface CreationLoopReviewOptions {
+  readonly resultView?: WorkflowSnapshotOptions;
   readonly source?: "room";
   readonly restartFailedAtVersion?: number;
 }

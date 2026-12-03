@@ -76,22 +76,37 @@ const scope = new AsyncLocalStorage<PromptContext>();
 export function withPromptContext<T>(context: PromptContext, run: () => T): T { return scope.run(context, run); }
 export const PROMPT_LIBRARY_KEY = "prompt.library.v1";
 const slotOf = (template: Pick<PromptTemplate, "business" | "step">) => `${template.business}:${template.step}`;
+const PROMPT_LIBRARY_CACHE_TTL_MS = 15_000;
+let promptLibraryCache: { value: PromptLibrary | null; at: number } | null = null;
+const codeDefaultCache = new Map<string, string | null>();
+export function invalidatePromptLibraryCache(): void {
+  promptLibraryCache = null;
+}
 
 export async function readPromptLibrary(): Promise<PromptLibrary | null> {
   if (!getPool()) return null;
+  if (promptLibraryCache && Date.now() - promptLibraryCache.at < PROMPT_LIBRARY_CACHE_TTL_MS) {
+    return promptLibraryCache.value;
+  }
   const raw = await getPlatformConfig(PROMPT_LIBRARY_KEY);
-  return raw ? withCodeDefaults(JSON.parse(raw) as PromptLibrary) : null;
+  const value = raw ? withCodeDefaults(JSON.parse(raw) as PromptLibrary) : null;
+  promptLibraryCache = { value, at: Date.now() };
+  return value;
 }
 
 const STRATEGY_MARKER = "\n\n补充结构策略：";
 
 /** 代码内置的步骤规范（写书步骤 / 拆书步骤）；没有代码版本的返回 null。 */
 export function codeDefaultContent(business: string, step: string): string | null {
+  const cacheKey = `${business}:${step}`;
+  if (codeDefaultCache.has(cacheKey)) return codeDefaultCache.get(cacheKey)!;
+  let content: string | null = null;
   try {
-    if (business === "writing" && Object.hasOwn(PROMPT_STEPS.writing, step)) return defaultCreationTemplate(step as CreationTemplateId);
-    if (business === "deconstruction" && Object.hasOwn(PROMPT_STEPS.deconstruction, step)) return loadDeconstructionSkill(step as DeconstructionStep);
+    if (business === "writing" && Object.hasOwn(PROMPT_STEPS.writing, step)) content = defaultCreationTemplate(step as CreationTemplateId);
+    else if (business === "deconstruction" && Object.hasOwn(PROMPT_STEPS.deconstruction, step)) content = loadDeconstructionSkill(step as DeconstructionStep);
   } catch { /* 没有代码版本 */ }
-  return null;
+  codeDefaultCache.set(cacheKey, content);
+  return content;
 }
 
 /**
@@ -188,6 +203,7 @@ export async function ensurePromptLibrary(): Promise<PromptLibrary> {
     systemPrompt: t.business === "writing" ? "你负责当前创作步骤。尊重作者确认的设定与已有产物，依据当前步骤的输出契约完成任务。" : "你负责当前拆书步骤。仅依据提供的原文与证据分析，区分事实和推测，不编造未读情节。", enabled: true }));
   const library: PromptLibrary = { templates, routes: [], agents };
   await queryStrict("INSERT INTO platform_config(key,value) VALUES($1,$2) ON CONFLICT(key) DO NOTHING", [PROMPT_LIBRARY_KEY, JSON.stringify(library)]);
+  invalidatePromptLibraryCache();
   // A concurrent first import may have won with a legacy catalog; use the same incremental path.
   return ensurePromptLibrary();
 }
@@ -213,6 +229,7 @@ async function editStoredPromptLibrary(edit: (library: PromptLibrary) => PromptL
     const library = edit(stored);
     await client.query("UPDATE platform_config SET value=$2,updated_at=now() WHERE key=$1", [PROMPT_LIBRARY_KEY, JSON.stringify(library)]);
     await client.query("COMMIT");
+    invalidatePromptLibraryCache();
     return library;
   } catch (error) { await client.query("ROLLBACK"); throw error; }
   finally { client.release(); }
@@ -249,7 +266,7 @@ export async function saveTaskPromptReferences(bookId: string, taskId: string, r
 }
 
 export async function readTaskPromptReferences(bookId: string, taskId: string): Promise<PromptRef[] | undefined> {
-  if (!await readPromptLibrary()) return undefined;
+  if (!getPool()) return undefined;
   const rows = await queryStrict<{ refs: PromptRef[] }>("SELECT refs FROM book_prompt_task_selection WHERE book_id=$1 AND task_id=$2", [bookId, taskId]);
   return rows[0]?.refs;
 }

@@ -18,6 +18,7 @@
 import { PutObjectCommand, GetObjectCommand, ListObjectsV2Command, DeleteObjectsCommand } from "@aws-sdk/client-s3";
 import { createHash } from "node:crypto";
 import { getS3, bucketName, readSourceObjectBytes, listCachedSourceKeys } from "./source-store.js";
+import { appendWorkbenchEvent } from "./workbench-events.js";
 import { queryStrict, requirePool } from "./pool.js";
 import { assertBookExecutionWritable } from "./book-execution-transfer.js";
 import { AgentMemoryStore } from "@skoob/memory/storage/agent-memory-store";
@@ -26,6 +27,7 @@ import type { MemoryScope, MemorySource } from "@skoob/memory/contracts";
 import type { PoolClient } from "pg";
 import type { BookFileSnapshot } from "../state/book-persistence.js";
 import { defaultChapterLength } from "../utils/length-metrics.js";
+import type { ChapterCatalogMode } from "../creation-loop/cycle-plan-adapter.js";
 import { assertBotBookAccess, currentBotBookIds, botCanAccessBook, bindCreatedBotBook, acceptCreatedBotBook } from "./bot-book-access.js";
 
 /** bookId 会被拼进对象键——脏值等于写到别的前缀去。 */
@@ -127,7 +129,13 @@ export async function saveBook(
        target_chapters = EXCLUDED.target_chapters,
        chapter_word_count = EXCLUDED.chapter_word_count,
        creation_mode = EXCLUDED.creation_mode,
-       config = EXCLUDED.config, updated_at = now()
+       config = EXCLUDED.config
+         || CASE WHEN book.config ? 'chapterCatalogMode'
+           THEN jsonb_build_object('chapterCatalogMode', book.config->'chapterCatalogMode') ELSE '{}'::jsonb END
+         || CASE WHEN jsonb_typeof(book.config #> '{creationLoop,thinking}') = 'boolean'
+           THEN jsonb_build_object('creationLoop', COALESCE(NULLIF(EXCLUDED.config->'creationLoop', 'null'::jsonb), '{}'::jsonb)
+             || jsonb_build_object('thinking', book.config #> '{creationLoop,thinking}')) ELSE '{}'::jsonb END,
+       updated_at = now()
      WHERE $12::boolean
      RETURNING *`,
     [
@@ -165,6 +173,53 @@ export async function readBook(bookId: string, db?: Pick<PoolClient, "query">): 
   const sql="SELECT slug,title,genre,platform,status,language,target_chapters,chapter_word_count,creation_mode,config,owner_user_id,cover_key,created_at,updated_at FROM book WHERE slug = $1";
   const rows = db ? (await db.query<RawBook>(sql, [bookId])).rows : await queryStrict<RawBook>(sql, [bookId]);
   return rows[0] ? toBook(rows[0]) : null;
+}
+
+export async function readBookWorkbenchAssets(bookId: string) {
+  assertBookId(bookId);
+  const [row] = await queryStrict<{ styleAssetIds: string[] | null; sourceInheritance: unknown }>(
+    `SELECT config->'styleAssetIds' AS "styleAssetIds", config->'sourceInheritance' AS "sourceInheritance"
+     FROM book WHERE slug=$1`, [bookId],
+  );
+  return row ? { styleAssetIds: row.styleAssetIds ?? [], sourceInheritance: row.sourceInheritance } : null;
+}
+
+/** The book's current model thinking setting. */
+export async function readBookCreationThinking(bookId: string): Promise<boolean | undefined> {
+  assertBookId(bookId);
+  const [row] = await queryStrict<{ thinking: unknown }>(
+    "SELECT config #> '{creationLoop,thinking}' AS thinking FROM book WHERE slug = $1", [bookId],
+  );
+  return typeof row?.thinking === "boolean" ? row.thinking : undefined;
+}
+
+export async function writeBookCreationThinking(bookId: string, thinking: boolean): Promise<boolean> {
+  assertBookId(bookId);
+  const rows = await queryStrict<{ ok: boolean }>(
+    `UPDATE book SET config = jsonb_set(config, '{creationLoop}',
+       COALESCE(NULLIF(config->'creationLoop', 'null'::jsonb), '{}'::jsonb) || jsonb_build_object('thinking', $2::boolean)),
+       updated_at = now() WHERE slug = $1 RETURNING true AS ok`,
+    [bookId, thinking],
+  );
+  return rows.length > 0;
+}
+
+export async function readBookChapterCatalogMode(bookId: string): Promise<ChapterCatalogMode> {
+  assertBookId(bookId);
+  const [row] = await queryStrict<{ mode: string | null }>(
+    "SELECT config ->> 'chapterCatalogMode' AS mode FROM book WHERE slug = $1", [bookId],
+  );
+  return row?.mode === "full" ? "full" : "cycle";
+}
+
+/** 保存作者的选择，避免后台以先前读到的整份配置回写时覆盖此字段。 */
+export async function writeBookChapterCatalogMode(bookId: string, mode: ChapterCatalogMode): Promise<boolean> {
+  assertBookId(bookId);
+  const rows = await queryStrict<{ ok: boolean }>(
+    "UPDATE book SET config = jsonb_set(config, '{chapterCatalogMode}', to_jsonb($2::text)), updated_at = now() WHERE slug = $1 RETURNING true AS ok",
+    [bookId, mode],
+  );
+  return rows.length > 0;
 }
 
 /** 改显示书名，业务身份和其他配置保持不变；不要求有创作任务流。 */
@@ -443,29 +498,43 @@ const toChapter = (r: RawChapter): ChapterRow => ({
   objectPath: r.object_path, contentSha256: r.content_sha256, meta: r.meta,
 });
 
-export async function listChapters(bookId: string): Promise<ReadonlyArray<ChapterRow>> {
+export async function listChapterCatalog(bookId: string) {
+  assertBookId(bookId);
+  const rows = await queryStrict<{ meta: Record<string, unknown> }>(
+    "SELECT meta FROM book_chapter WHERE book_id=$1 ORDER BY number", [bookId],
+  );
+  return rows.map(row => row.meta);
+}
+
+export async function listChapters(bookId: string, number?: number): Promise<ReadonlyArray<ChapterRow>> {
   assertBookId(bookId);
   const rows = await queryStrict<RawChapter>(
     `SELECT number, title, status, word_count, object_path, content_sha256, meta
-     FROM book_chapter WHERE book_id = $1 ORDER BY number`, [bookId],
+     FROM book_chapter WHERE book_id = $1 ${number === undefined ? "ORDER BY number" : "AND number = $2"}`,
+    number === undefined ? [bookId] : [bookId, number],
   );
   return rows.map(toChapter);
 }
 
 export async function upsertChapter(bookId: string, row: ChapterRow): Promise<void> {
   assertBookId(bookId);
-  await withBookWrite(bookId, async (db) => db.query(
-    `INSERT INTO book_chapter (
-       book_id, number, title, status, word_count, object_path, content_sha256, meta
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-     ON CONFLICT (book_id, number) DO UPDATE SET
-       title = EXCLUDED.title, status = EXCLUDED.status,
-       word_count = EXCLUDED.word_count, object_path = EXCLUDED.object_path,
-       content_sha256 = EXCLUDED.content_sha256, meta = EXCLUDED.meta,
-       updated_at = now()`,
-    [bookId, row.number, row.title, row.status, row.wordCount,
-     row.objectPath, row.contentSha256, JSON.stringify(row.meta)],
-  ));
+  await withBookWrite(bookId, async (db) => {
+    await db.query(
+      `INSERT INTO book_chapter (
+         book_id, number, title, status, word_count, object_path, content_sha256, meta
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+       ON CONFLICT (book_id, number) DO UPDATE SET
+         title = EXCLUDED.title, status = EXCLUDED.status,
+         word_count = EXCLUDED.word_count,
+         object_path = COALESCE(NULLIF(EXCLUDED.object_path, ''), book_chapter.object_path),
+         content_sha256 = COALESCE(NULLIF(EXCLUDED.content_sha256, ''), book_chapter.content_sha256),
+         meta = EXCLUDED.meta,
+         updated_at = now()`,
+      [bookId, row.number, row.title, row.status, row.wordCount,
+       row.objectPath, row.contentSha256, JSON.stringify(row.meta)],
+    );
+    await appendWorkbenchEvent(db, bookId, "creation-loop:catalog", { bookId, reloadCatalog: true });
+  });
 }
 
 /** 整份索引替换（写作循环重排章节时用）。 */
@@ -482,22 +551,44 @@ export async function replaceChapters(
     const sources = scope ? await new AgentMemoryStore(requirePool()).listSources(scope, db) : [];
     const sourcesByRef = new Map(sources.map(source => [source.sourceRef, source]));
     await db.query("DELETE FROM book_chapter WHERE book_id=$1", [bookId]);
-    for (const row of rows) {
-      const prior = chaptersByNumber.get(row.number);
-      const fileName = typeof row.meta.fileName === "string" ? row.meta.fileName : null;
-      const sourceRef = prior?.source_ref ?? (fileName ? `book-file:chapters/${fileName}` : `book-file:${row.objectPath}`);
-      const source = sourcesByRef.get(sourceRef);
-      // Catalog readers use logical paths; only the source manifest contains internal object keys.
-      const objectPath = source
-        ? (source.deleted ? "" : bookMemoryPathFromSourceRef(source.sourceRef) ?? "")
-        : row.objectPath || prior?.object_path || "";
-      await db.query(`INSERT INTO book_chapter(book_id,number,title,status,word_count,object_path,content_sha256,meta,source_ref,source_revision)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, [
-        bookId, row.number, row.title, row.status, row.wordCount, objectPath,
-        source ? source.contentHash ?? "" : row.contentSha256 || prior?.content_sha256 || "",
-        JSON.stringify(row.meta), source?.sourceRef ?? null, source?.revisionId ?? null,
-      ]);
+    if (rows.length > 0) {
+      const numbers: number[] = [];
+      const titles: string[] = [];
+      const statuses: string[] = [];
+      const wordCounts: number[] = [];
+      const objectPaths: string[] = [];
+      const hashes: string[] = [];
+      const metas: string[] = [];
+      const sourceRefs: Array<string | null> = [];
+      const sourceRevisions: Array<string | null> = [];
+      for (const row of rows) {
+        const prior = chaptersByNumber.get(row.number);
+        const fileName = typeof row.meta.fileName === "string" ? row.meta.fileName : null;
+        const sourceRef = prior?.source_ref ?? (fileName ? `book-file:chapters/${fileName}` : `book-file:${row.objectPath}`);
+        const source = sourcesByRef.get(sourceRef);
+        // Catalog readers use logical paths; only the source manifest contains internal object keys.
+        const objectPath = source
+          ? (source.deleted ? "" : bookMemoryPathFromSourceRef(source.sourceRef) ?? "")
+          : row.objectPath || prior?.object_path || "";
+        numbers.push(row.number);
+        titles.push(row.title);
+        statuses.push(row.status);
+        wordCounts.push(row.wordCount);
+        objectPaths.push(objectPath);
+        hashes.push(source ? source.contentHash ?? "" : row.contentSha256 || prior?.content_sha256 || "");
+        metas.push(JSON.stringify(row.meta));
+        sourceRefs.push(source?.sourceRef ?? null);
+        sourceRevisions.push(source?.revisionId ?? null);
+      }
+      await db.query(
+        `INSERT INTO book_chapter(book_id,number,title,status,word_count,object_path,content_sha256,meta,source_ref,source_revision)
+         SELECT $1, u.number, u.title, u.status, u.word_count, u.object_path, u.content_sha256, u.meta::jsonb, u.source_ref, u.source_revision
+         FROM unnest($2::int[], $3::text[], $4::text[], $5::int[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[])
+           AS u(number, title, status, word_count, object_path, content_sha256, meta, source_ref, source_revision)`,
+        [bookId, numbers, titles, statuses, wordCounts, objectPaths, hashes, metas, sourceRefs, sourceRevisions],
+      );
     }
+    await appendWorkbenchEvent(db, bookId, "creation-loop:catalog", { bookId, reloadCatalog: true });
   });
 }
 
@@ -534,15 +625,11 @@ async function withBookWrite<T>(
     // 同书互斥由应用层书锁（acquireBookLock/创作循环串行）保证；DB 层不再加
     // FOR UPDATE 行锁——事务内含对象存储上传时，行锁持有时间被公网往返放大，
     // 会把整个连接池排队堵死（2026-10-06 实测单用户打出 10s 延迟的根因）。
-    const admitted = await db.query<{ id: string }>("SELECT id FROM book WHERE slug=$1", [bookId]);
     const found = await db.query<BookSourceState & { id: string }>(
       "SELECT id,owner_user_id,memory_source_version FROM book WHERE slug=$1", [bookId],
     );
     if ((await db.query("SELECT id FROM book_deletion WHERE slug=$1", [bookId])).rowCount) {
       throw new Error("作品已删除或正在删除，请重试删除；如需重新创作，请新建作品。");
-    }
-    if (admitted.rows[0] && admitted.rows[0].id !== found.rows[0]?.id) {
-      throw new Error("BOOK_DELETED_DURING_WRITE");
     }
     const result = await action(db, found.rows[0]);
     // Source writes choose the executor for their derived graph/RAG work.
@@ -651,12 +738,21 @@ async function writeBookFile(
   // 否则事务里刚纳管却没有预传内容，记忆源记录就丢了。
   // **哈希副本只给持久书稿**（2026-10-07 写放大事故）：run-log/状态类派生文件
   // 每次写入都变哈希，副本只增不减且无指针引用——非持久路径一律覆盖写本体。
-  const state = await sourceState(bookId);
   const persistent = isPersistentBookSource(relPath);
-  const willAdmit = Boolean(state?.owner_user_id && options.memorySources && persistent && state.memory_source_version === 0);
-  const preparedScope = persistent
-    ? sourceScope(bookId, willAdmit ? { ...state!, memory_source_version: 1 } : state)
-    : null;
+  if (!persistent) {
+    // Ephemeral runtime/preview objects are not memory sources; avoid opening a
+    // 6-query PG transaction on every streaming preview delta.
+    if (relPath.startsWith(".runtime/")) {
+      await put(`${bookPrefix(bookId)}${relPath}`, bytes, contentType);
+      return;
+    }
+    await put(`${bookPrefix(bookId)}${relPath}`, bytes, contentType);
+    await withBookWrite(bookId, async () => {});
+    return;
+  }
+  const state = await sourceState(bookId);
+  const willAdmit = Boolean(state?.owner_user_id && options.memorySources && state.memory_source_version === 0);
+  const preparedScope = sourceScope(bookId, willAdmit ? { ...state!, memory_source_version: 1 } : state);
   const prepared = preparedScope
     ? await new BookMemorySourceStore(memory).prepareSourcePut(
         preparedScope, relPath, bytes, (ref, data) => put(`${bookPrefix(bookId)}${ref}`, data, contentType))
@@ -667,8 +763,7 @@ async function writeBookFile(
   await withBookWrite(bookId, async (db, book) => {
     await admitMemorySources(db, bookId, book, relPath, options.memorySources);
     const scope = sourceScope(bookId, book);
-    const tracked = scope && persistent;
-    if (scope && tracked && prepared) {
+    if (scope && prepared) {
       const source = await new BookMemorySourceStore(memory).putPreparedInTransaction(db, prepared, { deferIndex: true });
       await updateChapterSource(db, bookId, relPath, source);
     }

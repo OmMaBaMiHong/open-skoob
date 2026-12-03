@@ -39,17 +39,25 @@ export class ChatMemory {
   }
 
   /**
-   * Estimate token count (rough heuristic: ~4 chars per token).
+   * Estimate token count with CJK awareness (~1.5 CJK chars/token, ~4 ASCII chars/token).
    */
   estimateTokens(): number {
+    const estimateText = (text: string): number => {
+      let cjk = 0;
+      for (let i = 0; i < text.length; i++) {
+        if (text.charCodeAt(i) >= 0x2e80) cjk++;
+      }
+      const other = text.length - cjk;
+      return Math.ceil(cjk / 1.5 + other / 4);
+    };
     let total = 0;
     for (const msg of this.messages) {
       if (typeof msg.content === 'string') {
-        total += Math.ceil(msg.content.length / 4);
+        total += estimateText(msg.content);
       } else if (Array.isArray(msg.content)) {
         for (const part of msg.content) {
           if (part.type === 'text') {
-            total += Math.ceil((part as any).text.length / 4);
+            total += estimateText((part as any).text);
           }
         }
       }

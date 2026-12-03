@@ -358,7 +358,7 @@ export {
   processProjectInteractionRequest,
 } from "./interaction/project-control.js";
 export { createInteractionToolsFromDeps } from "./interaction/project-tools.js";
-export { buildExportArtifact, writeExportArtifact } from "./interaction/export-artifact.js";
+export { EmptyNovelExportError, buildExportArtifact, writeExportArtifact, buildShortStoryExport } from "./interaction/export-artifact.js";
 export {
   normalizeTruthFileName,
   classifyTruthAuthority,
@@ -468,8 +468,9 @@ export { resolveServiceModel, type ResolvedModel } from "./llm/service-resolver.
  * 而 getAllEndpoints() 只返回收敛后的两家（gaotk / custom），拿不到这些卡。
  */
 export { LEGACY_ENDPOINTS, getLegacyEndpoint } from "./llm/providers/legacy-cards.js";
-export { isModelThinkingEnabled, setModelThinkingEnabled, setThinkingNodeOverrides, thinkingNodeOverrides, resolveThinkingEnabled, withRequestThinkingOverride, requestThinkingOverride } from "./llm/thinking-policy.js";
+export { isModelThinkingEnabled, setModelThinkingEnabled, setThinkingNodeOverrides, thinkingNodeOverrides, resolveThinkingEnabled, withRequestThinkingOverride, requestThinkingOverride, withMechanicalThinkingPolicy, isBuiltinMechanicalNode } from "./llm/thinking-policy.js";
 export { BUILTIN_CAPABILITY_RULES, customCapabilityRules, parseCapabilityRules, resolveRequestCapabilities, setCustomCapabilityRules, type CapabilityRule, type RequestCapabilities } from "./llm/model-capabilities.js";
+export { createVisibleThinkingReader } from "./llm/visible-thinking.js";
 export { setLlmCallSink, withLlmCallScope, currentLlmCallScope, recordLlmCall, callerSite, type LlmCallRecord, type LlmCallScope, type LlmCallSink } from "./llm/call-log.js";
 export { observeExecutionSpan, recordExecutionSpan } from './utils/execution-span.js';
 export { getServiceApiKey, envVarNameForService } from "./llm/secrets.js";
@@ -750,8 +751,8 @@ export { buildPlayableHtml } from "./interactive-film/export-html.js";
 export { ArtifactStore } from "./workflow/artifact-store.js";
 // 工作流事件只有 Postgres 一份实现；SQLite 那份是第二套语义，已删。
 export { WorkflowVersionConflictError } from "./workflow/event-store-shared.js";
-export { PgWorkflowEventStore } from "./workflow/pg-event-store.js";
-export type { PgWorkflowEventStoreOptions } from "./workflow/pg-event-store.js";
+export { PgWorkflowEventStore, syncWorkflowProjectionFromEvents, workflowSnapshotView } from "./workflow/pg-event-store.js";
+export type { PgWorkflowEventStoreOptions, WorkflowPlanMetadata, WorkflowSnapshotOptions } from "./workflow/pg-event-store.js";
 export {
   WorkflowHarness,
   hasPendingStepEffects,
@@ -759,7 +760,12 @@ export {
   type WorkflowHarnessOptions,
   type WorkflowRunOptions,
 } from "./workflow/harness.js";
-export { projectWorkflow, readWorkflowPlan } from "./workflow/projection.js";
+export {
+  projectWorkflow,
+  readWorkflowPlan,
+  slimStepOutputForStorage,
+  slimWorkflowSnapshot,
+} from "./workflow/projection.js";
 export {
   AUTOMATIC_RETRY_LIMIT, automaticRetryDelaySeconds, countAutomaticWorkflowResumes, classifyWorkflowError, isTransientWorkflowError, isWorkflowAutomaticallyRunnable,
   type WorkflowErrorClass,
@@ -1338,7 +1344,7 @@ export { createRuntimeAgent, executeRuntimeAgent, runRuntimeSession, waitForRunt
   type PreparedRuntimeSession, type RuntimeDomainTurn } from "./agent/runtime/loop.js";
 export { createExecutorContextTransform } from "./agent/runtime/executor-assembly.js";
 export { continuedAssistantText, runtimeSystemUpdate } from "./agent/runtime/transcript.js";
-export { SkoobRuntimeDoc, type DurableRuntimeOptions } from "./agent/runtime/durable-agent.js";
+export { PostgresRuntimeStateStore, MemoryRuntimeStateStore, type RuntimeStateStore } from "./agent/runtime/state-store.js";
 
 export { createNativeModelHost } from "./agent/runtime/model-host.js";
 export type { NativeModelHost, NativeModelCallResult, NativeModelBudget, NativeModelBudgetOutcome, NativeModelHostOptions } from "./agent/runtime/model-host.js";
@@ -1377,8 +1383,25 @@ export { renderSimulationUndercurrent } from "./creation-loop/tianyan-input.js";
 // 境界天梯：docs/plans/2026-10-01-remix-and-realm-ladder-design.md 第二节。
 export * from "./realm/index.js";
 
+export { canonProfileKey, canonProfileAt, chapterBoundProfile } from "./agent-memory/canon-profile.js";
 export { UserMemory } from "./agent-memory/user-memory.js";
 export { SoulEngine, type SoulHost, type SoulIdentity } from "./agent-memory/soul.js";
+export { readAgentExperience, retainAgentExperience } from "./agent-memory/experience.js";
+export {
+  defaultSoulEmotion,
+  decaySoulEmotion,
+  applyEmotionEvent,
+  renderSoulEmotionCue,
+  consolidateLivingSoulDream,
+  withoutUnscopedDream,
+  evaluateOocSignal,
+  SoulEmotionEventKindSchema,
+  SoulEmotionStateSchema,
+  SoulDreamingStateSchema,
+  type SoulEmotionEventKind,
+  type SoulEmotionState,
+  type SoulDreamingState,
+} from "./agent-memory/soul-living-state.js";
 export { SoulBlockConflictError } from "./agent-memory/soul-blocks.js";
 export { createSoulSequenceProvider, resolveSoulSequence, type SoulSequenceProvider } from "./agent-memory/soul-sequences.js";
 export { mergePersonaWorkAssessment, personaEvidenceHash, projectPersonaWorkEvidence } from "./agent-memory/persona-growth.js";
@@ -1401,8 +1424,6 @@ export {
   installCreationExpertSkillLibrary,
   type CreationExpertSkillSpec,
 } from "./creation-experts/skill-catalog.js";
-
-export { JournalDurableStorage, type DurableJournalRecord } from "./agent/runtime/journal-storage.js";
 
 export { runCreationStepSession, type CreationStepSessionOptions } from "./creation-loop/step-session.js";
 export type { CreationLoopStepRunner } from "./creation-loop/service.js";

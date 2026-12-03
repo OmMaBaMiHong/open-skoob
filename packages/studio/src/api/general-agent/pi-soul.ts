@@ -1,5 +1,5 @@
-import { SoulEngine, createSoulSequenceProvider, type AgentMessageInput, type SoulHost } from "@skoob/core";
-import { bookOwnerId, bookRole, botCanAccessBook, getAgent, readUserAvatar, GeneralAgentError, SoulBookBindings, runWithBotBooks,
+import { SoulEngine, withoutUnscopedDream, createSoulSequenceProvider, type AgentMessageInput, type SoulHost } from "@skoob/core";
+import { AgentMemoryStore, bookOwnerId, bookRole, botCanAccessBook, getAgent, readUserAvatar, GeneralAgentError, SoulBookBindings, runWithBotBooks,
   type DatabasePool, type GeneralAgentStore, type GeneralRunLease, type SkillLoader } from "@skoob/core/db";
 import { readAgentSkillAssetIds, SOUL_AUTOMATIC_BOT_WEIGHT, type SoulMemoryContextRef, type SoulSubjectRef } from "@skoob/engine-contracts";
 import { assertAgentAccessForUser } from "../resource-access.js";
@@ -10,6 +10,7 @@ interface FrozenBot {
   contextRef?: SoulMemoryContextRef;
   name: string;
   systemPrompt: string;
+  scopedDreams?: true;
   experienceRevisions: readonly string[];
   growth?: PiPersonaGrowthTarget;
 }
@@ -33,19 +34,29 @@ export class PiSoulRuntime {
       automaticPromotion: true,
       identity: (ownerId, subject) => this.identity(ownerId, subject),
       inspect: async () => {
-        const { rows } = await pool.query<{ tasks: boolean; feedback: boolean }>(`SELECT
-          to_regclass('agent_run') IS NOT NULL AND to_regclass('agent_input') IS NOT NULL AS tasks,
-          to_regclass('agent_memory_revisions') IS NOT NULL AS feedback`);
+        const [tasks, feedback] = await Promise.all([
+          pool.query<{ available: boolean }>("SELECT to_regclass('agent_run') IS NOT NULL AND to_regclass('agent_input') IS NOT NULL AS available"),
+          AgentMemoryStore.hasRevisionStorage(pool),
+        ]);
         return { engine: "pi", scheduler: "super-agent", host: "studio/general-agent",
-          tools: ["read_attachment", "load_skill"], durableTasks: Boolean(rows[0]?.tasks), feedback: Boolean(rows[0]?.feedback) };
+          tools: ["read_attachment", "load_skill"], durableTasks: tasks.rows[0]?.available === true, feedback };
       },
       bookBindings: (ownerId, subject) => this.allowedBooks(ownerId, subject),
-      memoryScope: async (ownerId, _subject, contextRef) => {
+      memoryScope: async (ownerId, subject, contextRef) => {
         if (!contextRef) return { ownerId, domain: "user", domainId: ownerId, branchKey: "main" };
         if (contextRef.kind === "book") {
+          if (!(await this.allowedBooks(ownerId, subject)).includes(contextRef.bookId)) {
+            throw new GeneralAgentError("SOUL_BOOK_NOT_BOUND", "当前 Bot 未绑定这本小说。", 403);
+          }
           const role = await bookRole(contextRef.bookId, ownerId);
           const bookOwner = role && await bookOwnerId(contextRef.bookId);
           if (bookOwner && (role === "owner" || role === "co_creator")) return { ownerId: bookOwner, domain: "book", domainId: contextRef.bookId, branchKey: "main" };
+        }
+        if (contextRef.kind === "work-team-task") {
+          return { ownerId, domain: "task", domainId: `work-team:${contextRef.taskId}`, branchKey: "main" };
+        }
+        if (contextRef.kind === "general-run") {
+          return { ownerId, domain: "task", domainId: `general-run:${contextRef.runId}`, branchKey: "main" };
         }
         throw new GeneralAgentError("SOUL_SCOPE_UNAVAILABLE", "原范围的灵魂记忆不可读取。", 403);
       },
@@ -113,7 +124,7 @@ export class PiSoulRuntime {
   }
 
   async allowedBooks(ownerId: string, subject: SoulSubjectRef): Promise<string[]> {
-    const ids = (await this.bindings.list(subject)).filter(botCanAccessBook);
+    const ids = (await this.bindings.list(subject, ownerId)).filter(botCanAccessBook);
     const roles = await Promise.all(ids.map(async id => await bookRole(id, ownerId) ? id : null));
     return roles.filter(id => id !== null);
   }
@@ -124,7 +135,22 @@ export class PiSoulRuntime {
       throw new GeneralAgentError("FORBIDDEN_RESOURCE", "只能调整自己智能体的小说关联", 403);
     }
     if (bound && !await bookRole(bookId, ownerId)) throw new GeneralAgentError("BOOK_NOT_FOUND", "小说不存在或不可访问", 404);
-    await this.bindings.set(subject, bookId, bound);
+    await this.bindings.set(subject, bookId, bound, ownerId);
+    if (!bound) {
+      // Capture lossy past-life impression upon book unbind without retaining protected plot details.
+      const row = (await this.pool.query<{ title: string | null; owner_user_id: string | null }>(
+        "SELECT title, owner_user_id FROM book WHERE slug=$1",
+        [bookId],
+      ).catch(() => ({ rows: [] }))).rows[0];
+      const memoryOwnerId = row?.owner_user_id ?? ownerId;
+      await this.engine.pastLives.capture(ownerId, subject, {
+        id: bookId,
+        title: row?.title || bookId,
+        memoryOwnerId,
+      }).catch(error => {
+        console.warn("[soul] 捕获前世印象失败（解绑仍生效）：", error instanceof Error ? error.message : String(error));
+      });
+    }
   }
 
   async submit(ownerId: string, input: AgentMessageInput) {
@@ -167,7 +193,7 @@ export class PiSoulRuntime {
     const { state: bot, persona } = context;
     const soulBot = { subjectId: bot.id, name: persona.name, sequenceId: bot.sequenceId, sequenceVersion: bot.sequenceVersion,
       stageLabel: bot.configuration.sequence.stages.find(stage => stage.stage === bot.stage)?.label ?? "终结者（Bot）" };
-    const frozen: FrozenBot = { subject: bot.subject, contextRef, ...persona, experienceRevisions: context.experienceRevisions,
+    const frozen: FrozenBot = { subject: bot.subject, contextRef, ...persona, scopedDreams: true, experienceRevisions: context.experienceRevisions,
       ...(relationship ? {} : { growth: await freezePiPersonaGrowth(this.pool, ownerId, bot.subject) }) };
     const next = { ...input, soulBot, officialPersonaId: undefined, selectedAgentAssetIds: [],
       capabilityRefs: input.capabilityRefs.filter(ref => ref.kind !== "soul-bot"), selectedSkillAssetIds: [...selected], selectedSkillVersions: versions };
@@ -182,7 +208,7 @@ export class PiSoulRuntime {
 
   persona(lease: GeneralRunLease) {
     const frozen = lease.checkpoint.soulAssembly as FrozenBot | undefined;
-    return frozen ? { name: frozen.name, systemPrompt: frozen.systemPrompt } : undefined;
+    return frozen ? { name: frozen.name, systemPrompt: frozen.scopedDreams ? frozen.systemPrompt : withoutUnscopedDream(frozen.systemPrompt) } : undefined;
   }
 
   async inScope<T>(lease: GeneralRunLease, action: () => Promise<T>): Promise<T> {

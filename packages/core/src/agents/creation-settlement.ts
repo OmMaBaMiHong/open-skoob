@@ -5,6 +5,7 @@ import {StateValidatorAgent} from './state-validator.js';
 import {getBookPersistence} from '../state/book-persistence.js';
 import {readGenreProfile} from './rules-reader.js';
 import { chapterSourceMaterials, chapterDigest, type ChapterCheckpoints } from '../creation-loop/chapter-checkpoints.js';
+import { recordMemoryHookVersions } from '../db/memory-store.js';
 import { saveChapterDraftArtifacts } from '../db/chapter-draft-store.js';
 import { withLlmCallScope } from '../llm/call-log.js';
 import { withChapterStageMaterials } from './chapter-stage-materials.js';
@@ -63,6 +64,9 @@ export async function settleCreationChapter(context:AgentContext,request:Creatio
         bookFs.writeFile(join(bookDir,'story/chapter_summaries.md'),artifacts.chapterSummariesMarkdown,'utf-8'),
         saveRuntimeStateSnapshot(bookDir,artifacts.snapshot),
       ]);
+      if (artifacts.snapshot.manifest.lastAppliedChapter === request.chapterNumber) {
+        await recordMemoryHookVersions("book", request.bookId, request.chapterNumber, artifacts.snapshot.hooks.hooks);
+      }
     } else if(legacyState&&!changes?.present) await writer.saveNewTruthFiles(bookDir,output,book.language);
   };
   // 草稿行机制(2026-10-29 老板裁决):结算渲染出的完整文件包先入 PG 草稿行,

@@ -22,12 +22,13 @@ export function dataSourceEnv(source: DataSourceName, raw: string, base: NodeJS.
     if (PROFILE_KEY.test(key)) env[key] = value;
   }
   const port = dataSourcePort(source, base);
+  const apiPort = source === "local" && base.SKOOB_STUDIO_PORT ? base.SKOOB_STUDIO_PORT : String(port);
   return { ...env, SKOOB_PUBLIC_BASE_URL: `http://localhost:${port}`,
     SKOOB_CLOUD_ORIGIN: `http://localhost:${port}`,
     SKOOB_ALLOWED_ORIGINS: `http://localhost:${port},http://127.0.0.1:${port}`,
     SKOOB_DEV_DATA_SOURCES: "1", SKOOB_DATA_SOURCE: source,
-    SKOOB_STUDIO_PORT: String(port), SKOOB_STUDIO_HOST: "127.0.0.1",
-    SKOOB_SERVE_WEB: "1", SKOOB_PROJECT_ROOT: root, SKOOB_RUNTIME: "",
+    SKOOB_STUDIO_PORT: apiPort, SKOOB_STUDIO_HOST: "127.0.0.1",
+    SKOOB_SERVE_WEB: apiPort === String(port) ? "1" : "0", SKOOB_PROJECT_ROOT: root, SKOOB_RUNTIME: "",
     SKOOB_PROCESS_ROLE: "combined", SKOOB_DATA_DIR: source === "online" ? resolve(root, ".skoob/data-sources/online") : base.SKOOB_DATA_DIR || resolve(root, ".skoob"),
     SKOOB_EXECUTION_HOST: source === "online" ? base.SKOOB_DEV_EXECUTION_HOST || `dev:${hostname().replace(/[^a-zA-Z0-9_.:-]/g, "_")}` : base.SKOOB_EXECUTION_HOST || "shared",
     SKOOB_DEV_DATA_CHILD: source === "online" ? "1" : "",

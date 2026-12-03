@@ -1,4 +1,4 @@
-import type { AgentOptions, AgentEvent } from "@earendil-works/pi-agent-core";
+import { runToolCall, type AgentMessage, type AgentOptions, type AgentEvent, type AgentToolResult } from "@earendil-works/pi-agent-core";
 import { runRuntimeSession, createExecutorContextTransform, waitForRuntimeOperation, continuedAssistantText } from "@skoob/core";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import { createNativeMemoryTools, prepareNativeMemoryContext, NATIVE_MEMORY_INSTRUCTIONS } from "@skoob/memory/native";
@@ -14,6 +14,12 @@ import { createNativeModelHost, type NativeModelBudget } from "./model-host.js";
 import { type NativeSessionHost } from "./session-host.js";
 import type { NativeMemoryBinding, NativeMemoryOperation, NativeSubtaskBinding, NativeSubtaskRequest, NativeSubtaskResult } from "@skoob/core";
 
+function uncertainResult(result: AgentToolResult, isError: boolean): string | undefined {
+  if (!isError) return;
+  const part = result.content.find(part => part.type === "text" && /^(TOOL_RESULT_UNCERTAIN|SUBTASK_RESULT_UNCERTAIN)\b/.test(part.text));
+  return part?.type === "text" ? part.text : undefined;
+}
+
 const tokenCount = z.number().finite().nonnegative();
 const usageSchema = z.object({ input: tokenCount, output: tokenCount, cacheRead: tokenCount, cacheWrite: tokenCount,
   totalTokens: tokenCount, cost: z.object({ input: tokenCount, output: tokenCount, cacheRead: tokenCount, cacheWrite: tokenCount, total: tokenCount }).optional() });
@@ -28,7 +34,7 @@ async function validateNativeReferences(directory: string, receipt: SkoobNativeT
   const root = await realpath(directory);
   for (const ref of [receipt.nativeSessionRef, receipt.nativeOutputRef]) {
     if (!ref) continue;
-    if (ref === receipt.nativeSessionRef && ref.startsWith("omp-pg:")) {
+    if (ref === receipt.nativeSessionRef && (ref.startsWith("session-pg:") || ref.startsWith("omp-pg:"))) {
       if (!validateSession) throw new Error("SUBTASK_SESSION_VALIDATOR_REQUIRED");
       await validateSession(ref); continue;
     }
@@ -70,6 +76,7 @@ export interface NativeTaskInvocation {
   signal: AbortSignal;
   assertActive(): Promise<void>;
   budget?: NativeModelBudget;
+  readAccounting?: () => Promise<{ sequence: number; requests: number; lastTaskResponse?: number; usage: SkoobNativeTaskReceipt["usage"] }>;
   session?: NativeSessionHost;
   memory?: { binding: NativeMemoryBinding; invoke(callId: string, operation: NativeMemoryOperation, signal: AbortSignal): Promise<unknown> };
   subtask?: { binding: NativeSubtaskBinding; invoke(request: NativeSubtaskRequest, signal: AbortSignal): Promise<NativeSubtaskResult> };
@@ -111,6 +118,7 @@ export async function runNativeTask(input: NativeTaskInvocation): Promise<SkoobN
   let session: Awaited<ReturnType<typeof openExecutorSession>> | undefined;
   let taskTools: ReturnType<typeof createExecutorTools> | undefined;
   let accountingFailed = false;
+  let uncertain: string | undefined;
   const runId = JSON.stringify([request.taskId, request.attempt, request.executionEpoch ?? 1, request.task]);
   let terminal = false; let yielded: unknown; let yieldError: string | undefined;
   let lastText = ""; let failure: string | undefined; let sessionRef: string | undefined;
@@ -119,30 +127,50 @@ export async function runNativeTask(input: NativeTaskInvocation): Promise<SkoobN
   try {
     validateExecutorRequest(request, input.apiKey);
     session = await openExecutorSession(request, input.session, controller.signal);
+    const resumed = session.runMessages.length > 0;
+    const previousAssistant = [...session.runMessages].reverse().find(message => message.role === "assistant");
+    const finalReply = session.runMessages.at(-1)?.role === "assistant" && previousAssistant?.stopReason === "stop";
+    if (resumed) {
+      if (input.readAccounting) {
+        const saved = await input.readAccounting();
+        sequence = saved.sequence; requests = saved.requests; Object.assign(usage, saved.usage);
+        if ((saved.lastTaskResponse ?? 0) > session.lastModelRequest) {
+          uncertain = "SUBTASK_MODEL_RESULT_UNCERTAIN: 模型已返回并记账，任务检查点尚未保存该回复";
+          throw new Error(uncertain);
+        }
+      } else {
+        for (const message of session.runMessages) if (message.role === "assistant") {
+          requests++;
+          for (const key of ["input", "output", "cacheRead", "cacheWrite", "totalTokens"] as const) usage[key] += message.usage?.[key] ?? 0;
+        }
+      }
+    }
     const model = selectedRuntimeModel(request, input.service);
-    const stream = createExecutorStream({ request, apiKey: input.apiKey, accounting, signal: controller.signal,
+    const makeStream = (taskTurn: boolean) => createExecutorStream({ request, apiKey: input.apiKey, accounting, signal: controller.signal,
       onRequest: requestId => emit({ type: "model_request", requestId, model: request.model.id, api: request.model.api }),
       onAccountingError: () => { accountingFailed = true; },
       assertActive, nextRequestId: () => `model-${++requests}`,
       onResult: async event => {
         for (const key of ["input", "output", "cacheRead", "cacheWrite", "totalTokens"] as const) usage[key] += event.usage[key];
         finishReason = event.stopReason;
-        await emit({ type: "model_result", ...event });
+        await emit({ type: "model_result", ...event, taskTurn });
       },
     });
+    const stream = makeStream(false);
     taskTools = createExecutorTools({ input, signal: controller.signal, append: session.append,
-      async onYield(data, error, type) {
+      async onYield(callId, data, error, type) {
+        if (session!.taskState?.callId === callId) return;
         if (Array.isArray(type) && !error) { for (const label of type) (sections[label] ??= []).push(data); }
         else {
           terminal = true; yieldError = error;
           yielded = Object.keys(sections).length ? { ...sections, ...(type ? { [String(type)]: data } : data === undefined ? {} : { result: data }) } : data;
         }
-        await session!.append("custom", { customType: "skoob_yield", data: { runId, terminal, yielded, yieldError, sections } });
+        await session!.append("custom", { customType: "skoob_yield", data: { runId, callId, terminal, yielded, yieldError, sections } });
       },
     });
     let tools = taskTools.tools;
     let memoryContext = "";
-    if (input.memory && request.contextPacket?.memory) {
+    if (!session.taskState?.terminal && !finalReply && input.memory && request.contextPacket?.memory) {
       const memory = { snapshot: request.contextPacket.memory, invoke: (callId: string, operation: NativeMemoryOperation, signal?: AbortSignal) => waitForRuntimeOperation(() => input.memory!.invoke(callId, operation, signal ?? controller.signal), signal ?? controller.signal), signal: controller.signal,
         summarize: async (prompt: string, signal?: AbortSignal) => {
           const result = await (await stream(model, normalizeContext({ systemPrompt: [request.systemPrompt, request.context, "只输出记忆摘要，不调用工具。"].filter(value => value !== undefined).join("\n\n"), messages: [{ role: "user", content: prompt, timestamp: Date.now() }] }), { signal })).result();
@@ -167,23 +195,35 @@ export async function runNativeTask(input: NativeTaskInvocation): Promise<SkoobN
       stream,
       commit: async record => session!.append("custom", { customType: "skoob_context_compaction", data: record }),
     });
+    let lastLengthText: string | undefined;
     const options: AgentOptions = { initialState: { model, messages: session.messages, tools, systemPrompt },
       transformContext: (messages, signal) => contextTransform(messages, signal),
-      streamFn: stream, getApiKey: () => input.apiKey, sessionId: request.sessionBinding?.logicalSessionId ?? request.taskId,
+      streamFn: makeStream(true), getApiKey: () => input.apiKey, sessionId: request.sessionBinding?.logicalSessionId ?? request.taskId,
       toolExecution: "sequential",
       beforeToolCall: async context => { controller.signal.throwIfAborted(); await assertActive();
+        if (uncertain) return { block: true, terminate: true, reason: uncertain };
         if (terminal) return { block: true, terminate: true, reason: "Task already submitted" };
       },
-      afterToolCall: async context => terminal ? { terminate: true } : context.isError ? { isError: true } : undefined,
+      afterToolCall: async context => {
+        uncertain ??= uncertainResult(context.result, context.isError);
+        return terminal || uncertain ? { terminate: true } : context.isError ? { isError: true } : undefined;
+      },
       finishTurn: ({ message }) => {
         if (message.stopReason === "error" || message.stopReason === "aborted") return;
-        if (terminal) return { action: "end" };
-        if (message.stopReason === "length") return { action: "continue" };
+        if (terminal || uncertain) return { action: "end" };
+        if (message.stopReason === "length") {
+          const text = message.content.filter(part => part.type === "text").map(part => part.text).join("").trim();
+          if (lastLengthText !== undefined && text === lastLengthText) return { action: "end" };
+          lastLengthText = text;
+          return { action: "continue" };
+        }
+        lastLengthText = undefined;
       },
     };
     const onEvent = async (event: AgentEvent) => {
       if (event.type === "message_end") {
-        await session!.append("message", { message: event.message });
+        if (uncertain && event.message.role === "toolResult") return;
+        await session!.append("message", { message: event.message, ...(event.message.role === "assistant" ? { modelRequest: requests } : {}) });
         if (event.message.role === "assistant") {
           lastText = event.message.content.filter(part => part.type === "text").map(part => part.text).join("\n");
           if (event.message.errorMessage) failure = event.message.errorMessage;
@@ -195,14 +235,32 @@ export async function runNativeTask(input: NativeTaskInvocation): Promise<SkoobN
     };
     const saved = session.taskState;
     if (saved) { terminal = saved.terminal; yielded = saved.yielded; yieldError = saved.yieldError; Object.assign(sections, saved.sections); }
-    const agent = await runRuntimeSession(() => ({ options,
-      durable: { runId, signal: controller.signal, replayHistoryEvents: false, openStorage: async () => session!.durableStorage(),
-        references: { taskId: request.taskId, attempt: request.attempt } },
-      input: { role: "user", content: request.task, timestamp: Date.now(), generalMessageId: runId } as import("@earendil-works/pi-agent-core").AgentMessage,
-      signal: controller.signal, onEvent, complete: ready => ready }));
-    lastText = continuedAssistantText(agent.state.messages);
-    const final = [...agent.state.messages].reverse().find(message => message.role === "assistant");
-    if (final?.role === "assistant") finishReason = final.stopReason;
+    if (resumed && !terminal && previousAssistant && previousAssistant.stopReason === "toolUse") {
+      const afterAssistant = session.runMessages.slice(session.runMessages.lastIndexOf(previousAssistant) + 1);
+      const paired = new Set(afterAssistant.flatMap(message => message.role === "toolResult" ? [message.toolCallId] : []));
+      for (const call of previousAssistant.content) {
+        if (call.type !== "toolCall" || paired.has(call.id)) continue;
+        const outcome = await runToolCall(call, { tools, assistantMessage: previousAssistant, context: { tools, messages: session.messages },
+          beforeToolCall: options.beforeToolCall, afterToolCall: options.afterToolCall, signal: controller.signal });
+        if (uncertain) break;
+        const message: AgentMessage = { role: "toolResult", toolCallId: call.id, toolName: call.name, ...outcome.result,
+          isError: outcome.isError, timestamp: Date.now() };
+        await session.append("message", { message });
+        session.messages.push(message);
+      }
+    }
+    const messages = terminal || finalReply || uncertain
+      ? session.messages
+      : (await runRuntimeSession(() => ({ options,
+          ...(!resumed ? { input: { role: "user", content: request.task, timestamp: Date.now(), generalMessageId: runId } as AgentMessage } : {}),
+          signal: controller.signal, onEvent, complete: ready => ready }))).state.messages;
+    lastText = continuedAssistantText(messages);
+    const final = [...messages].reverse().find(message => message.role === "assistant");
+    if (final?.role === "assistant") {
+      finishReason = final.stopReason;
+      if (resumed && final.errorMessage?.includes("BUDGET_CALL_DUPLICATE")) uncertain ??= final.errorMessage;
+    }
+    if (uncertain) failure = uncertain;
     await taskTools.drain();
     if (taskTools.failure()) failure = redact(taskTools.failure());
   } catch (error) { failure = redact(error); }
@@ -212,10 +270,10 @@ export async function runNativeTask(input: NativeTaskInvocation): Promise<SkoobN
   }
   try {
   const output = terminal && yielded !== undefined ? typeof yielded === "string" ? yielded : JSON.stringify(yielded) : lastText;
-  let status: SkoobNativeTaskReceipt["status"] = input.signal.aborted ? "cancelled" : accountingFailed ? "uncertain" : terminal && !yieldError && !failure && ["stop", "toolUse"].includes(finishReason) ? "completed" : output.trim() && !failure && !yieldError ? "partial" : "failed";
+  let status: SkoobNativeTaskReceipt["status"] = input.signal.aborted ? "cancelled" : accountingFailed || uncertain ? "uncertain" : terminal && !yieldError && !failure && ["stop", "toolUse"].includes(finishReason) ? "completed" : output.trim() && !failure && !yieldError ? "partial" : "failed";
   if (session && !controller.signal.aborted && !taskTools?.failure()) {
     try { sessionRef = await session.checkpoint(); }
-    catch (error) { failure = redact(error); status = status === "completed" || status === "partial" ? "uncertain" : "failed"; }
+    catch (error) { failure = redact(error); status = status === "completed" || status === "partial" || status === "uncertain" ? "uncertain" : "failed"; }
   }
   const receipt: SkoobNativeTaskReceipt = { status, output, ...(terminal ? { result: yielded } : {}), usage,
     finishReason: input.signal.aborted ? "aborted" : finishReason, ...(sessionRef ? { nativeSessionRef: sessionRef } : {}),

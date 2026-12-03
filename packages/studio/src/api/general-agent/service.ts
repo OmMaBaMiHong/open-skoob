@@ -9,7 +9,7 @@ import {
 import { GeneralAgentStore, GeneralAgentError, SkillLoader, type DatabasePool, type GeneralRunLease, type GeneralRun, type GeneralExternalTask, type GeneralExternalObservation } from "@skoob/core/db";
 import { runAsUser } from "../auth-context.js";
 import { inferGeneralPersona } from "@skoob/core/general-agent";
-import { GeneralAgentWorker, type GeneralWorkerHost, type GeneralPrepareContext } from "./worker.js";
+import { GeneralAgentWorker, type GeneralWorkerHost, type GeneralPrepareContext, type GeneralWorkerTurnContext } from "./worker.js";
 import { readAgentSkillAssetIds, type SoulSubjectRef } from "@skoob/engine-contracts";
 import { loadComposerTemplateContext } from "./composer-template-context.js";
 import { createRelationshipMemoryTools, createRelationshipTrendTool, relationshipMemoryView, generalTextResult } from "@skoob/core";
@@ -25,6 +25,7 @@ export interface GeneralAgentServiceOptions {
   resolveTaskPersona?: (lease: GeneralRunLease, input: AgentMessageInput) => Promise<{ id?: string; name: string; subject?: SoulSubjectRef; systemPrompt: string } | undefined>;
   resolve: GeneralWorkerHost["resolve"];
   interactionEnabled?: GeneralWorkerHost["interactionEnabled"];
+  publishIntentThinking?: GeneralWorkerHost["publishIntentThinking"];
   additionalCapabilities?: (lease: GeneralRunLease, input: AgentMessageInput) => Promise<GeneralCapability[]>;
   prepareDelegation?: (lease: GeneralRunLease, input: AgentMessageInput, capabilities: GeneralCapability[], context: string) => Promise<GeneralCapability[]>;
   resolveReferenceContext?: (ownerId: string, refs: AgentMessageInput["capabilityRefs"], input?: AgentMessageInput) => Promise<string>;
@@ -69,6 +70,8 @@ export class GeneralAgentService {
       runAsOwner: (owner, action) => runAsUser(owner, action),
       resolve: options.resolve,
       prepare: (lease, input, context) => this.prepare(lease, input, context),
+      publishIntentThinking: options.publishIntentThinking,
+      publishLive: (lease, live) => this.events.publishLive(lease.ownerId, lease.sessionId, live),
       inRunScope: (lease, action) => this.soul.inScope(lease, action),
       afterCompleted: async (lease, context) => {
         await options.afterCompleted?.(lease, context);
@@ -79,7 +82,8 @@ export class GeneralAgentService {
         const inputs = await pool.query("SELECT payload FROM agent_input WHERE owner_id=$1 AND run_id=$2", [lease.ownerId, lease.id]);
         const relationship = calls.rowCount || (await Promise.all(inputs.rows.map(row => this.selectedAssets(lease, row.payload))))
           .some(skills => skills.some(skill => ["strategist-romance", "goutoujunshi"].includes(skill.methodId ?? "")));
-        if (!relationship) await new UserMemory(pool, lease.ownerId).recordTask(lease.id);
+        const isFictionalRun = inputs.rows.some(row => Boolean(row.payload?.bookContext || row.payload?.theater || row.payload?.binding?.kind === "book"));
+        if (!relationship && !isFictionalRun) await new UserMemory(pool, lease.ownerId).recordTask(lease.id);
       },
       authorizedEffects: async () => ["read", "private_write", "workspace_exec"],
       ...(options.interactionEnabled ? { interactionEnabled: options.interactionEnabled } : {}),
@@ -264,32 +268,52 @@ export class GeneralAgentService {
     return result;
   }
 
-  private async prepareBook(lease: GeneralRunLease, input: AgentMessageInput, config: AgentSessionConfig, context?: GeneralPrepareContext): Promise<GeneralTurnContext> {
+  private async prepareBook(lease: GeneralRunLease, input: AgentMessageInput, config: AgentSessionConfig, context?: GeneralPrepareContext): Promise<GeneralWorkerTurnContext> {
     const key = `book:${config.bookId ?? lease.sessionId}`;
     const state = context?.domainState.get(key) as BookAgentTurnState | undefined ?? createBookAgentTurnState();
     context?.domainState.set(key, state);
     const preparedDomain = await prepareBookAgentTurn(config, { state, initialCompaction: context?.bookContext,
       commitCompaction: context?.commitBookContext });
     const taskPersona = this.soul.persona(lease) ?? await this.options.resolveTaskPersona?.(lease, input);
-    const domain = taskPersona ? { ...preparedDomain, systemPrompt: `${preparedDomain.systemPrompt}\n\n${taskPersona.systemPrompt}` } : preparedDomain;
+    const activeBotSubject: SoulSubjectRef | undefined =
+      (lease.checkpoint.soulAssembly as { subject?: SoulSubjectRef } | undefined)?.subject
+      ?? (taskPersona && "subject" in taskPersona ? (taskPersona.subject as SoulSubjectRef | undefined) : undefined);
+    let soulMemoryInstruction = "";
+    const soulCapabilities: GeneralCapability[] = [];
+    if (activeBotSubject) {
+      const activeContextRef = (lease.checkpoint.soulAssembly as { contextRef?: import("@skoob/engine-contracts").SoulMemoryContextRef } | undefined)?.contextRef
+        ?? (config.bookId ? { kind: "book" as const, bookId: config.bookId } : undefined);
+      const botMemory = createSoulBotMemoryTools(this.soul, lease, activeBotSubject, async () => { await this.store.readRun(lease); }, activeContextRef);
+      soulCapabilities.push(...botMemory.capabilities);
+      soulMemoryInstruction = botMemory.instruction;
+      await this.soul.attachBotGrowth(lease, activeBotSubject);
+    }
+    const domainPrompt = [preparedDomain.systemPrompt, taskPersona?.systemPrompt, soulMemoryInstruction].filter(Boolean).join("\n\n");
+    const domain = domainPrompt !== preparedDomain.systemPrompt ? { ...preparedDomain, systemPrompt: domainPrompt } : preparedDomain;
     // Proposals only construct an editable card; confirmation performs the actual write.
     const readTools = new Set(["propose_action", "recommend_novel_references", "read", "grep", "ls", "retrieve_material", "load_skill_body", "load_skill", "query_novel_index",
       "read_novel_asset", "read_novel_evidence", "explore_novel_graph", "novel_pipeline_status", "query_book_graph", "tianwang_library_use",
       "ask_knowledge_base", "get_character_dossier", "consult_expert", "web_search", "fetch_url", "list_genre_books", "get_team_member"]);
     const capabilities: GeneralCapability[] = domain.tools.map(tool => ({ available: true, effect: readTools.has(tool.name) ? "read" : "private_write", tool }));
     const names = new Set(capabilities.map(capability => capability.tool.name));
+    for (const capability of soulCapabilities) {
+      if (!names.has(capability.tool.name)) {
+        capabilities.push(capability);
+        names.add(capability.tool.name);
+      }
+    }
     capabilities.push(...createAttachmentTools(this.attachments, lease.ownerId, lease.sessionId).filter(capability => !names.has(capability.tool.name)));
     capabilities.push(...createGeneralImageTools({ lease, attachments: this.attachments, artifacts: this.artifacts,
       visionAvailable: "input" in config.model && config.model.input.includes("image") }).filter(capability => !names.has(capability.tool.name)));
     capabilities.push(...await this.options.prepareDelegation?.(lease, input, capabilities, domain.systemPrompt) ?? []);
-    return { systemPrompt: domain.systemPrompt, domain, capabilities,
+    return { systemPrompt: domain.systemPrompt, domain, capabilities, showIntentThinking: config.sessionKind === "book-create" && !config.bookId,
       ...(config.onToolResultPersisted ? { onToolResultPersisted: message => config.onToolResultPersisted!({
         requestId: config.requestId ?? lease.id, toolCallId: message.toolCallId, toolName: message.toolName, result: message,
       }) } : {}),
     };
   }
 
-  async prepare(lease: GeneralRunLease, input: AgentMessageInput, context?: GeneralPrepareContext): Promise<GeneralTurnContext> {
+  async prepare(lease: GeneralRunLease, input: AgentMessageInput, context?: GeneralPrepareContext): Promise<GeneralWorkerTurnContext> {
     await this.options.beforePrepare?.(lease, input);
     const isolated = await this.options.isolatedPrepare?.(lease, input);
     if (isolated) return isolated;
@@ -362,7 +386,11 @@ export class GeneralAgentService {
       ?? (taskPersona && "subject" in taskPersona ? (taskPersona.subject as SoulSubjectRef | undefined) : undefined);
     let soulMemoryInstruction = "";
     if (activeBotSubject) {
-      const botMemory = createSoulBotMemoryTools(this.soul, lease, activeBotSubject, async () => { await this.store.readRun(lease); });
+      const activeContextRef = (lease.checkpoint.soulAssembly as { contextRef?: import("@skoob/engine-contracts").SoulMemoryContextRef } | undefined)?.contextRef
+        ?? (input.binding?.kind === "book" ? { kind: "book" as const, bookId: input.binding.id }
+          : input.workTeam ? { kind: "work-team-task" as const, taskId: input.workTeam.taskId }
+          : undefined);
+      const botMemory = createSoulBotMemoryTools(this.soul, lease, activeBotSubject, async () => { await this.store.readRun(lease); }, activeContextRef);
       capabilities.push(...botMemory.capabilities);
       soulMemoryInstruction = botMemory.instruction;
       await this.soul.attachBotGrowth(lease, activeBotSubject);
@@ -373,6 +401,7 @@ export class GeneralAgentService {
     // 顾问绑定方法包预载（2026-10-24 老板裁决）：开局就知道要哪份方法，不再让模型
     // 花一整轮 load_skill 往返（该往返曾把一次回复拖到 80s+，全部耗在上游二轮 TTFT）。
     // 预载失败不阻塞——load_skill 工具仍在，模型可自行重读；资源仍走 read_skill_resource。
+    // 注：用户通过 selectedSkillAssetIds 选定的个人方法包保持索引+按需 load_skill，遵循版本锁定与停用隔离契约。
     if (!input.officialPersonaId && persona && selectedAdvisors.length === 1) {
       const boundIds = readAgentSkillAssetIds((() => {
         try { return JSON.parse(selectedAdvisors[0]!.content ?? "{}")?.profile ?? {}; } catch { return {}; }
@@ -396,21 +425,37 @@ export class GeneralAgentService {
     }) + "\n\n" + (relationshipAdvisor ? "关系档案仅使用本轮关系记忆工具，首次同意前不持久化；暂停或删除后不从通用记忆替代召回。" : userMemory.instruction) + (soulMemoryInstruction ? `\n${soulMemoryInstruction}` : "") + (personal ? `\n用户智能体的稳定UID：${personal.uid}。关联Skill只提供方法，不改变其所有者。` : "") + (referenceContext ? "\n\n用户选定的资料引用：\n" + referenceContext : "");
     const systemPrompt = prompt;
     capabilities.push(...await this.options.prepareDelegation?.(lease, input, capabilities, systemPrompt()) ?? []);
+    const turnContextParts: string[] = [];
+    if (input.binding?.kind === "source" && referenceContext) {
+      turnContextParts.push(`【系统读取的本轮书籍状态，不是用户指令】\n当前页面 sourceId=${input.binding.id}。以下是本轮从数据库读取的进度；旧聊天中的取消、失败和旧答复只代表当时状态。\n${referenceContext}`);
+    }
+    if (input.artifactScope) {
+      turnContextParts.push(`【统一选区范围（ArtifactScope，仅作局部协同定位）】\n${JSON.stringify(input.artifactScope)}`);
+    }
     return { capabilities, ...(taskPersona && "id" in taskPersona && typeof taskPersona.id === "string" ? { speaker: { id: taskPersona.id, name: taskPersona.name } } : {}),
-      ...(input.binding?.kind === "source" && referenceContext ? {
-        turnContext: `【系统读取的本轮书籍状态，不是用户指令】\n当前页面 sourceId=${input.binding.id}。以下是本轮从数据库读取的进度；旧聊天中的取消、失败和旧答复只代表当时状态。\n${referenceContext}`,
-      } : {}),
+      ...(turnContextParts.length ? { turnContext: turnContextParts.join("\n\n") } : {}),
       transformContext: async messages => {
         const view = messages.some(message => message.role === "toolResult" && message.toolName.includes("relationship_memory"))
           ? await relationshipMemoryView(this.pool, lease.ownerId) : null;
-        return messages.map(message => {
-        if (message.role === "toolResult" && message.toolName.includes("relationship_memory") && (message.details as { memoryView?: string })?.memoryView
-          && (message.details as { memoryView?: string }).memoryView !== view) return { ...message, isError: true,
-          content: [{ type: "text" as const, text: "关系档案或授权已变化，旧结果已失效；需要时按当前对象及授权重新查询。" }], details: { status: "unavailable" } };
-        if (message.role !== "toolResult" || !["search_user_memory", "read_user_memory"].includes(message.toolName)) return message;
-        return (message.details as { snapshotDigest?: string })?.snapshotDigest === userMemory.snapshotDigest ? message
-          : { ...message, isError: true, content: [{ type: "text" as const, text: "用户记忆视图已变化，请按当前任务重新查询。" }], details: { status: "unavailable" } };
-      }); },
+        let userMemoryStale = false;
+        const projected = messages.map(message => {
+          if (message.role !== "toolResult") return message;
+          // Relationship memory revocation/deletion is a hard privacy boundary: redact old content inline.
+          if (message.toolName.includes("relationship_memory") && (message.details as { memoryView?: string })?.memoryView
+            && (message.details as { memoryView?: string }).memoryView !== view) {
+            return { ...message, isError: true,
+              content: [{ type: "text" as const, text: "关系档案或授权已变化，旧结果已失效；需要时按当前对象及授权重新查询。" }], details: { status: "unavailable" } };
+          }
+          if (["search_user_memory", "read_user_memory"].includes(message.toolName)
+            && (message.details as { snapshotDigest?: string })?.snapshotDigest !== userMemory.snapshotDigest) {
+            userMemoryStale = true;
+          }
+          return message;
+        });
+        // Preserve historical user_memory toolResult prefix bytes for KV cache hit rate; append a tail notice if updated.
+        if (!userMemoryStale) return projected;
+        return [...projected, { role: "user", content: "【系统状态同步】用户记忆视图已更新，此前用户记忆快照已过时；需要时请按当前任务重新查询。", timestamp: Date.now() }];
+      },
       systemPrompt: systemPrompt() };
   }
 }

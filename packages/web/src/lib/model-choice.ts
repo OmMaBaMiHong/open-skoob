@@ -8,10 +8,26 @@ export interface StoredModelChoice {
   readonly name: string;
 }
 const EVENT = "skoob:model-choice";
+const IMAGE_EVENT = "skoob:image-model-choice";
 export const MODEL_THINKING_EVENT = "skoob:model-thinking-changed";
 export const MODEL_CONFIG_CHANGED = "skoob:model-config-changed";
 let choice: StoredModelChoice | null = null;
 let owner: string | undefined;
+let imageChoice: StoredModelChoice | null = null;
+let imageOwner: string | undefined;
+
+const IMAGE_SERVICE_RE = /(?:生图|绘画|画图|制图|image|flux|midjourney|ideogram|jimeng|seedream|dall[-_]?e)/iu;
+const IMAGE_MODEL_RE = /(?:^|[-_/.:])(?:agnes-image|gpt-image|dall[-_]?e|flux|sdxl|stable-diffusion|seedream|kolors|imagen|ideogram|recraft|wanx|cogview|midjourney|mj|jimeng|kling-image|qwen-image|gemini-[^/\s]*image)(?:$|[-_/.:\d])|(?:^image-|[-_]image(?:$|[-_\d]))/iu;
+const VIDEO_MODEL_RE = /(?:^|[-_/.:])(?:agnes-video|sora|veo|kling|runway|pika|minimax-h3|hailuo|vidu|wan2|luma|seedance|grok-imagine-video)(?:$|[-_/.:\d])|(?:^video-|[-_]video(?:$|[-_\d]))/iu;
+
+export function isImageOnlyModel(serviceLabel: string, serviceKey: string, modelId: string, modelName = ""): boolean {
+  if (isVideoOnlyModel(modelId, modelName)) return false;
+  return IMAGE_SERVICE_RE.test(`${serviceLabel} ${serviceKey}`) || IMAGE_MODEL_RE.test(`${modelId} ${modelName}`);
+}
+
+export function isVideoOnlyModel(modelId: string, modelName = ""): boolean {
+  return VIDEO_MODEL_RE.test(`${modelId} ${modelName}`);
+}
 
 /*
  * 思考模式（2026-10-04）：用户在模型菜单顶部的显式表态，随聊天请求透传。
@@ -71,23 +87,46 @@ export function subscribeModelChoice(cb: () => void): () => void {
     window.removeEventListener(AUTH_CHANGED_EVENT, cb);
   };
 }
+export function readImageModelChoice(): StoredModelChoice | null {
+  const currentOwner = readAuth()?.userId;
+  if (imageOwner !== currentOwner) { imageChoice = null; imageOwner = currentOwner; }
+  return imageChoice;
+}
+export function writeImageModelChoice(value: StoredModelChoice | null): void {
+  imageOwner = readAuth()?.userId;
+  imageChoice = value;
+  window.dispatchEvent(new Event(IMAGE_EVENT));
+}
+export function subscribeImageModelChoice(cb: () => void): () => void {
+  window.addEventListener(IMAGE_EVENT, cb);
+  window.addEventListener(AUTH_CHANGED_EVENT, cb);
+  return () => {
+    window.removeEventListener(IMAGE_EVENT, cb);
+    window.removeEventListener(AUTH_CHANGED_EVENT, cb);
+  };
+}
 if (typeof window !== "undefined") window.addEventListener(AUTH_CHANGED_EVENT, () => {
   writeModelChoice(null);
+  writeImageModelChoice(null);
   // 登录身份切换：思考表态缓存立即失效，下次读从新身份的 storage 重新加载。
   thinking = undefined;
   thinkingOwner = undefined;
 });
-// 跨窗口只通知“配置变了，请重新查库”，不传递模型选择或默认值。
+// 跨窗口只传递刷新信号，目录和选择由各窗口按当前用户读取。
 const configChannel = typeof window !== "undefined" && typeof BroadcastChannel !== "undefined"
   ? new BroadcastChannel(MODEL_CONFIG_CHANGED) : null;
 if (configChannel) configChannel.onmessage = event => {
-  if (event.data?.resetChoice === true) writeModelChoice(null);
-  window.dispatchEvent(new Event(MODEL_CONFIG_CHANGED));
+  if (event.data?.resetChoice === true) { writeModelChoice(null); writeImageModelChoice(null); }
+  dispatchModelConfigChanged(event.data?.refreshedService);
 };
-export function notifyModelConfigChanged(resetChoice = false): void {
-  if (resetChoice) writeModelChoice(null);
-  window.dispatchEvent(new Event(MODEL_CONFIG_CHANGED));
-  configChannel?.postMessage({ resetChoice });
+function dispatchModelConfigChanged(refreshedService?: string, source?: unknown): void {
+  const detail = source !== undefined ? { refreshedService, source } : refreshedService;
+  window.dispatchEvent(new CustomEvent(MODEL_CONFIG_CHANGED, { detail }));
+}
+export function notifyModelConfigChanged(resetChoice = false, refreshedService?: string, source?: unknown): void {
+  if (resetChoice) { writeModelChoice(null); writeImageModelChoice(null); }
+  dispatchModelConfigChanged(refreshedService, source);
+  configChannel?.postMessage({ resetChoice, refreshedService });
 }
 export function modelChoiceParams(): { model?: string; service?: string } {
   const current = readModelChoice();

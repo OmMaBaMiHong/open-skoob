@@ -139,6 +139,15 @@ it("keeps a later author edit to the formal prose during ordinary downstream rec
   await persistence.saveChapters("recovery-book", [{ meta: { number: 2, title: "来信", status: "ready-for-review", createdAt: "now", updatedAt: "now" }, objectPath: "chapters/0002_来信.md", contentSha256: digest(edited) }]);
   await persistence.putFile("recovery-book", "chapters/0002_来信.md", edited);
   save.mockImplementation(async (_dir: string, output: { content: string }) => { await getBookPersistence().putFile("recovery-book", "chapters/0002_来信.md", `# 第2章 来信\n${output.content}`); });
+  const read = persistence.readFile.bind(persistence);
+  const unavailable = vi.spyOn(persistence, "readFile").mockImplementation((book, path) => {
+    if (path === "chapters/0002_来信.md") throw new Error("temporarily unavailable");
+    return read(book, path);
+  });
+  try {
+    await expect(new CreationCycleAgent(context as never).writeChapter({ ...request(), parentExecution: { ...request().parentExecution, attempt: 2 } })).rejects.toThrow("temporarily unavailable");
+    expect(await read("recovery-book", "chapters/0002_来信.md")).toBe(edited);
+  } finally { unavailable.mockRestore(); }
   const resumed = await new CreationCycleAgent(context as never).writeChapter({ ...request(), parentExecution: { ...request().parentExecution, attempt: 2 } });
   expect(resumed.content).toBe(edited);
   expect(await persistence.readFile("recovery-book", "chapters/0002_来信.md")).toBe(edited);

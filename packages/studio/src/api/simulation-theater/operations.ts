@@ -131,7 +131,7 @@ export function createSimulationTheaterOperations(options: TheaterOperationsOpti
     if (!options.sinkTheater || added <= 0) return;
     const all = await listChatMessages(session.id, { limit: 2000 }).catch(() => []);
     const chunk = theaterSinkChunk(all, added);
-    if (chunk) options.sinkTheater({ bookId, runId: `theater-${session.uid}-${chunk.index}`, trajectory: chunk.trajectory });
+    if (chunk) options.sinkTheater({ bookId, runId: `theater-${session.uid}-${chunk.index}`, trajectory: { ...chunk.trajectory, theaterVisibility: session.kind } });
   };
 
   /** 正在自演的群（同一个群同一时刻只演一段）。 */

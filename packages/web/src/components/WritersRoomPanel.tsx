@@ -7,7 +7,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  fetchRoomState, handOverRoomPen, postRoomProposal, saveRoomSettings, voteRoomReview,
+  fetchWorkbenchRoom, handOverRoomPen, postRoomProposal, saveRoomSettings, voteRoomReview,
   type RoomReview, type RoomState,
 } from "../lib/api";
 import { Button } from "./ui/Button";
@@ -36,7 +36,7 @@ export function WritersRoomPanel({ bookId, refreshKey, onPendingChange }: { book
   const [editing, setEditing] = useState<RoomState["settings"] | null>(null);
 
   const reload = useCallback(async () => {
-    try { setRoom(await fetchRoomState(bookId)); }
+    try { setRoom(await fetchWorkbenchRoom(bookId)); }
     catch { /* 编剧室读不到不影响写作页 */ }
   }, [bookId]);
 

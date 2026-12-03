@@ -11,7 +11,7 @@ export function BookGraphPreview({ preview, background = false }: { preview: Pre
   const center = background ? { x: 279, y: 70 } : { x: 256, y: 112 };
   const positions = background ? BACKGROUND_POSITIONS : POSITIONS;
   return <svg className={`book-graph-preview${background ? " is-background" : ""}`} viewBox="0 0 520 238" role="img" aria-label={`${preview.protagonist.label}的关系网，${preview.relationCount}条直接关系，${preview.neighborCount}个关联节点`}>
-    <defs><linearGradient id={`preview-line-${id}`}><stop stopColor="#ff762c" /><stop offset="1" stopColor="#ca432c" /></linearGradient></defs>
+    <defs><linearGradient id={`preview-line-${id}`}><stop stopColor="var(--graph-preview-start)" /><stop offset="1" stopColor="var(--graph-preview-end)" /></linearGradient></defs>
     {preview.neighbors.map((node, index) => {
       const [x, y] = positions[index]!;
       const edge = preview.edges.find(edge => edge.source === node.id || edge.target === node.id);

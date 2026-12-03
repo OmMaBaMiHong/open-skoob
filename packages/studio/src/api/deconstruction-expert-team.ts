@@ -26,7 +26,9 @@ export async function syncDeconstructionExpertTeam(graph: GraphWritePort, slug: 
   let count = 0;
   for (const { nodeId, entity: e } of rows) {
     const str = (key: string) => typeof e[key] === "string" ? e[key] as string : "";
-    if (!str("name").trim() || !["persona", "bio", "summary", "goal", "abilities", "profile_extra"].some(key => str(key).trim())) continue;
+    const kind = normalizeAgentKind(str("type") || "concept");
+    const hasProfile = ["persona", "bio", "summary", "goal", "abilities", "profile_extra"].some(key => str(key).trim());
+    if (!str("name").trim() || (kind !== "character" && !hasProfile)) continue;
     const record = (value: unknown): Record<string, unknown> => {
       if (typeof value === "string") { try { const parsed: unknown = JSON.parse(value); return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string,unknown> : {}; } catch { return {}; } }
       return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string,unknown> : {};
@@ -49,7 +51,7 @@ export async function syncDeconstructionExpertTeam(graph: GraphWritePort, slug: 
     }
     claimed.add(uid);
     const saved = await upsertAgent({ uid, origin: `book:${graphId}`, graphId, ownerUserId, name: str("name"), status: "active",
-      kind: normalizeAgentKind(str("type") || "concept"), agentType: str("agent_type"), tier: str("tier"),
+      kind, agentType: str("agent_type"), tier: str("tier"),
       plotWeight: Number(e.plot_weight) || 0, persona: str("persona"), bio: str("bio"), appearance: str("appearance"),
       goal: str("goal"), conflict: str("conflict"), abilities: str("abilities"), relationships: str("relationships"),
       profileExtra: record(e.profile_extra ?? e.profile_extra_json ?? e.profileExtra), fieldStates: record(e.field_states) as Record<string,string>,

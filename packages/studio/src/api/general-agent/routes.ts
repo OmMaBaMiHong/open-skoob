@@ -4,7 +4,7 @@ import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { DocumentError, WorkflowVersionConflictError, GENERAL_ATTACHMENT_MAX_BYTES, type GeneralAttachmentService, type GeneralArtifactService } from "@skoob/core";
-import { AgentInteractionBindingSchema, AgentInteractionCommandSchema, type AgentInteractionBinding, AgentMessageInputSchema, type AgentMessageInput } from "@skoob/core/general-agent";
+import { AgentInteractionBindingSchema, AgentInteractionCommandSchema, type AgentInteractionBinding, AgentMessageInputSchema, type AgentMessageInput, type PublicEvent } from "@skoob/core/general-agent";
 import { GeneralAgentError, type GeneralAgentStore, type SkillLoader, type WorkTeamStore } from "@skoob/core/db";
 import { identityOf, requireFeature } from "../auth-context.js";
 import type { GeneralPreviewService } from "./preview-service.js";
@@ -90,7 +90,7 @@ export function createGeneralAgentRoutes(deps: GeneralAgentRouteDependencies) {
   });
   app.get(`${base}/skills`, async c => {
     if (!deps.skills) throw new GeneralAgentError("SKILLS_UNAVAILABLE", "技能目录暂不可用", 503);
-    const skills = (await deps.skills.catalog(c.get("ownerId"))).filter(skill => skill.enabled !== false);
+    const skills = (await deps.skills.catalog(c.get("ownerId"))).filter(skill => skill.catalogGroup === "strategist" || skill.enabled !== false);
     return c.json({ skills: skills.map(skill => ({ assetId: skill.assetId, id: skill.id, title: skill.title,
       description: skill.description ?? "", catalogGroup: skill.catalogGroup, version: Number(skill.version), creatorName: skill.creatorName ?? "", subtype: skill.subtype })) });
   });
@@ -153,8 +153,11 @@ export function createGeneralAgentRoutes(deps: GeneralAgentRouteDependencies) {
       stream.onAbort(() => lifetime.abort());
       const subscription = await deps.events?.subscribe(owner, sessionId);
       try {
+        let more = false;
         while (!stream.aborted) {
-          const events = await deps.store.readEvents(owner, sessionId, cursor);
+          const replay = subscription?.takeReplay() ?? true;
+          const events: PublicEvent[] = replay || more ? await deps.store.readEvents(owner, sessionId, cursor) : [];
+          more = events.length === 500;
           for (const event of events) {
             await stream.writeSSE({ id: String(event.seq), event: event.type, data: JSON.stringify(event) });
             cursor = event.seq;
@@ -162,7 +165,10 @@ export function createGeneralAgentRoutes(deps: GeneralAgentRouteDependencies) {
           if (subscription?.takeAttachments()) await stream.writeSSE({ event: "attachments", data: JSON.stringify({
             sessionId, attachments: await deps.attachments.list(owner, sessionId),
           }) });
-          if (events.length === 500) continue;
+          for (const live of subscription?.takeLiveEvents() ?? []) {
+            await stream.writeSSE({ event: "live", data: JSON.stringify({ sessionId, live }) });
+          }
+          if (more) continue;
           await stream.writeSSE({ event: "heartbeat", data: JSON.stringify({ cursor }) });
           if (subscription) await subscription.wait(lifetime.signal);
           else await stream.sleep(30_000);

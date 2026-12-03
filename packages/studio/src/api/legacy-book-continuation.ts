@@ -39,10 +39,23 @@ export async function readLegacyContinuation(
   if (written.length && steps.length < 4) throw new Error("已有正文的基础档案不完整，请先补齐世界观与全书大纲再接续。");
   for (const [index, chapter] of written.entries()) {
     if (chapter.meta.number !== index + 1) throw new Error("章节索引不连续，请先修复缺失章节，避免覆盖已有正文。");
-    const content = await read(chapter.objectPath);
-    if (!content.trim()) throw new Error(`第 ${chapter.meta.number} 章正文暂时读取失败，请稍后重试。`);
-    const priorPlan = await read(`story/runtime/chapter-${String(chapter.meta.number).padStart(4, "0")}.plan.md`);
-    steps.push({ id: `chapter_write-${chapter.meta.number}`, output: { content, title: chapter.meta.title, wordCount: chapter.meta.wordCount, ...(priorPlan ? { priorChapterPlan: { chapter_num: chapter.meta.number, title: chapter.meta.title, memo: priorPlan } } : {}) }, sourceFiles: [chapter.objectPath], requiresReview: index === written.length - 1 && chapter.meta.status === "ready-for-review" });
+    const needsReview = index === written.length - 1 && chapter.meta.status === "ready-for-review";
+    const content = needsReview ? await read(chapter.objectPath) : undefined;
+    if (needsReview && !content?.trim()) throw new Error(`第 ${chapter.meta.number} 章正文暂时读取失败，请稍后重试。`);
+    const outlinePath = `story/runtime/chapter-${String(chapter.meta.number).padStart(4, "0")}.plan.md`;
+    const memo = await read(outlinePath);
+    // 已确认的历史章节权威正文保存在 chapters/ 真相源中，不再向工作流计划重复塞入几百章全文。
+    steps.push({
+      id: `chapter_write-${chapter.meta.number}`,
+      output: {
+        ...(needsReview ? { content } : {}),
+        title: chapter.meta.title,
+        wordCount: chapter.meta.wordCount,
+      },
+      ...(memo ? { chapterOutline: { path: outlinePath, memo } } : {}),
+      sourceFiles: [chapter.objectPath],
+      requiresReview: needsReview,
+    });
   }
   // No new generation in this request. For foundation-only books stop at the last imported review.
   if (!written.length) steps[steps.length - 1] = { ...steps[steps.length - 1]!, requiresReview: true };

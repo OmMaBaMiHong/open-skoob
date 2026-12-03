@@ -4,12 +4,13 @@ import { waitForRuntimeOperation, type NativeSubtaskRequest, type NativeSubtaskR
 import type { NativeTaskInvocation } from "./task-executor.js";
 
 export const YIELD_DESCRIPTION = "Submit subagent output. Submit success as {\"data\":<your output>} or failure as {\"error\":\"message\"}. Omit `type` for a terminal result. A non-empty string array in `type` submits incremental sections; a string is terminal.";
-export const toolResult = (value: unknown) => ({ content: [{ type: "text" as const, text: typeof value === "string" ? value : JSON.stringify(value ?? null) }], details: value });
+export const toolResult = (value: unknown) => ({ content: [{ type: "text" as const, text: typeof value === "string" ? value : JSON.stringify(value ?? null) }], details: value,
+  ...(value && typeof value === "object" && "isError" in value && value.isError === true ? { isError: true } : {}) });
 
 export function createExecutorTools(options: {
   input: NativeTaskInvocation; signal: AbortSignal;
   append(type: string, data: Record<string, unknown>): Promise<void>;
-  onYield(data: unknown, error?: string, type?: string | string[]): void | Promise<void>;
+  onYield(callId: string, data: unknown, error?: string, type?: string | string[]): void | Promise<void>;
 }) {
   const { input, signal } = options;
   const tools: AgentTool[] = input.request.tools.map(tool => ({ ...tool, label: tool.name, replay: "safe", parameters: tool.parameters as AgentTool["parameters"],
@@ -18,11 +19,11 @@ export function createExecutorTools(options: {
   tools.push({ name: "yield", replay: "safe", label: "Yield", description: YIELD_DESCRIPTION,
     parameters: { type: "object", properties: { data: input.request.outputSchema ?? {}, error: { anyOf: [{ type: "string" }, { type: "null" }] },
       type: { anyOf: [{ type: "string" }, { type: "array", minItems: 1, items: { type: "string" } }, { type: "null" }] } }, additionalProperties: false } as AgentTool["parameters"],
-    async execute(_callId, raw) {
+    async execute(callId, raw) {
       const args = raw as { data?: unknown; error?: string | null; type?: string | string[] | null };
       const error = args.error?.trim() || undefined;
       if (!Object.hasOwn(args, "data") && !error) throw new Error("Submit data or a non-empty error");
-      await options.onYield(args.data, error, args.type ?? undefined);
+      await options.onYield(callId, args.data, error, args.type ?? undefined);
       return toolResult({ status: error ? "aborted" : "success", data: args.data, ...(error ? { error } : {}) });
     },
   });

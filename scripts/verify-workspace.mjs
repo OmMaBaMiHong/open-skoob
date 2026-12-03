@@ -60,8 +60,9 @@ export function runVerification(mode, { execute = spawnSync, env = process.env }
   const commands = [];
   if (mode !== "agent-runner") {
     // Reuse the application dependency closure, excluding the clients and server
-    // themselves. Serialize builds to bound memory and avoid stale dist imports.
-    commands.push(["pnpm", ["-r", "--workspace-concurrency=1", "--filter", "@skoob/studio^...", "--filter", "@skoob/studio-v2^...", "build"]]);
+    // themselves. Publish only changed files when the local workbench is watching.
+    const buildScript = env.CI && env.CI !== "false" ? "build" : "build:verify";
+    commands.push(["pnpm", ["-r", "--workspace-concurrency=1", "--filter", "@skoob/studio^...", "--filter", "@skoob/studio-v2^...", buildScript]]);
   }
   if (mode === "test" || mode === "typecheck") {
     for (const pkg of packages) {

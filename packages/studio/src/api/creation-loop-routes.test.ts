@@ -247,20 +247,20 @@ describe("creation loop routes", () => {
     const sawRunning = await waitFor(() =>
       events.some((entry) => {
         if (entry.event !== "creation-loop:advanced") return false;
-        const payload = entry.payload as { snapshot?: { steps?: Array<{ id: string; status: string }> } };
-        return (payload.snapshot?.steps ?? []).some((step) => step.status === "running");
+        const payload = entry.payload as { progress?: { steps?: Array<{ id: string; status: string }> } };
+        return (payload.progress?.steps ?? []).some((step) => step.status === "running");
       }),
     );
     expect(sawRunning).toBe(true);
 
-    // 后台推进最终落地为世界观待确认。
+    // 后台推进默认自动确认各步并推进至完成。
     const settled = await pollUntil(
       app,
       loopId,
-      (s) => s.currentStepId === "worldview" && s.status === "awaiting_review",
+      (s) => s.status === "succeeded",
       10_000,
     );
-    expect(settled.status).toBe("awaiting_review");
+    expect(settled.status).toBe("succeeded");
   });
 
   it("confirming a step auto-advances and runs the next step (worldview LLM)", async () => {
@@ -430,12 +430,12 @@ describe("creation loop routes", () => {
 
     const settled = await pollUntil(
       app, loopId,
-      (s) => s.currentStepId === "worldview" && s.status === "awaiting_review",
+      (s) => s.status === "succeeded",
       10_000,
     );
-    expect(settled.status).toBe("awaiting_review");
+    expect(settled.status).toBe("succeeded");
     // 双跑的话世界观会被生成两次 —— attempt 会涨到 2。
-    expect(settled.steps.find((s) => s.id === "worldview")?.status).toBe("awaiting_review");
+    expect(settled.steps.find((s) => s.id === "worldview")).toMatchObject({ status: "confirmed", attempt: 1 });
   });
 });
 
@@ -550,4 +550,36 @@ it("keeps an explicit pause resumable and never broadcasts it as an error", asyn
   expect((await service.status(loopId)).status).toBe("paused");
   expect(events.filter(entry => entry.event === "creation-loop:error")).toEqual([]);
   await expect(service.resume(loopId)).resolves.toMatchObject({ status: "running" });
+});
+
+it("defaults auto-run to true and auto-confirms regenerated steps without leaving them awaiting review", async () => {
+  const { app, service } = makeApp();
+  const bookId = `auto-confirm-${Date.now()}`;
+  await saveBook({ id: bookId, title: "默认自动确认" } as never, "author-1");
+
+  const defaultAutoRun = await runAsUser("author-1", () => app.request(`/api/v1/books/${bookId}/creation-loop/auto-run`));
+  expect(defaultAutoRun.status).toBe(200);
+  expect(await defaultAutoRun.json()).toEqual({ autoRun: true });
+
+  const { loopId } = await startLoop(service, { ...START_BODY, bookId });
+  await saveBook({ id: bookId, title: "默认自动确认", creationLoop: { loopId, status: "running" } } as never, "author-1");
+  await service.runNext(loopId);
+  await service.review(loopId, "intent", { decision: "confirm" });
+  await service.runNext(loopId);
+  await service.review(loopId, "worldview", { decision: "confirm" });
+  await service.pause(loopId);
+
+  const regen = await runAsUser("author-1", () =>
+    app.request(`/api/v1/books/${bookId}/creation-loop/regenerate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ loopId, stepId: "worldview", feedback: "增强世界法则" }),
+    }),
+  );
+  expect(regen.status).toBe(200);
+  await vi.waitFor(async () => {
+    const snap = await service.status(loopId);
+    expect(snap.steps.find(step => step.id === "worldview")?.status).toBe("confirmed");
+    expect(snap.status).toBe("paused");
+  }, { timeout: 5000 });
 });

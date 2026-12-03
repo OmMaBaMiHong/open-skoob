@@ -35,12 +35,17 @@ export function projectWorkflow(events: ReadonlyArray<PersistedWorkflowEvent>): 
       case "workflow.started":
       case "workflow.resumed":
         status = "running";
+        if (typeof event.data.insertedStepId === "string") {
+          currentStepId = event.data.insertedStepId;
+          break;
+        }
         if (event.type === "workflow.started") currentStepId = null;
         else currentStepId ??= plan.steps.find(step => {
           const state = stepMap.get(step.id)?.status;
           return state !== "confirmed" && state !== "cancelled";
         })?.id ?? null;
         for (const [id, step] of stepMap) {
+          if (Array.isArray(event.data.resetStepIds) && !event.data.resetStepIds.includes(id)) continue;
           if (step.status === "paused" || step.status === "rejected" || step.status === "stale" || step.status === "failed") {
             // 旧稿与旧错误随重试/重做一并清零：回到待跑不再保留上一次的报错、产出与工件，只留修改意见。
             stepMap.set(id, { ...step, status: "pending", error: null, output: null, artifacts: [] });
@@ -61,6 +66,15 @@ export function projectWorkflow(events: ReadonlyArray<PersistedWorkflowEvent>): 
         status = "succeeded";
         currentStepId = null;
         break;
+      case "workflow.chapter-plans-linked": {
+        plan = linkChapterPlans(plan, event);
+        if (event.data.importedPlan) {
+          const imported = readStepPlan(event.data.importedPlan, 0);
+          const source = readRecord(imported.input.restoredStep, "restoredStep", event.id);
+          stepMap.set(imported.id, { ...initialStep(imported), status: "confirmed", output: readRecord(source.output, "output", event.id) });
+        }
+        break;
+      }
       case "workflow.steps-inserted": {
         const inserted = readInsertedSteps(plan, event);
         plan = inserted.plan;
@@ -77,6 +91,7 @@ export function projectWorkflow(events: ReadonlyArray<PersistedWorkflowEvent>): 
           ...step,
           status: "running",
           attempt,
+          startedAt: event.occurredAt,
           fingerprint,
           sourceDigest: null,
           artifacts: [],
@@ -177,8 +192,19 @@ export function readWorkflowPlan(events: ReadonlyArray<PersistedWorkflowEvent>):
   let plan = readPlan(created.data.plan);
   for (const event of events.slice(1)) {
     if (event.type === "workflow.steps-inserted") plan = readInsertedSteps(plan, event).plan;
+    if (event.type === "workflow.chapter-plans-linked") plan = linkChapterPlans(plan, event);
   }
   return plan;
+}
+
+/** Apply persisted references without changing the chapter's progress or original events. */
+function linkChapterPlans(plan: WorkflowPlan, event: PersistedWorkflowEvent): WorkflowPlan {
+  const links = readRecord(event.data.links, "chapter plan links", event.id);
+  if (event.data.importedPlan) {
+    plan = readInsertedSteps(plan, { ...event, data: { beforeStepId: event.data.beforeStepId, steps: [event.data.importedPlan] } }).plan;
+  }
+  return { ...plan, steps: plan.steps.map(step => typeof links[step.id] === "string"
+    ? { ...step, input: { ...step.input, chapterPlanStepId: links[step.id] } } : step) };
 }
 
 function readInsertedSteps(
@@ -373,3 +399,52 @@ function malformed(event: PersistedWorkflowEvent): Error {
 export function isTerminalStep(status: WorkflowStepStatus): boolean {
   return status === "confirmed" || status === "cancelled";
 }
+
+/**
+ * 已确认的章节正文步骤不再在工作流状态表里保留重复的正文、审稿证据与结构化关系副本。
+ * 权威数据已持久化在章节真相源（chapters/ + book_chapter）与 workflow_artifact 中，按需读取。
+ */
+export function slimStepOutputForStorage(
+  stepType: string,
+  status: WorkflowStepStatus,
+  output: Readonly<Record<string, unknown>> | null,
+): Readonly<Record<string, unknown>> | null {
+  if (!output) return null;
+  if (stepType === "chapter_write" && status === "confirmed") {
+    const { content: _content, reviewEvidence: _reviewEvidence, relations: _relations, ...slim } = output;
+    return slim;
+  }
+  return output;
+}
+
+export function slimWorkflowSnapshot(snapshot: WorkflowSnapshot): WorkflowSnapshot {
+  return {
+    ...snapshot,
+    steps: snapshot.steps.map((step) => {
+      const output = slimStepOutputForStorage(step.type, step.status, step.output);
+      return output === step.output ? step : { ...step, output };
+    }),
+  };
+}
+
+export function tryReadWorkflowPlan(value: unknown, expectedWorkflowId: string): WorkflowPlan | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  if (typeof record.id !== "string" || typeof record.mode !== "string" || !Array.isArray(record.steps) || record.steps.length === 0) {
+    return null;
+  }
+  const plan = readPlan(value);
+  if (plan.id !== expectedWorkflowId) {
+    throw new Error(`Workflow plan id ${plan.id} does not match stream ${expectedWorkflowId}.`);
+  }
+  return plan;
+}
+
+export {
+  readStepPlan as parseStepPlan,
+  readArtifacts as parseStepArtifacts,
+  readUsage as parseStepUsage,
+  readRecord as parseStepRecord,
+  readString as parseEventString,
+  readPositiveInteger as parsePositiveEventInt,
+};

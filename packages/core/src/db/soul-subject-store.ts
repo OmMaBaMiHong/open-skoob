@@ -1,6 +1,12 @@
 import type { Pool as MemoryDatabase, PoolClient as MemoryDatabaseClient } from "pg";
 import type { SoulConfiguration, SoulPromotion, SoulSubject, SoulSubjectRef, SoulPreferences, SoulPreferencesView } from "@skoob/engine-contracts";
+import type { MemoryScope } from "@skoob/memory/contracts";
 import { GeneralAgentError } from "./general-agent-events.js";
+
+type LivingOverlay = { emotion: unknown; dreaming: unknown };
+function dreamScopeKey(scope: MemoryScope): string {
+  return JSON.stringify([scope.ownerId, scope.domain, scope.domainId, scope.branchKey]);
+}
 
 const columns = `id::text,owner_id,subject_namespace,subject_uid,name,sequence_id,sequence_version,
   evolution_stage,bot_status,enabled,revision,memory_revision,configuration`;
@@ -122,5 +128,41 @@ export class SoulSubjectStore {
         revision=revision+1,updated_at=now() WHERE owner_id=$1`, [ownerId, id, enabled]);
       return result.rows[0] ? subject(result.rows[0]) : null;
     });
+  }
+  /** Layer 2 Living Soul state per (ownerId, subject), cleanly decoupled from Layer 1 canonical `agent` rows. */
+  async readLivingState(ownerId: string, ref: SoulSubjectRef): Promise<Record<string, unknown>> {
+    const result = await this.pool.query<{ living_state: Record<string, unknown> | null }>(
+      `SELECT living_state - 'dreaming' - 'dreamsByScope' AS living_state
+       FROM soul_subject WHERE owner_id=$1 AND subject_namespace=$2 AND subject_uid=$3`,
+      [ownerId, ref.namespace, ref.uid],
+    ).catch(() => ({ rows: [] }));
+    const raw = result.rows[0]?.living_state;
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  }
+  /** Old subject-wide dream excerpts carry no scope and cannot be replayed. Their source revisions remain available. */
+  async readLivingOverlay(ownerId: string, ref: SoulSubjectRef, scope: MemoryScope): Promise<LivingOverlay | null> {
+    const result = await this.pool.query<LivingOverlay>(
+      `SELECT living_state->'emotion' AS emotion, living_state->'dreamsByScope'->($4::text) AS dreaming
+         FROM soul_subject WHERE owner_id=$1 AND subject_namespace=$2 AND subject_uid=$3`,
+      [ownerId, ref.namespace, ref.uid, dreamScopeKey(scope)],
+    );
+    return result.rows[0] ?? null;
+  }
+
+  /** Compare only the two values used to compute this update. Concurrent writes to other scope keys stay intact. */
+  async saveLivingOverlay(ownerId: string, ref: SoulSubjectRef, scope: MemoryScope, previous: LivingOverlay,
+    emotion: unknown, dream: unknown): Promise<boolean> {
+    const result = await this.pool.query(
+      `UPDATE soul_subject SET living_state = living_state || jsonb_build_object('emotion', $7::jsonb)
+          || CASE WHEN $8::jsonb IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('dreamsByScope',
+             COALESCE(living_state->'dreamsByScope', '{}'::jsonb) || jsonb_build_object($4::text, $8::jsonb)) END,
+          updated_at=now()
+       WHERE owner_id=$1 AND subject_namespace=$2 AND subject_uid=$3
+         AND living_state->'emotion' IS NOT DISTINCT FROM $5::jsonb
+         AND living_state->'dreamsByScope'->($4::text) IS NOT DISTINCT FROM $6::jsonb`,
+      [ownerId, ref.namespace, ref.uid, dreamScopeKey(scope), previous.emotion == null ? null : JSON.stringify(previous.emotion),
+        previous.dreaming == null ? null : JSON.stringify(previous.dreaming), JSON.stringify(emotion), dream == null ? null : JSON.stringify(dream)],
+    );
+    return Boolean(result.rowCount);
   }
 }

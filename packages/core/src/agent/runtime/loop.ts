@@ -1,9 +1,6 @@
-import { type Agent, type AgentOptions, type AgentEvent, type AgentMessage } from "@earendil-works/pi-agent-core";
-import { MemoryStorage } from "@earendil-works/pi-durable";
-import { randomUUID } from "node:crypto";
-import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
+import { Agent, type AgentOptions, type AgentEvent, type AgentMessage } from "@earendil-works/pi-agent-core";
+import { createInitialSystemMessage, getCurrentSystemMessage, toToolDeclaration } from "@earendil-works/pi-ai";
 import { runtimeSystemUpdate } from "./transcript.js";
-import { DurableRuntimeAgent, type DurableRuntimeOptions } from "./durable-agent.js";
 
 const initialSystemPrompts = new WeakMap<Agent, string>();
 
@@ -23,10 +20,9 @@ export interface RuntimeDomainTurn {
 }
 
 export interface PreparedRuntimeSession<TResult> {
-  /** A host may continue its active native facade within this invocation. */
+  /** A host may continue its active native Agent within this invocation. */
   agent?: Agent;
   options?: AgentOptions;
-  durable?: DurableRuntimeOptions;
   input?: AgentMessage | string;
   images?: Parameters<Agent["prompt"]>[1];
   signal?: AbortSignal;
@@ -36,13 +32,13 @@ export interface PreparedRuntimeSession<TResult> {
   fail?: (error: unknown, agent: Agent) => void | Promise<void>;
 }
 
-/** The single session lifecycle. Profiles cannot run a model or retry execution. */
+/** The single session lifecycle built directly on @earendil-works/pi-agent-core. */
 export async function runRuntimeSession<TResult>(
   prepare: () => PreparedRuntimeSession<TResult> | Promise<PreparedRuntimeSession<TResult>>,
 ): Promise<TResult> {
   const session = await prepare();
   session.signal?.throwIfAborted();
-  const agent = session.agent ?? createRuntimeAgent(session.options!, session.durable);
+  const agent = session.agent ?? createRuntimeAgent(session.options!);
   try {
     await executeRuntimeAgent(agent, session);
     return await session.complete(agent);
@@ -52,14 +48,25 @@ export async function runRuntimeSession<TResult>(
   }
 }
 
-/** Shared loop lifecycle. Business profiles own policy, tools, completion and persistence. */
-export function createRuntimeAgent(options: AgentOptions, durable?: DurableRuntimeOptions): Agent {
-  // One-shot model helpers also use Harness. Long-lived hosts supply their
-  // existing persistent storage; no agent-core execution fallback remains.
-  const agent = new DurableRuntimeAgent(options, durable ?? {
-    runId: randomUUID(), openStorage: async () => new MemoryStorage(),
-  });
-  if (options.initialState?.systemPrompt !== undefined) initialSystemPrompts.set(agent, options.initialState.systemPrompt);
+/** Single native Pi Agent factory. Persistence stays exclusively in host stores (GeneralAgentStore / WorkflowHarness / RuntimeStateStore). */
+export function createRuntimeAgent(options: AgentOptions): Agent {
+  const prompt = options.initialState?.systemPrompt;
+  const tools = options.initialState?.tools ?? [];
+  const messages = options.initialState?.messages?.slice() ?? [];
+  let normalized = options;
+  // Store the host prompt in a named section (skoob_runtime) so later turns replace it
+  // in place instead of concatenating stale prompt text via pi-ai's system.content append.
+  if (prompt !== undefined && messages[0]?.role !== "system") {
+    const base = createInitialSystemMessage("", tools.map(toToolDeclaration));
+    messages.unshift({
+      ...(base ?? { role: "system" as const, content: "", timestamp: Date.now() }),
+      content: "",
+      sections: { skoob_runtime: prompt },
+    });
+    normalized = { ...options, initialState: { ...options.initialState, systemPrompt: undefined, messages } };
+  }
+  const agent = new Agent(normalized);
+  if (prompt !== undefined) initialSystemPrompts.set(agent, prompt);
   return agent;
 }
 
@@ -93,10 +100,10 @@ export async function executeRuntimeAgent(agent: Agent, options: {
       } });
     }
     if (updates.length) {
-      const prompt: AgentMessage[] = typeof options.input === "string"
+      const promptMessages: AgentMessage[] = typeof options.input === "string"
         ? [{ role: "user", content: [{ type: "text", text: options.input }, ...(options.images ?? [])], timestamp: Date.now() }]
         : options.input ? [options.input] : [];
-      await agent.prompt([...updates, ...prompt]);
+      await agent.prompt([...updates, ...promptMessages]);
     } else if (typeof options.input === "string") await agent.prompt(options.input, options.images);
     else if (options.input) await agent.prompt(options.input);
     else await agent.continue();

@@ -163,7 +163,7 @@ export function createNativeModelHost(options: NativeModelHostOptions) {
       recordLlmCall({
         ...scope,
         diagnostics: { logicalCallId, physicalAttempt: 1, retryLayer: "native_host" },
-        site: `omp/${options.taskId}/${options.attempt}/${requestId}`,
+        site: `delegation/${options.taskId}/${options.attempt}/${requestId}`,
         service: options.service,
         model: options.model,
         status: failure ? "failed" : "succeeded",

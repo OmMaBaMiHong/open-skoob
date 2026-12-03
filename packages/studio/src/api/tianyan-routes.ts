@@ -175,29 +175,16 @@ export function createTianyanRoutes(
         (a.owner_user_id=$1 OR a.origin IN (SELECT 'book:' || slug FROM book WHERE owner_user_id=$1)
          OR a.origin IN (SELECT 'book:' || book_id FROM book_member WHERE user_id=$1))
       GROUP BY a.origin
-    ),
-    tag_freq AS (
-      SELECT regexp_replace(a.origin, '^book:', '') AS book_id, tag, count(*) AS n
-      FROM agent a CROSS JOIN unnest(a.flow_tags) AS tag
-      WHERE a.origin LIKE 'book:%' AND a.status='active' AND a.flow_tags <> '{}'
-      GROUP BY regexp_replace(a.origin, '^book:', ''), tag
-    ),
-    top_tags AS (
-      SELECT book_id, array_agg(tag ORDER BY rn) AS tags FROM (
-        SELECT book_id, tag, row_number() OVER (PARTITION BY book_id ORDER BY n DESC, tag) AS rn
-        FROM tag_freq
-      ) ranked WHERE rn <= 5 GROUP BY book_id
     )
     SELECT t.book_id, COALESCE(s.title,b.title,t.book_id) AS title, t.agent_count,
       s.chapter_count AS total_chapters,
       CASE WHEN c.stage='ready' THEN s.chapter_count
            WHEN c.stage='profiling' AND c.paused_at IS NOT NULL THEN c.scope_chapters
            ELSE NULL END AS analyzed_chapters,
-      COALESCE(NULLIF(c.tags, '{}'), tt.tags, '{}') AS tags
+      COALESCE(NULLIF(c.tags, '{}'), array_remove(ARRAY[NULLIF(b.genre, '')], NULL)) AS tags
     FROM teams t LEFT JOIN book b ON b.slug=t.book_id
     LEFT JOIN tianwang_source s ON s.source_id=t.book_id
     LEFT JOIN book_catalog c ON c.slug=t.book_id
-    LEFT JOIN top_tags tt ON tt.book_id=t.book_id
     ORDER BY t.agent_count DESC, t.book_id`, [userId]);
     c.header("Server-Timing", `directory;dur=${(performance.now() - started).toFixed(1)}`);
     return c.json({ teams: rows.map(row => ({
@@ -229,7 +216,11 @@ export function createTianyanRoutes(
     const maximum = paged ? 100 : 500;
     const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, maximum) : maximum;
     const q = paged ? c.req.query("q")?.trim() : undefined;
+    const qAgentTypes = q ? AGENT_TYPE_DEFS.filter(({ typeId, zhLabel }) =>
+      [typeId, zhLabel, ...zhLabel.split("/").map(label => label.replace(/型$/, ""))].includes(q)
+    ).map(({ typeId }) => typeId) : undefined;
     const kind = paged ? c.req.query("kind")?.trim() || undefined : undefined;
+    const search = { q, qAgentTypes, kind };
     const directory = c.req.path === "/api/v1/tianyan/agent-cards";
     const candidates = directory && c.req.query("scope") === "bot-candidates";
     const uids = directory ? c.req.queries("uid") : undefined;
@@ -253,8 +244,8 @@ export function createTianyanRoutes(
           if (paged) {
             const bound = await queryStrict(`SELECT 1 FROM agent_book ab JOIN agent a ON a.id=ab.agent_id
               WHERE ab.book_id=$1 AND a.status<>'archived' LIMIT 1`, [graphId]);
-            return bound.length ? listBookCast(graphId, undefined, card, { limit, offset, q, kind })
-              : listAgents({ origin: `book:${graphId}`, limit, offset, card, q, kind, status: "active" });
+            return bound.length ? listBookCast(graphId, undefined, card, { limit, offset, ...search })
+              : listAgents({ origin: `book:${graphId}`, limit, offset, card, ...search, status: "active" });
           }
           const bound = await listBookCast(graphId, undefined, card);
           return bound.length > 0 ? bound : listAgents({ origin: `book:${graphId}`, limit, card });
@@ -264,9 +255,9 @@ export function createTianyanRoutes(
           const books = candidates ? [] : await queryStrict<{ id: string }>("SELECT slug AS id FROM book WHERE owner_user_id=$1 OR slug IN (SELECT book_id FROM book_member WHERE user_id=$1)", [userId]);
           // 一条查询拿全：本人名下的 + 挂在本人书上的（并集）。原来逐本书发一次，N 本书 N+1 趟。
           const filter = candidates
-            ? { ownerUserId: userId, bookOriginOnly: true, excludeArchived: true, q, kind, uids, limit, offset }
+            ? { ownerUserId: userId, bookOriginOnly: true, excludeArchived: true, ...search, uids, limit, offset }
             : { ownedOrOrigins: { ownerUserId: userId, origins: books.map((b) => `book:${b.id}`) }, uids, limit, offset, card,
-              ...(paged ? { q, kind, ...(uids ? { excludeArchived: true } : { status: "active" as const }) } : {}) };
+              ...(paged ? { ...search, ...(uids ? { excludeArchived: true } : { status: "active" as const }) } : {}) };
           const [members, count] = await Promise.all([listAgents(filter), paged ? countAgents(filter) : undefined]);
           total = count;
           return members;

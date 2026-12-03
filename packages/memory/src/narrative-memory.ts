@@ -215,6 +215,13 @@ export class MemoryDB {
   // ---------------------------------------------------------------------------
 
   async upsertHook(hook: StoredHook): Promise<void> {
+    const meta: Record<string, unknown> = {};
+    if (hook.dependsOn?.length) meta.dependsOn = hook.dependsOn;
+    if (hook.paysOffInArc) meta.paysOffInArc = hook.paysOffInArc;
+    if (hook.coreHook !== undefined) meta.coreHook = hook.coreHook;
+    if (hook.halfLifeChapters !== undefined) meta.halfLifeChapters = hook.halfLifeChapters;
+    if (hook.advancedCount !== undefined) meta.advancedCount = hook.advancedCount;
+    if (hook.promoted !== undefined) meta.promoted = hook.promoted;
     await this.store.upsertMemoryHook(this.domain, this.domainId, {
       hookId: hook.hookId,
       startChapter: hook.startChapter,
@@ -224,6 +231,7 @@ export class MemoryDB {
       expectedPayoff: hook.expectedPayoff,
       payoffTiming: hook.payoffTiming ?? "",
       notes: hook.notes,
+      meta,
     });
   }
 
@@ -235,7 +243,26 @@ export class MemoryDB {
   }
 
   async getActiveHooks(): Promise<ReadonlyArray<StoredHook>> {
-    return this.store.activeMemoryHooks(this.domain, this.domainId);
+    const rows = await this.store.activeMemoryHooks(this.domain, this.domainId);
+    return rows.map(row => {
+      const m = (row.meta ?? {}) as Record<string, unknown>;
+      return {
+        hookId: row.hookId,
+        startChapter: row.startChapter,
+        type: row.type,
+        status: row.status,
+        lastAdvancedChapter: row.lastAdvancedChapter,
+        expectedPayoff: row.expectedPayoff,
+        payoffTiming: row.payoffTiming,
+        notes: row.notes,
+        ...(Array.isArray(m.dependsOn) ? { dependsOn: m.dependsOn.map(String) } : {}),
+        ...(typeof m.paysOffInArc === "string" ? { paysOffInArc: m.paysOffInArc } : {}),
+        ...(typeof m.coreHook === "boolean" ? { coreHook: m.coreHook } : {}),
+        ...(typeof m.halfLifeChapters === "number" ? { halfLifeChapters: m.halfLifeChapters } : {}),
+        ...(typeof m.advancedCount === "number" ? { advancedCount: m.advancedCount } : {}),
+        ...(typeof m.promoted === "boolean" ? { promoted: m.promoted } : {}),
+      };
+    });
   }
 
   // ---------------------------------------------------------------------------

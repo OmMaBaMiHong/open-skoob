@@ -736,7 +736,23 @@ const ELEMENT_CATALOG: ReadonlyArray<{
 
 const CURRENT_CYCLES = `MATCH (c {graph_id:$graphId}) WHERE coalesce(c.current,true) AND (c:Cycle OR (c:CyclePlan AND NOT EXISTS { MATCH (done:Cycle {graph_id:$graphId, cycle_id:c.cycle_id}) WHERE coalesce(done.current,true) }))`;
 
-const CURRENT_OUTLINES = `MATCH (o {graph_id:$graphId}) WHERE coalesce(o.current,true) AND (o:Outline OR (o:OutlineDraft AND NOT EXISTS { MATCH (final:Outline {graph_id:$graphId}) WHERE coalesce(final.current,true) } AND (o.kind <> '章纲材料' OR NOT EXISTS { MATCH (v:OutlineDraft {graph_id:$graphId, kind:'卷纲草稿'}) WHERE v.chapter_start <= o.chapter_start AND v.chapter_end >= o.chapter_end AND coalesce(v.current,true) })))`;
+const CURRENT_OUTLINES = `CALL () {
+  MATCH (o:Outline {graph_id:$graphId})
+  WHERE coalesce(o.current,true)
+  RETURN o
+  UNION ALL
+  WITH NOT EXISTS {
+    MATCH (final:Outline {graph_id:$graphId}) WHERE coalesce(final.current,true)
+  } AS useDrafts
+  WHERE useDrafts
+  OPTIONAL MATCH (v:OutlineDraft {graph_id:$graphId, kind:'卷纲草稿'})
+  WHERE coalesce(v.current,true)
+  WITH useDrafts, collect([v.chapter_start,v.chapter_end]) AS volumeRanges
+  MATCH (o:OutlineDraft {graph_id:$graphId})
+  WHERE coalesce(o.current,true) AND (o.kind <> '章纲材料' OR NOT any(range IN volumeRanges
+    WHERE coalesce(range[0] <= o.chapter_start AND range[1] >= o.chapter_end,false)))
+  RETURN o
+}`;
 
 export async function listAssetCategories(
   graph: AuditGraphPort, graphId: string, chapterCount?: number,
@@ -746,15 +762,11 @@ export async function listAssetCategories(
     const rows = await graph.executeRead<{ n: unknown }>(cypher, { graphId });
     return n(rows[0]?.n);
   };
-  const byType = new Map<string, number>();
-  for (const row of await graph.executeRead<{ type: string; n: unknown }>(
-    `MATCH (:Graph {graph_id: $graphId})-[:HAS_ENTITY]->(e:Entity)
-     RETURN coalesce(e.type,'Other') AS type, count(e) AS n`,
-    { graphId },
-  )) byType.set(row.type, n(row.n));
-
-  const [chapters, cycles, outlines, edges, foreshadows, goldenThree, hooks, events, volumes] = await Promise.all([
-    one(`MATCH (:Graph {graph_id: $graphId})-[:HAS_CHAPTER]->(c:Chapter)
+  const [entityTypes, chapters, cycles, outlines, edges, foreshadows, goldenThree, hooks, events, volumes, openingDone, realmLadderTiers, writingKnowledge] = await Promise.all([
+    graph.executeRead<{ type: string; n: unknown }>(
+      `MATCH (:Graph {graph_id: $graphId})-[:HAS_ENTITY]->(e:Entity)
+       RETURN coalesce(e.type,'Other') AS type, count(e) AS n`, { graphId }),
+    chapterCount ?? one(`MATCH (:Graph {graph_id: $graphId})-[:HAS_CHAPTER]->(c:Chapter)
          WHERE c.summary IS NOT NULL AND c.summary <> '' RETURN count(c) AS n`),
     one(`${CURRENT_CYCLES} RETURN count(c) AS n`),
     one(`${CURRENT_OUTLINES} RETURN count(o) AS n`),
@@ -767,27 +779,24 @@ export async function listAssetCategories(
     one(`MATCH (:Graph {graph_id: $graphId})-[:HAS_CHAPTER]->(c:Chapter)
          WHERE c.events IS NOT NULL RETURN sum(size(c.events)) AS n`),
     one(`MATCH (:Graph {graph_id:$graphId})-[:HAS_ARC]->(v:Arc) WHERE coalesce(v.current,true) RETURN count(v) AS n`),
-  ]);
-
-  // 开篇定调是「有没有」而不是「几条」：判定了就是 1。
-  const openingDone = facts ? Number(facts.genreDecided) : await one(
-    `MATCH (g:Graph {graph_id: $graphId}) WHERE g.genre IS NOT NULL AND g.genre <> ''
-     RETURN count(g) AS n`,
-  );
-  const realmLadderTiers = await one(
-    `MATCH (g:Graph {graph_id: $graphId}) WHERE coalesce(g.realm_ladder,'') <> '' RETURN 1 AS n`,
-  );
-  const counts: Readonly<Record<string, number>> = {
-    "realm-ladder": realmLadderTiers,
-    opening: openingDone, outlines, cycles, volumes, foreshadows,
-    relations: edges, chapters: chapterCount ?? chapters, hooks, events,
-    "golden-three": goldenThree,
-    // 写法库是汇总页：计「有几张汇总表」，不计几万条原始观察。
-    "writing-knowledge": await one(`MATCH (g:Graph {graph_id:$graphId})-[:HAS_WRITING_OBSERVATION]->(o:WritingObservation)
+    facts ? Number(facts.genreDecided) : one(`MATCH (g:Graph {graph_id: $graphId}) WHERE g.genre IS NOT NULL AND g.genre <> ''
+         RETURN count(g) AS n`),
+    one(`MATCH (g:Graph {graph_id: $graphId}) WHERE coalesce(g.realm_ladder,'') <> '' RETURN 1 AS n`),
+    // 写法库是汇总页，计汇总表，不计原始观察。
+    one(`MATCH (g:Graph {graph_id:$graphId})-[:HAS_WRITING_OBSERVATION]->(o:WritingObservation)
       WHERE o.source_revision = g.writing_source_revision
         AND o.dimension IN ['hook','rhythm','climax','setting-type','signature-line']
       WITH count(DISTINCT o.dimension) AS dims
-      RETURN CASE WHEN dims > 0 THEN dims + 1 ELSE 0 END AS n`) + (edges > 0 ? 1 : 0),
+      RETURN CASE WHEN dims > 0 THEN dims + 1 ELSE 0 END AS n`),
+  ]);
+
+  const byType = new Map(entityTypes.map(row => [row.type, n(row.n)]));
+  const counts: Readonly<Record<string, number>> = {
+    "realm-ladder": realmLadderTiers,
+    opening: openingDone, outlines, cycles, volumes, foreshadows,
+    relations: edges, chapters, hooks, events,
+    "golden-three": goldenThree,
+    "writing-knowledge": writingKnowledge + (edges > 0 ? 1 : 0),
   };
 
   const catalog = [...ELEMENT_CATALOG];
@@ -805,6 +814,7 @@ export async function listAssetCategories(
 
 /** 一条资产的完整内容（点开左栏某一类之后，中间铺的就是这个）。 */
 export interface AssetItem {
+  readonly chapterNumber?: number;
   readonly id: string;
   readonly entityId?: string;
   readonly name: string;
@@ -895,10 +905,16 @@ export function legacyOpeningObservations(report: Record<string, unknown>, optio
   return out;
 }
 
+function chapterAssetName(number: number, title = ""): string {
+  if (!title) return `第 ${number} 章`;
+  return /^\s*(?:第.+[章回]|chapter\s+\d+)/iu.test(title) ? title : `第 ${number} 章 · ${title}`;
+}
+
 /** 翻一整类资产。分页靠 offset —— 1440 章不可能一次全给。 */
 export async function readAssetPage(
   graph: AuditGraphPort, graphId: string, kind: string, offset = 0, limit = 50,
   catalog?: readonly { number: number; title: string }[],
+  chapterScope: "catalog" | "analyzed" = "catalog",
 ): Promise<{ readonly items: ReadonlyArray<AssetItem>; readonly total: number }> {
   const params = { graphId, offset, limit };
 
@@ -1325,7 +1341,9 @@ export async function readAssetPage(
      * 按要素分类看着整齐，读起来是散的：用户想知道的是「第 12 章发生了什么、
      * 留了什么钩子、埋了什么伏笔」，而不是把全书 174 个钩子排成一列。
      */
-    const page = catalog?.slice(offset, offset + limit);
+    const fullCatalog = chapterScope === "catalog" ? catalog : undefined;
+    const page = fullCatalog?.slice(offset, offset + limit);
+    const originalTitles = new Map((page ?? catalog)?.map(chapter => [chapter.number, chapter.title]));
     const chapterParams = page ? { ...params, offset: 0, numbers: page.map(chapter => chapter.number) } : params;
     const [rows, totalRow] = await Promise.all([
       graph.executeRead<{
@@ -1386,19 +1404,20 @@ export async function readAssetPage(
           r.place || "",
         ].filter(Boolean);
 
+        const chapterNumber = n(r.number);
         return {
-          id: `ch-${n(r.number)}`,
-          name: `第 ${n(r.number)} 章${r.title ? ` · ${r.title}` : ""}`,
+          id: `ch-${chapterNumber}`,
+          chapterNumber,
+          name: chapterAssetName(chapterNumber, originalTitles.get(chapterNumber) || r.title),
           kind: tags.join(" · ") || undefined,
           summary: r.summary,
           fields,
         };
       });
-    return { total: catalog?.length ?? n(totalRow[0]?.n), items: page ? page.map(chapter => {
+    return { total: fullCatalog?.length ?? n(totalRow[0]?.n), items: page ? page.map(chapter => {
       const item = analyzed.find(row => row.id === `ch-${chapter.number}`);
-      const name = /^\s*(?:第.+[章回]|chapter\s+\d+)/iu.test(chapter.title) ? chapter.title : `第 ${chapter.number} 章 · ${chapter.title}`;
-      return item ? { ...item, name, kind: ["已拆", item.kind].filter(Boolean).join(" · ") }
-        : { id: `ch-${chapter.number}`, name, kind: "待拆", summary: "原文已保存，尚未分析。可在右侧让智能体继续拆书。" };
+      return item ? { ...item, kind: ["已拆", item.kind].filter(Boolean).join(" · ") }
+        : { id: `ch-${chapter.number}`, name: chapterAssetName(chapter.number, chapter.title), kind: "待拆", summary: "原文已保存，尚未分析。可在右侧让智能体继续拆书。" };
     }) : analyzed };
   }
 

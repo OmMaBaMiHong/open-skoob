@@ -8,6 +8,7 @@
  *   - 修改意见只重做当前这一批。
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import type { OnStreamProgress } from "../llm/provider.js";
 
 const files = new Map<string, string>();
 vi.mock("../state/book-persistence.js", () => ({
@@ -28,10 +29,10 @@ const chatMock = vi.fn();
 const responseState = vi.hoisted(() => ({ finishReason: undefined as string | undefined }));
 vi.mock("../llm/provider.js", () => ({
   // 按首条 user 指令应答（打回重做时最后一条是「修正当前批次」，指令仍在首条里）。
-  chatCompletion: async (_client: unknown, _model: string, messages: Array<{ role: string; content: string }>, options: { requestId?: string }) => ({
+  chatCompletion: async (_client: unknown, _model: string, messages: Array<{ role: string; content: string }>, options: { requestId?: string; onStreamProgress?: OnStreamProgress }) => ({
     usage: { promptTokens: 1, completionTokens: 1, totalTokens: 2 },
     finishReason: responseState.finishReason,
-    content: chatMock(messages.find(m => m.role === "user")!.content, options.requestId ?? ""),
+    content: chatMock(messages.find(m => m.role === "user")!.content, options.requestId ?? "", options.onStreamProgress),
   }),
 }));
 
@@ -66,7 +67,7 @@ const request = (activeChapterNum: number, previousPlans: CyclePlanOutput[] = []
     { id: "V1", title: "第一卷", goal: "立足", chapterRange: "1-5" },
     { id: "V2", title: "第二卷", goal: "清算", chapterRange: "6-8" },
   ] },
-  activeChapterNum, previousPlans, reviewFeedback,
+  activeChapterNum, previousPlans, reviewFeedback, catalogMode: "full",
 }) as never;
 const allChapters = (output: CyclePlanOutput) => (output.catalog ?? []).flatMap(v => v.cycles.flatMap(c => c.chapters.map(ch => ch.chapter_num)));
 const ids = () => chatMock.mock.calls.map(c => String(c[1]).replace(/^r:/u, ""));
@@ -83,62 +84,89 @@ beforeEach(() => {
   preVolumeSimulation.mockClear();
 });
 
+it.each(["fast", "simulate"])("limits the default catalog to the current cycle for %s", async strategy => {
+  const input = { ...cycleRequest(1), catalogMode: undefined };
+  const first = (await generateVolumeCyclePlan(context, { ...input, input: { ...input.input, strategy } })).output;
+  expect(ids()).toEqual(["V1:structure", "V1-S1"]);
+  expect(allChapters(first)).toEqual([1, 2, 3]);
+  chatMock.mockClear();
+  const next = (await generateVolumeCyclePlan(context, { ...cycleRequest(4, [first]), catalogMode: "cycle", input: { ...input.input, strategy } })).output;
+  expect(ids()).toEqual(["V1-S2"]);
+  expect(allChapters(next)).toEqual([1, 2, 3, 4, 5]);
+  chatMock.mockClear();
+  const full = (await generateVolumeCyclePlan(context, { ...cycleRequest(4, [next]), catalogMode: "full" })).output;
+  expect(ids()).toEqual(["V2:structure", "V2-S1"]);
+  expect(allChapters(full)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  expect(full.volumePlan!.cycles[0]).toEqual(first.volumePlan!.cycles[0]);
+  chatMock.mockClear();
+  const retained = (await generateVolumeCyclePlan(context, { ...cycleRequest(6, [full]), catalogMode: "cycle" })).output;
+  expect(chatMock).not.toHaveBeenCalled();
+  expect(retained.catalog).toEqual(full.catalog);
+});
+
 describe("全书章节目录", () => {
-  it("generates a new fast volume structure and current directory in one paid response", async () => {
-    chatMock.mockImplementation((prompt: string, requestId: string) => {
-      if (!requestId.endsWith(":initial")) return respond(prompt, requestId);
-      return JSON.stringify({
-        smallCycles: [{ title: "暗流", goal: "宁王试探", chapterCount: 3 }, { title: "摊牌", goal: "兵变", chapterCount: 2 }],
-        chapters: [1, 2, 3].map(chapter_num => ({ chapter_num, title: `第${chapter_num}章名`, summary: "本轮事实", core_event: "事件", ending_hook: "悬念" })),
-        roles: [{ name: "信使", tier: "minor", bio: "送信" }], entities: [{ name: "信使", type: "人物", description: "送信" }], relations: [],
-      });
+  it("streams planning thoughts without adding them to the returned plan or its draft", async () => {
+    const onThinkingText = vi.fn();
+    const onStreamProgress = vi.fn();
+    const onStageText = vi.fn();
+    const progress = {
+      elapsedMs: 10, totalChars: 0, chineseChars: 0, status: "streaming",
+      phase: "reasoning", reasoningDelta: "正在推敲循环目标",
+    } as const;
+    chatMock.mockImplementationOnce((prompt: string, requestId: string, report?: OnStreamProgress) => {
+      report?.(progress);
+      return respond(prompt, requestId);
     });
-    const { output } = await generateVolumeCyclePlan(context, cycleRequest(1));
+    const { output } = await generateVolumeCyclePlan(
+      { client: {}, model: "test", onThinkingText, onStreamProgress, onStageText } as never, cycleRequest(1),
+    );
+    expect(onThinkingText).toHaveBeenCalledExactlyOnceWith(progress.reasoningDelta, expect.any(String));
+    expect(onStreamProgress).toHaveBeenCalledExactlyOnceWith(progress);
+    expect(JSON.stringify(onStageText.mock.calls)).not.toContain(progress.reasoningDelta);
     expect(output.chapters.map(chapter => chapter.chapter_num)).toEqual([1, 2, 3]);
-    expect(ids()).toEqual(["V1:initial"]);
-    expect(output.volumePlan?.structure).toHaveLength(2);
+  });
+
+  it("recovers the paid first-cycle draft before generating the rest of the catalog", async () => {
+    const draft = {
+      ...JSON.parse(respond("", "V1:initial")),
+      roles: [{ name: "信使", tier: "minor", bio: "送信" }],
+      entities: [{ name: "信使", type: "人物", description: "送信" }], relations: [],
+    };
+    const readGenerationDraft = async (stage: string) => stage === "volume-plan-V1:initial"
+      ? { text: JSON.stringify(draft), structured: true }
+      : null;
+    const { output } = await generateVolumeCyclePlan(
+      { client: {}, model: "test", readGenerationDraft } as never, cycleRequest(1),
+    );
+    expect(ids()).toEqual(["V1-S2", "V2:structure", "V2-S1"]);
+    expect(allChapters(output)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     expect(output.roles).toMatchObject([{ name: "信使", bio: "送信" }]);
     expect(output.relations).toEqual([]);
     expect(preVolumeSimulation).not.toHaveBeenCalled();
   });
-  it("引导模式只展开当前小循环，同循环复用，下一循环与下一卷按需补目录", async () => {
-    const first = (await generateVolumeCyclePlan(context, cycleRequest(1))).output;
-    expect(allChapters(first)).toEqual([1, 2, 3]);
-    expect(ids()).toEqual(["V1:initial"]);
+
+  it.each(["fast", undefined])("generates and reuses the full catalog with strategy %s", async strategy => {
+    const initial = cycleRequest(1);
+    const { output } = await generateVolumeCyclePlan(context, { ...initial, input: { ...initial.input, strategy } });
+    expect(ids()).toEqual(["V1:structure", "V1-S1", "V1-S2", "V2:structure", "V2-S1"]);
+    expect(allChapters(output)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     chatMock.mockClear();
-    await generateVolumeCyclePlan(context, cycleRequest(2, [first]));
+    const { output: later } = await generateVolumeCyclePlan(context, cycleRequest(6, [output]));
+    expect(later.chapters.map(chapter => chapter.chapter_num)).toEqual([6, 7, 8]);
     expect(chatMock).not.toHaveBeenCalled();
-    const second = (await generateVolumeCyclePlan(context, cycleRequest(4, [first]))).output;
-    expect(ids()).toEqual(["V1-S2"]);
-    expect(allChapters(second)).toEqual([1, 2, 3, 4, 5]);
-    chatMock.mockClear();
-    const nextVolume = (await generateVolumeCyclePlan(context, cycleRequest(6, [first, second]))).output;
-    expect(ids()).toEqual(["V2:initial"]);
-    expect(allChapters(nextVolume)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
-    expect(nextVolume.chapters.map(ch => ch.chapter_num)).toEqual([6, 7, 8]);
-  });
-
-  it("全书标记不能改变引导模式；未指定策略也只展开当前循环", async () => {
-    const ordinary = cycleRequest(1);
-    const { output } = await generateVolumeCyclePlan(context, { ...ordinary, input: { ...ordinary.input, fullCatalog: true, strategy: "fast" } });
-    expect(allChapters(output)).toEqual([1, 2, 3]);
-    expect(preVolumeSimulation).not.toHaveBeenCalled();
-    files.clear();
-    const unspecified = await generateVolumeCyclePlan(context, { ...ordinary, input: { ...ordinary.input, strategy: undefined } });
-    expect(allChapters(unspecified.output)).toEqual([1, 2, 3]);
     expect(preVolumeSimulation).not.toHaveBeenCalled();
   });
 
-  it("切入仿真补齐全书而不重做已确认循环；切回引导仍保留目录", async () => {
-    const first = (await generateVolumeCyclePlan(context, cycleRequest(1))).output;
+  it("fills the rest of an existing fast catalog without rewriting confirmed entries", async () => {
+    const { output: complete } = await generateVolumeCyclePlan(context, cycleRequest(1));
+    const volume = { ...complete.volumePlan!, cycles: complete.volumePlan!.cycles.slice(0, 1) };
+    const prior = { ...complete, volumePlan: volume, catalog: [volume] };
     chatMock.mockClear();
-    const upgraded = (await generateVolumeCyclePlan(context, request(2, [first]))).output;
+    const { output } = await generateVolumeCyclePlan(context, cycleRequest(4, [prior]));
     expect(ids()).toEqual(["V1-S2", "V2:structure", "V2-S1"]);
-    expect(upgraded.volumePlan!.cycles[0]).toEqual(first.volumePlan!.cycles[0]);
-    chatMock.mockClear();
-    const expired = (await generateVolumeCyclePlan(context, cycleRequest(4, [upgraded]))).output;
-    expect(allChapters(expired)).toEqual(allChapters(upgraded));
-    expect(chatMock).not.toHaveBeenCalled();
+    expect(output.volumePlan!.cycles[0]).toEqual(volume.cycles[0]);
+    expect(allChapters(output)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(preVolumeSimulation).not.toHaveBeenCalled();
   });
 
   it("复用旧分段执行已付费的结构，切到fast后只恢复目录", async () => {
@@ -146,8 +174,8 @@ describe("全书章节目录", () => {
     await expect(generateVolumeCyclePlan(context, request(1))).rejects.toThrow("目录失败");
     chatMock.mockClear().mockImplementation(respond);
     const { output } = await generateVolumeCyclePlan(context, cycleRequest(1));
-    expect(ids()).toEqual(["V1-S1"]);
-    expect(allChapters(output)).toEqual([1, 2, 3]);
+    expect(ids()).toEqual(["V1-S1", "V1-S2", "V2:structure", "V2-S1"]);
+    expect(allChapters(output)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
   });
 
   it("复用旧分段执行已付费的结构和当前目录，不重写成功字节", async () => {
@@ -160,7 +188,7 @@ describe("全书章节目录", () => {
     chatMock.mockClear();
     const result = await generateVolumeCyclePlan(context, cycleRequest(1));
     expect(result.output.chapters.map(chapter => chapter.chapter_num)).toEqual([1, 2, 3]);
-    expect(chatMock).not.toHaveBeenCalled();
+    expect(ids()).toEqual(["V1-S2", "V2:structure", "V2-S1"]);
     for (const [path, bytes] of paid) expect(files.get(path)).toBe(bytes);
   });
 
@@ -218,7 +246,7 @@ describe("全书章节目录", () => {
     const { output } = await generateVolumeCyclePlan(context, request(1));
     expect(output.chapters[0]!.ending_hook).toBe("");
     expect(output.chapters[1]!.ending_hook).toBe("第2章钩子");
-    expect(String(chatMock.mock.calls.at(-1)![0])).toContain("每章必须有章尾钩子");
+    expect(String(chatMock.mock.calls.at(-1)![0])).toMatch(/chapter_num\/title\/summary\/core_event\/ending_hook 为必填/);
   });
 });
 
@@ -239,35 +267,29 @@ it("keeps an incomplete returned directory visible without automatically buying 
   });
   const result = await generateVolumeCyclePlan(context, cycleRequest(1));
   expect(result.output.chapters.map(chapter => chapter.chapter_num)).toEqual([1, 3]);
-  expect(ids()).toEqual(["V1:initial"]);
+  expect(ids()).toEqual(["V1:structure", "V1-S1", "V1-S2", "V2:structure", "V2-S1"]);
   expect(result.output).toMatchObject({ pendingChapters: [2] });
 });
 
-it("resumes a confirmed fast plan by appending only the missing volume tail", async () => {
-  chatMock.mockImplementation((prompt: string, requestId: string) => {
+it("resumes a confirmed short volume structure by planning only its tail", async () => {
+  const { output: full } = await generateVolumeCyclePlan(context, cycleRequest(1));
+  const volume = { ...full.volumePlan!, cycles: full.volumePlan!.cycles.slice(0, 1), structure: full.volumePlan!.structure?.slice(0, 1) };
+  const prior = { ...full, volumePlan: volume, catalog: [volume] };
+  chatMock.mockReset().mockImplementation((prompt: string, requestId: string) => {
     if (requestId.endsWith("V1:structure:4")) {
       expect(prompt).toContain("只补第4–5章");
       return JSON.stringify({ smallCycles: [{ title: "摊牌", goal: "兵变", chapterCount: 2 }] });
     }
-    const parsed = JSON.parse(respond(prompt, requestId));
-    if (requestId.endsWith("V1:initial")) parsed.smallCycles = parsed.smallCycles.slice(0, 1);
-    return JSON.stringify(parsed);
+    return respond(prompt, requestId);
   });
-  const { output: prior } = await generateVolumeCyclePlan(context, cycleRequest(1));
-  expect(ids()).toEqual(["V1:initial"]);
-  expect(prior.volumePlan?.pendingChapters).toEqual([4, 5]);
-
-  chatMock.mockClear();
-  const resume = cycleRequest(4, [prior]);
-  const { output } = await generateVolumeCyclePlan(context, resume);
-  expect(ids()).toEqual(["V1:structure:4", "V1-S2"]);
+  const { output } = await generateVolumeCyclePlan(context, cycleRequest(4, [prior]));
+  expect(ids()).toEqual(["V1:structure:4", "V1-S2", "V2:structure", "V2-S1"]);
   expect(output.active_chapter.chapter_num).toBe(4);
   expect(output.volumePlan?.pendingChapters).toBeUndefined();
-  expect(output.volumePlan?.cycles[0]).toEqual(prior.volumePlan?.cycles[0]);
-  expect(allChapters(output)).toEqual([1, 2, 3, 4, 5]);
+  expect(output.volumePlan?.cycles[0]).toEqual(volume.cycles[0]);
 
   chatMock.mockClear();
-  expect((await generateVolumeCyclePlan(context, resume)).output).toEqual(output);
+  expect((await generateVolumeCyclePlan(context, cycleRequest(4, [output]))).output).toEqual(output);
   expect(chatMock).not.toHaveBeenCalled();
 });
 
@@ -279,7 +301,7 @@ it("repairs genuinely malformed JSON through the shared helper and then reuses t
   });
   const first = await generateVolumeCyclePlan(context, cycleRequest(1));
   expect(first.output.chapters).toHaveLength(3);
-  expect(ids()).toEqual(["V1:initial", "V1:initial"]);
+  expect(ids()).toEqual(["V1:structure", "V1:structure", "V1-S1", "V1-S2", "V2:structure", "V2-S1"]);
   chatMock.mockClear();
   expect((await generateVolumeCyclePlan(context, cycleRequest(1))).output).toEqual(first.output);
   expect(chatMock).not.toHaveBeenCalled();
@@ -317,7 +339,7 @@ it.each([
     chapters, relations: [],
   }));
   const first = await generateVolumeCyclePlan(context, run);
-  expect(ids()).toEqual(["V1:initial"]);
+  expect(ids()).toEqual(["V1:structure", ...fixture.counts.map((_, i) => "V1-S" + (i + 1))]);
   expect(first.output.chapter_range).toBe(fixture.range);
   expect(first.output.cycle.chapter_range).toBe(fixture.range);
   expect(first.output.cycle.target_word_count).toBe(fixture.counts.at(-1)! * 3000);
@@ -329,7 +351,7 @@ it.each([
   expect((first.output as unknown as { unassignedChapters?: { chapter_num:number }[] }).unassignedChapters?.map(chapter => chapter.chapter_num) ?? []).toEqual(fixture.unassigned);
   if (fixture.accepted.includes(fixture.active)) expect(first.output.active_chapter?.chapter_num).toBe(fixture.active);
   else expect(first.output.active_chapter).toBeUndefined();
-  expect(onChapterPlan.mock.calls.flatMap(([batch]) => batch.chapters.map(chapter => chapter.chapter_num))).toEqual(fixture.accepted);
+  expect(onChapterPlan.mock.calls.flatMap(([batch]) => batch.chapters.map(chapter => chapter.chapter_num))).toEqual(fixture.numbers);
   const paidBytes = new Map(files);
   chatMock.mockClear(); onChapterPlan.mockClear();
   const resumed = await generateVolumeCyclePlan(context, run);
@@ -341,15 +363,44 @@ it.each([
   expect(chatMock).not.toHaveBeenCalled();
 });
 
-it("accepts only the active second cycle in a new combined response", async () => {
-  chatMock.mockImplementation(() => JSON.stringify({
+it("restores the paid current-cycle directory without applying it to earlier cycles", async () => {
+  const draft = JSON.stringify({
     smallCycles: [{ title:"前轮",goal:"前轮目标",chapterCount:15 },{ title:"本轮",goal:"本轮目标",chapterCount:15 }],
     chapters: Array.from({length:15},(_,i)=>returnedChapter(i+16)), relations: [],
-  }));
-  const result=await generateVolumeCyclePlan(context,fixedVolumeRequest(16));
-  expect(ids()).toEqual(["V1:initial"]);
+  });
+  const readGenerationDraft = async (stage: string) => stage === "volume-plan-V1:initial" ? { text: draft, structured: true } : null;
+  const result = await generateVolumeCyclePlan({client:{},model:"test",readGenerationDraft} as never, fixedVolumeRequest(16));
+  expect(ids()).toEqual(["V1-S1"]);
+  expect(allChapters(result.output)).toEqual(Array.from({length:30},(_,i)=>i+1));
   expect(result.output.chapter_range).toBe("16-30");
   expect(result.output.chapters.map(chapter=>chapter.chapter_num)).toEqual(Array.from({length:15},(_,i)=>i+16));
   expect(result.output.active_chapter?.chapter_num).toBe(16);
   expect(result.output.pendingChapters).toBeUndefined();
+});
+
+it("fills the missing entries of a confirmed 1–12 cycle, preserving chapter 9 across restart", async () => {
+  const request = cycleRequest(1);
+  const outline = { bigCycles: [{ id: "V1", title: "卷一", goal: "查明来历", chapterRange: "1-12" }] };
+  chatMock.mockImplementationOnce(() => JSON.stringify({
+    smallCycles: [{ title: "追索", goal: "找到证人", chapterCount: 12 }],
+  })).mockImplementationOnce(() => JSON.stringify({ chapters: [returnedChapter(9)] }));
+  const { output: saved } = await generateVolumeCyclePlan(context, { ...request, outline });
+  const ninth = saved.chapters[0]!;
+  const wanted = [1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12];
+  const repair = { ...request, outline, cycleToComplete: { plan: saved, missingChapter: 10 } };
+  chatMock.mockReset().mockImplementationOnce(() => JSON.stringify({ chapters: [
+    ...wanted.slice(0, 5).map(returnedChapter), { ...returnedChapter(9), title: "模型试图改写已有章节" }, returnedChapter(13),
+  ] })).mockImplementationOnce(() => { throw new Error("upstream unavailable"); });
+  await expect(generateVolumeCyclePlan(context, repair)).rejects.toThrow();
+  chatMock.mockReset().mockImplementation(() => JSON.stringify({ chapters: wanted.slice(5).map(returnedChapter) }));
+  const { output } = await generateVolumeCyclePlan(context, { ...repair, input: { ...repair.input, creationGenerationRevision: "retry-after-503" } });
+  expect(chatMock).toHaveBeenCalledTimes(1);
+  expect(ids()[0]).toContain("missing:6-7-8-10-11-12");
+  expect(output.chapters.map(ch => ch.chapter_num)).toEqual(Array.from({ length: 12 }, (_, i) => i + 1));
+  expect(output.chapters[8]).toEqual(ninth);
+  expect(output.pendingChapters).toBeUndefined();
+  expect(output.pendingEffects).toBeUndefined();
+  expect(output.volumePlan?.cycles[0]?.chapters).toEqual(output.chapters);
+  expect(output.catalog?.[0]?.cycles[0]?.chapters).toEqual(output.chapters);
+  expect(saved.chapters).toEqual([ninth]);
 });

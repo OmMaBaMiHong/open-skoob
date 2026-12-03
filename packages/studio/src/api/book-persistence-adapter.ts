@@ -47,8 +47,8 @@ export function createBookPersistence(options: { memorySources?: boolean } = {})
     async deleteBook(bookId) {
       await deleteBook(bookId);
     },
-    async listChapters(bookId) {
-      return (await listChapters(bookId)).map((row) => ({
+    async listChapters(bookId, number) {
+      return (await listChapters(bookId, number)).map((row) => ({
         meta: row.meta as never,
         objectPath: row.objectPath,
         contentSha256: row.contentSha256,

@@ -25,3 +25,17 @@ export {
   absorbRun, scoreChapter, coverage, renderDirectorHandbook, readDirectorHandbook, updateDirectorHandbook,
   parseHandbook, emptyHandbook, DIRECTOR_HANDBOOK_PATH, DIRECTOR_LIMITS, type DirectorHandbook,
 } from "./director.js";
+export {
+  defaultSoulEmotion,
+  decaySoulEmotion,
+  applyEmotionEvent,
+  renderSoulEmotionCue,
+  consolidateLivingSoulDream,
+  evaluateOocSignal,
+  SoulEmotionEventKindSchema,
+  SoulEmotionStateSchema,
+  SoulDreamingStateSchema,
+  type SoulEmotionEventKind,
+  type SoulEmotionState,
+  type SoulDreamingState,
+} from "./soul-living-state.js";

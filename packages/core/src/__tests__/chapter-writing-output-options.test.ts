@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { MemoryStorage } from "@earendil-works/pi-durable";
+import { MemoryRuntimeStateStore } from "../agent/runtime/state-store.js";
 import { createAssistantMessageEventStream, type Api, type AssistantMessage, type Model } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { runChapterWritingSession } from "../agents/chapter-writing-session.js";
@@ -19,7 +19,7 @@ it.each([undefined, 21000])("passes an explicit output limit unchanged and other
   const output = await runChapterWritingSession({ context: { client: { _piModel: model, defaults: { temperature: 1, maxTokens: 4000 } } as never, model: model.id, projectRoot: "/tmp" },
     bookId: "chapter-output-options", chapterNumber: 2, language: "zh", targetLength: 2000,
     instructions: "保留作者要求。", materials: "写第二章。", ...(maxTokens === undefined ? {} : { maxTokens }), temperature: 1,
-    signal: new AbortController().signal, stream, openStorage: async () => new MemoryStorage(),
+    signal: new AbortController().signal, stream, openStateStore: () => new MemoryRuntimeStateStore(),
     check: async () => ({ issues: [] }), normalize: async content => ({ content, applied: false }) });
   expect(output.content).toContain("已经保存的完整正文");
   expect(stream).toHaveBeenCalledTimes(1);

@@ -41,7 +41,7 @@ export interface NarrativeSourceData {
   summaries: readonly StoredSummary[];
   volumeSummariesMarkdown: string;
 }
-export type NarrativeProjection = Pick<MemoryDB, "getCurrentFacts" | "getFactsAt" | "getSummaries" | "getActiveHooks" | "close">;
+export type NarrativeProjection = Pick<MemoryDB, "getCurrentFacts" | "getFactsAt" | "getSummaries" | "getActiveHooks" | "close"> & Partial<Pick<MemoryDB, "getAllFactsAt">>;
 
 /** Authority sources are sufficient; a failed derived projection never prevents writing. */
 export async function retrieveNarrativeMemory(params: NarrativeMemoryRequest, ports: {
@@ -64,13 +64,17 @@ export async function retrieveNarrativeMemory(params: NarrativeMemoryRequest, po
     const db = await ports.openProjection();
     if (!db) return null;
     try {
-      const [summaries, currentFacts, hooks] = await Promise.all([
-        db.getSummaries(1, Math.max(1, params.chapterNumber - 1)), db.getCurrentFacts(),
+      const [summaries, factsAtChapter, hooks] = await Promise.all([
+        db.getSummaries(1, Math.max(1, params.chapterNumber - 1)),
+        typeof db.getAllFactsAt === "function"
+          ? db.getAllFactsAt(params.chapterNumber)
+          : (async () => {
+              const currentFacts = await db.getCurrentFacts();
+              const subjects = [...new Set([...source.facts, ...currentFacts].map((fact) => fact.subject))];
+              return (await Promise.all(subjects.map((subject) => db.getFactsAt(subject, params.chapterNumber)))).flat();
+            })(),
         activeHooks.length ? Promise.resolve([]) : db.getActiveHooks(),
       ]);
-      const subjects = [...new Set([...source.facts, ...currentFacts].map((fact) => fact.subject))];
-      const factsAtChapter = (await Promise.all(subjects.map((subject) => db.getFactsAt(subject, params.chapterNumber))))
-        .flat();
       return { summaries, facts: factsEffectiveAt(factsAtChapter, params.chapterNumber), hooks, dbPath: ports.projectionLocation() };
     } finally { db.close?.(); }
   }, null);

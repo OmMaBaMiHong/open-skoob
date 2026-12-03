@@ -1,3 +1,4 @@
+import { Button, buttonClass } from "../ui/Button";
 /** 书房的展示区：脑洞轨道、天王模板书架、专家团、天魔扫榜、模型评测。都用真实接口，缺数据显示空态。 */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
@@ -78,7 +79,7 @@ export function TemplateShelf<T extends DesktopBookTemplate>({ templates, onOpen
         onClick={e => { ripple(e); if (a) setI(k); else onOpen(book, "overview"); }}><SafeCover src={book.coverUrl ? apiUrl(book.coverUrl) : null} title={book.title} genre={book.genre} /></button>;
     })}</div>
     <footer className="dh-foot">{current && <><p className="dh-flow-cap"><span className="dh-tpl-status">{state!.label}</span>{current.author && <small> · {current.author}</small>}</p>
-      <button type="button" className="dh-btn dh-tpl-action" disabled={useBusy !== null || (current.ready && (current.canUse === false || (useError?.bookId === current.id && useError.blocked)))} onClick={e => { ripple(e); if (current.ready) onUse(current); else onPending(current); }}>{useBusy === current.id ? "正在选用…" : state!.actionLabel}<ArrowRight size={12} /></button></>}</footer>
+      <Button surface="desk" className="dh-tpl-action" disabled={useBusy !== null || (current.ready && (current.canUse === false || (useError?.bookId === current.id && useError.blocked)))} onClick={e => { ripple(e); if (current.ready) onUse(current); else onPending(current); }}>{useBusy === current.id ? "正在选用…" : state!.actionLabel}<ArrowRight size={12} /></Button></>}</footer>
     {current && useError?.bookId === current.id && <p className="dh-err" role="alert">{useError.message}</p>}
   </div>;
 }
@@ -115,7 +116,7 @@ export function TeamOrbit() {
       <div className="dh-faces" key={team.id}>{team.members.slice(0, 5).map((m, k) => <span key={m.name + k} className="dh-face" style={{ animationDelay: `${k * 60}ms` }} title={m.name}>
         <AgentAvatar name={m.name} hue={hueOf(m.name)} agentType={m.agentType} portraitUrl={m.portraitUrl ?? undefined} size="md" /><b>{m.name}</b></span>)}</div>
     </>}
-    <footer className="dh-foot"><span className="dh-dots">{teams.map((t, k) => <i key={t.id} className={k === idx % teams.length ? "is-on" : ""} />)}</span><Link to={href} className="dh-btn" onClick={e => ripple(e)}>召唤<ArrowRight size={12} /></Link></footer>
+    <footer className="dh-foot"><span className="dh-dots">{teams.map((t, k) => <i key={t.id} className={k === idx % teams.length ? "is-on" : ""} />)}</span><Link to={href} className={buttonClass({ surface: "desk" })} onClick={e => ripple(e)}>召唤<ArrowRight size={12} /></Link></footer>
   </div>;
 }
 
@@ -165,6 +166,6 @@ export function ModelEvalMini() {
     <header className="dh-head"><span className="dh-ic" data-tone="amber"><Gauge size={13} /></span><h2>模型评测</h2><p>{report?.title ?? "天魔评测"}</p>
       <Link className="dh-link" to={uiShellHref(report ? `/model-eval/${encodeURIComponent(report.slug)}` : "/model-eval", search)}>详情<ChevronRight size={12} /></Link></header>
     {report?.models.length ? <div className="dh-bars">{report.models.map((m, k) => <div key={m.name} className="dh-bar"><span title={m.name}>{m.name}</span><i><b style={{ width: grown ? `${m.total / max * 100}%` : 0, transitionDelay: `${k * 90}ms` }} /></i><em>{m.total.toFixed(1)}</em></div>)}</div>
-      : <p className="dh-empty">{report && previewSlug !== report.slug ? <button type="button" className="dh-btn" onClick={() => setPreviewSlug(report.slug)}>查看这期评测</button> : "正在读取评测…"}</p>}
+      : <p className="dh-empty">{report && previewSlug !== report.slug ? <Button surface="desk" onClick={() => setPreviewSlug(report.slug)}>查看这期评测</Button> : "正在读取评测…"}</p>}
   </div>;
 }

@@ -10,16 +10,16 @@ import { ModelErrorNotice } from "../components/ModelErrorNotice";
  */
 import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { NavLink } from "react-router-dom";
-import { readModelChoice, writeModelChoice } from "../lib/model-choice";
+import { notifyModelConfigChanged, readModelChoice, writeModelChoice } from "../lib/model-choice";
 import {
   Check, Loader2, AlertCircle, Eye, EyeOff,
   Plug, RefreshCw, User, Crown, LogOut, ExternalLink,
   Route, Trash2, Zap, LogIn, Bot, CloudUpload } from "lucide-react";
 import {
   fetchServices, fetchServicesConfig, saveServicesConfig, saveServiceFull, type RentalVideoServiceInput,
-  fetchServiceSecret, type ServiceSecretStatus, testService, fetchServiceModels, deleteService,
+  fetchServiceSecret, type ServiceSecretStatus, testService, fetchServiceModels, invalidateServiceModels, deleteService,
   fetchModelOverrides, saveModelOverrides, fetchProjectLlm,
-  fetchAllModelGroups,
+  fetchAllModelGroups, fetchImageModelGroups,
   type ServiceListItem, type ServicesConfig, type ModelInfo, type ServiceTestResult,
   type ServiceConfigEntry, type ModelOverrideValue, type ProjectLlmInfo,
   type ModelGroup,
@@ -354,6 +354,7 @@ function ServiceDetail({
   const [loadingModels, setLoadingModels] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const modelLoad = useRef(0);
+  const pendingGatewaySync = useRef<string | null>(null);
 
   useEffect(() => { setSelectedModel(isDefault ? defaultModel ?? "" : ""); }, [service.service, isDefault, defaultModel]);
 
@@ -394,6 +395,7 @@ function ServiceDetail({
       if (request !== modelLoad.current) return;
       setModels(available);
       if (isGateway) setSelectedModel(model => available.some(item => item.id === model) ? model : "");
+      if (refresh) notifyModelConfigChanged(false, service.service);
     }
     catch (e) {
       if (request !== modelLoad.current) return;
@@ -405,15 +407,22 @@ function ServiceDetail({
 
   useEffect(() => {
     if (isGateway && !gatewayKey) { ++modelLoad.current; setModels([]); setLoadingModels(false); return; }
-    if (service.connected || gatewayKey) void loadModels();
+    const refresh = gatewayKey !== null && pendingGatewaySync.current === gatewayKey.id;
+    pendingGatewaySync.current = null;
+    if (service.connected || gatewayKey) void loadModels(refresh);
     return () => { ++modelLoad.current; };
   }, [service.connected, gatewayKey?.id, isGateway, loadModels]);
 
-  const selectGatewayKey = useCallback((key: GatewayKeyInfo | null) => {
-    if (key?.id === gatewayKey?.id) { setGatewayKey(key); return; }
+  const selectGatewayKey = useCallback((key: GatewayKeyInfo | null, refreshModels = false) => {
+    if (key?.id === gatewayKey?.id) {
+      setGatewayKey(key);
+      if (refreshModels && key) void loadModels(true);
+      return;
+    }
+    pendingGatewaySync.current = refreshModels ? key?.id ?? null : null;
     ++modelLoad.current;
     setGatewayKey(key); setModels([]); setResult(null); setMsg(null);
-  }, [gatewayKey?.id]);
+  }, [gatewayKey?.id, loadModels]);
 
   function rentalVideoInput(): RentalVideoServiceInput {
     return {
@@ -425,6 +434,7 @@ function ServiceDetail({
   }
 
   const test = async () => {
+    const request = modelLoad.current;
     setTesting(true); setResult(null); setMsg(null);
     try {
       const r = await testService(isVideo ? newVideoService : service.service, isVideo
@@ -433,8 +443,15 @@ function ServiceDetail({
           ...(isGateway ? { gatewayKeyId: gatewayKey?.id ?? "" } : {}),
           ...(isCustom ? { baseUrl: baseUrl.trim() } : {}),
         });
+      if (request !== modelLoad.current) return;
       setResult(r);
-      setModels(r.ok && r.models ? r.models : []);
+      const available = r.ok ? r.models ?? [] : [];
+      setModels(available);
+      if (r.ok && r.catalogSynced) {
+        setSelectedModel(model => available.some(item => item.id === model) ? model : "");
+        invalidateServiceModels(service.service);
+        notifyModelConfigChanged(false, service.service);
+      }
       // 后端探测出的真实协议/流式回填表单，用户能看到被纠正成什么
       if (r.ok && r.detected) {
         if (r.detected.apiFormat === "chat" || r.detected.apiFormat === "responses") {
@@ -444,6 +461,7 @@ function ServiceDetail({
         if (isCustom && r.detected.baseUrl) setBaseUrl(r.detected.baseUrl);
       }
     } catch (e) {
+      if (request !== modelLoad.current) return;
       setModels([]);
       setResult({ ok: false, error: e instanceof Error ? e.message : "测试失败" });
     } finally { setTesting(false); }
@@ -829,9 +847,11 @@ function RoutingTab() {
   const [raw, setRaw] = useState<Record<string, ModelOverrideValue>>({});
   const [touched, setTouched] = useState<Set<string>>(new Set());
   const [groups, setGroups] = useState<ReadonlyArray<ModelGroup>>([]);
+  const [imageGroups, setImageGroups] = useState<ReadonlyArray<ModelGroup>>([]);
   const [defaultService, setDefaultService] = useState<string | null>(null);
   const [defaultModel, setDefaultModel] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -839,10 +859,11 @@ function RoutingTab() {
   useEffect(() => {
     void (async () => {
       try {
-        const [ov, cfg, allGroups] = await Promise.all([
+        const [ov, cfg, allGroups, allImageGroups] = await Promise.all([
           fetchModelOverrides(),
           fetchServicesConfig(),
           fetchAllModelGroups().catch(() => [] as ReadonlyArray<ModelGroup>),
+          typeof fetchImageModelGroups === "function" ? fetchImageModelGroups(false, faults => setError(Object.values(faults).join("\n") || null)).catch(error => { setError(error instanceof Error ? error.message : String(error)); return []; }) : Promise.resolve([] as ReadonlyArray<ModelGroup>),
         ]);
         const next: Record<string, RoutePick> = {};
         for (const [agent, v] of Object.entries(ov)) {
@@ -855,11 +876,32 @@ function RoutingTab() {
         setDefaultService(cfg.service);
         setDefaultModel(cfg.defaultModel);
         setGroups(allGroups);
+        setImageGroups(allImageGroups);
       } catch (e) {
         setError(e instanceof Error ? e.message : "读取失败");
       } finally { setLoading(false); }
     })();
   }, []);
+
+  const syncRoutingModels = async () => {
+    setSyncing(true); setError(null); setNotice(null);
+    let imageError = "";
+    try {
+      const [allGroups, allImageGroups] = await Promise.all([
+        fetchAllModelGroups(true),
+        typeof fetchImageModelGroups === "function" ? fetchImageModelGroups(true, faults => { imageError = Object.values(faults).join("\n"); }).catch(error => { imageError = error instanceof Error ? error.message : String(error); return null; }) : Promise.resolve([] as ReadonlyArray<ModelGroup>),
+      ]);
+      setGroups(allGroups);
+      if (allImageGroups) setImageGroups(allImageGroups);
+      for (const g of allGroups) invalidateServiceModels(g.service);
+      notifyModelConfigChanged(false, "*");
+      if (imageError) { setError(imageError); return; }
+      setNotice("模型列表已同步");
+      setTimeout(() => setNotice(null), 2600);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "同步模型列表失败");
+    } finally { setSyncing(false); }
+  };
 
   const setPick = (agent: string, pick: RoutePick | null) => {
     setTouched((prev) => new Set(prev).add(agent));
@@ -899,8 +941,11 @@ function RoutingTab() {
   if (loading) return <div className="st-loading"><Loader2 size={20} className="spin" /> 读取模型路由…</div>;
 
   const configured = Object.values(picks).filter((v) => v.model.trim()).length;
-  const known = new Set(groups.flatMap((g) => g.models.map((m) => encodePick({ service: g.service === defaultService ? null : g.service, model: m.id }))));
-  const labelOf = (service: string | null) => service ? (groups.find((g) => g.service === service)?.label ?? service) : "默认服务商";
+  const textKnown = new Set(groups.flatMap((g) => g.models.map((m) => encodePick({ service: g.service === defaultService ? null : g.service, model: m.id }))));
+  const imageKnown = new Set(imageGroups.flatMap((g) => g.models.map((m) => encodePick({ service: g.service === defaultService ? null : g.service, model: m.id }))));
+  const labelOf = (service: string | null) => service
+    ? (groups.find((g) => g.service === service)?.label ?? imageGroups.find((g) => g.service === service)?.label ?? service)
+    : "默认服务商";
 
   return (
     <div className="st-routing">
@@ -911,20 +956,26 @@ function RoutingTab() {
         <header className="st-card-head">
           <Route size={15} /> Agent 模型路由
           <span className="st-card-count">{configured} / {purposes.length} 已指定</span>
+          <Button size="sm" variant="secondary" disabled={syncing || saving} onClick={() => void syncRoutingModels()} style={{ marginLeft: "auto" }}>
+            <RefreshCw size={12} className={syncing ? "spin" : ""} /> 同步模型
+          </Button>
         </header>
         <p className="st-routing-hint">
           不指定就用全局默认模型（当前 <code>{defaultService ?? "?"} / {defaultModel ?? "未设置"}</code>）。
           下拉列出<b>所有已接入服务商</b>的模型：选了别家（中转站、OpenRouter…）会连同服务商一起保存，请求走那家的端点与 Key。
           贵模型写正文、便宜模型审稿，能省不少额度。
           <b>建书架构师和执笔师别用弱模型</b>——它们要一次写全结构化设定，弱模型经常漏 section。
-          {groups.length === 0 && <><br /><b>没有拿到任何服务商的模型列表</b>：先到「模型配置」填 Key 并测通，再回来选。</>}
+          {groups.length === 0 && imageGroups.length === 0 && <><br /><b>没有拿到任何服务商的模型列表</b>：先到「模型配置」填 Key 并测通，再回来选。</>}
         </p>
 
         <div className="st-routing-list">
           {purposes.map((a) => {
+            const isImagePurpose = a.id === "image";
+            const activeGroups = isImagePurpose ? (imageGroups.length > 0 ? imageGroups : groups) : groups;
+            const activeKnown = isImagePurpose && imageGroups.length > 0 ? imageKnown : textKnown;
             const pick = picks[a.id] ?? null;
             const encoded = pick ? encodePick({ service: pick.service === defaultService ? null : pick.service, model: pick.model }) : "";
-            const inList = encoded ? known.has(encoded) : true;
+            const inList = encoded ? activeKnown.has(encoded) : true;
             return (
               <div key={a.id} className={`st-routing-row ${a.needsStrong ? "is-key" : ""}`}>
                 <div className="st-routing-agent">
@@ -936,7 +987,7 @@ function RoutingTab() {
                   <code className="st-routing-id">{a.id}</code>
                 </div>
                 <div className="st-routing-pick">
-                  {groups.length > 0 ? (
+                  {activeGroups.length > 0 ? (
                     <div>
                       <select
                         value={inList ? encoded : "__custom__"}
@@ -946,8 +997,8 @@ function RoutingTab() {
                           setPick(a.id, v ? decodePick(v) : null);
                         }}
                       >
-                        <option value="">默认模型{defaultModel ? `（${defaultModel}）` : ""}</option>
-                        {groups.map((g) => (
+                        <option value="">{isImagePurpose ? "未指定（按渠道默认生图模型）" : `默认模型${defaultModel ? `（${defaultModel}）` : ""}`}</option>
+                        {activeGroups.map((g) => (
                           <optgroup key={g.service} label={`${g.label}${g.service === defaultService ? "（默认）" : ""}`}>
                             {g.models.map((m) => {
                               const val = encodePick({ service: g.service === defaultService ? null : g.service, model: m.id });

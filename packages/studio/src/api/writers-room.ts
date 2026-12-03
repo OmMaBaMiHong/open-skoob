@@ -90,9 +90,10 @@ export function createWritersRoom(deps: WritersRoomDeps) {
     if (!Number.isFinite(chapter)) return { unitKey: "", unitIndex: 1, label };
     const settings = await readRoomSettings(bookId);
     if (settings.rotationUnit === "chapter") return { unitKey: `chapter:${chapter}`, unitIndex: chapter, label };
-    const steps = (await service.status(loopId).catch(() => null))?.steps ?? [];
-    const starts = steps.map((s) => Number(/^chapter_plan-(\d+)$/u.exec(s.id)?.[1] ?? NaN)).filter(Number.isFinite).sort((a, b) => a - b);
-    const volume = Math.max(1, starts.filter((start) => start <= chapter).length);
+    const rows = await queryStrict<{ count: number }>(
+      `SELECT count(*)::int AS count FROM workflow_steps WHERE workflow_id=$1 AND type='chapter_plan'
+         AND substring(step_id from '^chapter_plan-([0-9]+)$')::numeric <= $2`, [loopId, chapter]);
+    const volume = Math.max(1, rows[0]?.count ?? 0);
     return { unitKey: `volume:${volume}`, unitIndex: volume, label };
   };
 
@@ -138,15 +139,19 @@ export function createWritersRoom(deps: WritersRoomDeps) {
    * 推进 / 续跑 / 重新生成之前：多写作者的书只有当值主笔能触发生成。
    * 当前单元 = 停着的闸门，或者下一个还没定的步骤。
    */
+  const roomPosition = async (loopId: string) => (await queryStrict<{
+    current_step_id: string | null; next_step_id: string | null; status: string;
+  }>(`SELECT s.current_step_id, s.status,
+            (SELECT step_id FROM workflow_steps WHERE workflow_id=s.workflow_id
+               AND step_id <> 'anchor' AND status NOT IN ('confirmed', 'cancelled') ORDER BY ordinal LIMIT 1) AS next_step_id
+       FROM workflow_streams s WHERE s.workflow_id=$1`, [loopId]))[0];
   const assertCanDrive = async (bookId: string, userId: string | null): Promise<void> => {
     const writers = await bookWriters(bookId).catch(() => []);
     if (!needsRoomGate(writers)) return;
     const loopId = ((await readBook(bookId).catch(() => null))?.config.creationLoop as { loopId?: string } | undefined)?.loopId;
     if (!loopId) return;
-    const snapshot = await service.status(loopId).catch(() => null);
-    if (!snapshot) return;
-    const stepId = snapshot.currentStepId
-      ?? snapshot.steps.find((s) => s.id !== "anchor" && s.status !== "confirmed")?.id;
+    const position = await roomPosition(loopId);
+    const stepId = position?.current_step_id ?? position?.next_step_id;
     if (!stepId) return;
     const unit = await unitOf(bookId, loopId, stepId);
     const penHolder = await penHolderOf(bookId, unit.unitKey, unit.unitIndex) ?? writers[0]!;
@@ -187,15 +192,15 @@ export function createWritersRoom(deps: WritersRoomDeps) {
     try {
       await deps.runAsUser(review.penHolder, async () => {
         if (review.status === "passed") {
-          const snapshot = await service.review(review.loopId, review.stepId, { decision: "confirm" }, { source: "room" });
+          const snapshot = await service.review(review.loopId, review.stepId, { decision: "confirm" }, { source: "room", resultView: { view: "progress", targetStepId: review.stepId } });
           await deps.afterConfirmed(review.bookId, review.loopId, review.stepId, snapshot);
           const adopted = await listOpenProposals(review.bookId, review.unitKey).catch(() => []);
           await resolveProposals(review.bookId, adopted.filter((p) => p.unitKey === review.unitKey).map((p) => p.id), "adopted").catch(() => undefined);
-          broadcast("creation-loop:reviewed", { bookId: review.bookId, loopId: review.loopId, stepId: review.stepId, decision: "confirm", snapshot });
+          broadcast("creation-loop:reviewed", { bookId: review.bookId, loopId: review.loopId, stepId: review.stepId, decision: "confirm", snapshot: await service.status(review.loopId, { view: "workbench" }) });
         } else {
           const reasons = review.votes.filter((v) => v.choice === "reject" && v.reason).map((v) => v.reason!);
           const feedback = [review.feedback, ...reasons].filter(Boolean).join("\n");
-          const snapshot = await service.rejectStep(review.loopId, review.stepId, feedback, { source: "room" });
+          const snapshot = await service.rejectStep(review.loopId, review.stepId, feedback, { source: "room", resultView: { view: "workbench" } });
           broadcast("creation-loop:reviewed", { bookId: review.bookId, loopId: review.loopId, stepId: review.stepId, decision: "reject", snapshot });
         }
       });
@@ -212,10 +217,10 @@ export function createWritersRoom(deps: WritersRoomDeps) {
   };
 
   const nextPenHolder = async (bookId: string, loopId: string): Promise<string | null> => {
-    const snapshot = await service.status(loopId).catch(() => null);
-    const next = snapshot?.steps.find((s) => s.id !== "anchor" && s.status !== "confirmed");
+    const position = await roomPosition(loopId);
+    const next = position?.next_step_id;
     if (!next) return null;
-    const unit = await unitOf(bookId, loopId, next.id);
+    const unit = await unitOf(bookId, loopId, next);
     return penHolderOf(bookId, unit.unitKey, unit.unitIndex);
   };
 
@@ -240,12 +245,12 @@ export function createWritersRoom(deps: WritersRoomDeps) {
   const currentUnit = async (bookId: string) => {
     const loopId = ((await readBook(bookId).catch(() => null))?.config.creationLoop as { loopId?: string } | undefined)?.loopId;
     if (!loopId) return null;
-    const snapshot = await service.status(loopId).catch(() => null);
-    const stepId = snapshot?.currentStepId ?? snapshot?.steps.find((st) => st.id !== "anchor" && st.status !== "confirmed")?.id;
+    const position = await roomPosition(loopId);
+    const stepId = position?.current_step_id ?? position?.next_step_id;
     if (!stepId) return null;
     const unit = await unitOf(bookId, loopId, stepId);
     const penHolder = await penHolderOf(bookId, unit.unitKey, unit.unitIndex);
-    return { loopId, stepId, awaitingReview: snapshot?.status === "awaiting_review", ...unit, penHolder };
+    return { loopId, stepId, awaitingReview: position?.status === "awaiting_review", ...unit, penHolder };
   };
 
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -305,6 +310,7 @@ export function registerWritersRoomRoutes(app: Hono, room: WritersRoom, broadcas
     const { userId } = await identityOf(c);
     const writers = await bookWriters(bookId);
     const enabled = needsRoomGate(writers);
+    if (!enabled && c.req.query("view") === "workbench") return c.json({ enabled: false });
     const current = enabled ? await room.currentUnit(bookId) : null;
     const reviews = enabled ? await listGateReviews(bookId, 10) : [];
     const proposals = enabled ? await listOpenProposals(bookId) : [];

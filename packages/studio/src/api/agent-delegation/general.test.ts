@@ -65,7 +65,7 @@ async function giveTaskTestCheckpoint(f: Awaited<ReturnType<typeof fixture>>, ta
   await vi.waitFor(async () => expect((await f.delegated.result(f.ownerId, taskId)).status).toBe("completed"));
   const task = await f.delegated.result(f.ownerId, taskId);
   await f.delegated.store.pool.query(`UPDATE agent_subtasks SET status='partial',result=jsonb_set(jsonb_set(result,'{status}','"partial"'::jsonb),
-    '{nativeSessionRef}',to_jsonb($2::text),true) WHERE slug=$1`, [task.id, "omp-pg:general-test-checkpoint"]);
+    '{nativeSessionRef}',to_jsonb($2::text),true) WHERE slug=$1`, [task.id, "session-pg:general-test-checkpoint"]);
 }
 async function nextParent(f: Awaited<ReturnType<typeof fixture>>, sameSession = true,
   assertCapabilityRefsActive?: (refs: AgentMessageInput["capabilityRefs"]) => Promise<string>) {
@@ -128,7 +128,7 @@ it("explicitly resumes the same task in a new run, links the continuation receip
   expect((await f.store.readSessionExternalTasks(f.ownerId, f.input.sessionId, original.task.externalId))[0]!.input.capabilityRefs).toEqual([]);
   await vi.waitFor(async () => expect((await f.delegated.result(f.ownerId, original.task.externalId)).status).toBe("completed"));
   const originalTask = await f.delegated.result(f.ownerId, original.task.externalId);
-  const fakeCheckpoint = "omp-pg:general-continuation-fixture";
+  const fakeCheckpoint = "session-pg:general-continuation-fixture";
   await f.delegated.store.pool.query(`UPDATE agent_subtasks SET status='partial',result=jsonb_set(jsonb_set(result,'{status}','"partial"'::jsonb),
     '{nativeSessionRef}',to_jsonb($2::text),true) WHERE slug=$1`, [originalTask.id, fakeCheckpoint]);
   const task = await f.delegated.result(f.ownerId, originalTask.id);

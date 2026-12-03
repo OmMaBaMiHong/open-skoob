@@ -28,6 +28,8 @@ export interface CyclePlanOutput extends FoundationStructuredOutput {
   /** Paid returned entries outside this cycle stay visible without becoming its chapter outlines. */
   readonly unassignedChapters?: ReadonlyArray<{ readonly chapter_num: number; readonly title: string; readonly summary: string }>;
   readonly pendingEffects?: boolean;
+  readonly agentSync?: { readonly ok?: boolean };
+  readonly graphSync?: { readonly ok?: boolean };
   /** 当前卷的小循环规划：structure 是轮次与章数，cycles 是逐批生成的目录（标题 + 摘要 + 核心事件 + 章尾钩子）。 */
   readonly volumePlan?: {
     /** Existing workflow rejection/revision identity; ordinary recovery keeps it unchanged. */
@@ -82,6 +84,7 @@ export interface CyclePlanOutput extends FoundationStructuredOutput {
     readonly next_chapter_bridge: string;
   }>;
   readonly active_chapter?: {
+    readonly summary?: string;
     readonly chapter_num: number;
     readonly title: string;
     readonly pov: string;
@@ -98,11 +101,15 @@ export interface CyclePlanOutput extends FoundationStructuredOutput {
   };
 }
 
+export type ChapterCatalogMode = "cycle" | "full";
+
 export interface CyclePlanPort {
   generateCyclePlan(request: {
+    readonly catalogMode?: ChapterCatalogMode;
     readonly input: Readonly<Record<string, unknown>>;
     readonly signal: AbortSignal;
     readonly requestId?: string;
+    readonly execution?: { readonly workflowId: string; readonly attempt: number };
     readonly retryProviderRequest?: boolean;
     readonly reviewFeedback?: string;
     readonly worldview: Readonly<Record<string, unknown>>;
@@ -112,7 +119,8 @@ export interface CyclePlanPort {
     readonly tianyanContext: string;
     /** 当前要推进的章号:据此定位属于哪个大循环(卷)的第几个小循环。 */
     readonly activeChapterNum: number;
-    readonly previousPlans?: readonly CyclePlanOutput[];
+    readonly cycleToComplete?: { readonly plan: CyclePlanOutput; readonly missingChapter: number };
+    readonly previousPlans?: readonly CyclePlanOutput[] | AsyncIterable<CyclePlanOutput>;
     /** 每批目录已持久化后投影到宿主章节索引，不等整步完成。 */
     readonly onChapterPlan?: (batch: { readonly chapters: ReadonlyArray<Pick<CyclePlanOutput["chapters"][number], "chapter_num" | "title" | "summary" | "ending_hook">> }) => Promise<void>;
   }): Promise<{ readonly output: CyclePlanOutput; readonly usage: unknown }>;
@@ -139,6 +147,7 @@ export function createCyclePlanHandler(port: CyclePlanPort, options?: {
         input: execution.input,
         signal: execution.context.signal,
         requestId: execution.context.requestId,
+        execution: { workflowId: execution.context.workflowId, attempt: execution.context.attempt },
         retryProviderRequest: execution.context.retryProviderRequest,
         reviewFeedback: execution.reviewFeedback,
         worldview,
@@ -147,7 +156,8 @@ export function createCyclePlanHandler(port: CyclePlanPort, options?: {
         character,
         tianyanContext,
         activeChapterNum: readPositiveInteger(execution.input.chapterNumber, "chapterNumber"),
-        previousPlans: Object.entries(execution.confirmedOutputs)
+        cycleToComplete: execution.cycleToComplete,
+        previousPlans: execution.cycleToComplete ? [] : execution.previousChapterPlans?.() ?? Object.entries(execution.confirmedOutputs)
           .filter(([key]) => key.startsWith("chapter_plan-"))
           .map(([, value]) => value as unknown as CyclePlanOutput),
       });
@@ -157,7 +167,7 @@ export function createCyclePlanHandler(port: CyclePlanPort, options?: {
       // 文档 2.7 卷与循环行:产出后提取循环人物 → 新智能体(正文消费)。
       // hooks 从注册表按 bookId 查(不随 workflow input 序列化)。
       const bookIdForHooks = typeof execution.input.bookId === "string" ? execution.input.bookId : "";
-      const roles = readFoundationRoles(generation.output.roles);
+      const roles = execution.cycleToComplete ? [] : readFoundationRoles(generation.output.roles);
       if (bookIdForHooks && roles.length) {
         try {
           const sync = getAgentSync();
@@ -181,7 +191,7 @@ export function createCyclePlanHandler(port: CyclePlanPort, options?: {
       }
       // fast 策略直出(不需要仿真);simulate 的人物提取是增强不是闸门——
       // 钩子缺失属基础设施故障,跳过(人物由落卡路径兜底),不拦卷纲(2026-10-15 老板裁决)。
-      if (execution.input.strategy !== "fast") {
+      if (!execution.cycleToComplete && execution.input.strategy !== "fast") {
         const postStep = getSimulationHooks(bookIdForHooks)?.postStepSimulation;
         if (postStep) {
           const simDir = typeof execution.input.tianyanSimDir === "string" ? execution.input.tianyanSimDir.trim() : "";
@@ -211,7 +221,7 @@ export function createCyclePlanHandler(port: CyclePlanPort, options?: {
         error: partialItems.filter(item => item.status === "pending" || item.status === "failed").map(item => `${item.name}：${item.error ?? item.status}`).join("；") };
       }
       const graphId = typeof execution.input.tianyanGraphId === "string" ? execution.input.tianyanGraphId : "";
-      if (options?.enhanceGraph && graphId && (workflowOutput.agentSync as { ok?: boolean } | undefined)?.ok !== false) {
+      if (!execution.cycleToComplete && options?.enhanceGraph && graphId && (workflowOutput.agentSync as { ok?: boolean } | undefined)?.ok !== false) {
         try {
           await options.enhanceGraph({ graphId, bookId: bookIdForHooks, stepType: "chapter_plan",
             text: JSON.stringify(workflowOutput), output: workflowOutput,

@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { MemoryStorage } from "@earendil-works/pi-durable";
+import { MemoryRuntimeStateStore } from "../agent/runtime/state-store.js";
 import { createAssistantMessageEventStream, type Api, type AssistantMessage, type Model } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { runCreationStepSession } from "../creation-loop/step-session.js";
@@ -18,7 +18,7 @@ it("executes a known creation step without a model selecting its business tool",
   });
   const result = await runCreationStepSession({
     context: { client: { _piModel: model, defaults: { maxTokens: 1000 } } as never, model: model.id, projectRoot: "/tmp" },
-    generation: "initial", stream, openStorage: async () => new MemoryStorage(),
+    generation: "initial", stream, openStateStore: () => new MemoryRuntimeStateStore(),
     expertBot:{uid:"architect-1",name:"建书架构师",role:"architect",prompt:"按作者已确认的设定展开大纲"},
     execution: { input: { bookId: "output-options", inspiration: "完整保留大纲" }, confirmedOutputs: {},
       context: { workflowId: "output-options", stepId: "outline", attempt: 1, signal: new AbortController().signal,

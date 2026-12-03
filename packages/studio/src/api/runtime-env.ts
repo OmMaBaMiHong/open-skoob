@@ -90,7 +90,8 @@ export function resolveStudioDataRoot(input: {
 
 /** 项目级 .env 路径(skoob 项目目录,与 docker-compose.yml 同源)。 */
 export function projectEnvPath(projectRoot: string): string {
-  return join(projectRoot, "packages", "skoob", ".env");
+  const rootEnv = join(projectRoot, ".env");
+  return existsSync(rootEnv) ? rootEnv : join(projectRoot, "packages", "skoob", ".env");
 }
 
 /**

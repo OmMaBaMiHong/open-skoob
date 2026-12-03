@@ -222,7 +222,7 @@ export function createBookDelegationTool(options: BookDelegationOptions): AgentT
         context: continuationTask
           ? continuationTask.contextPacket!.protectedInput.content
           : JSON.stringify({ conversationContext: options.context, book: bookManifest, evidence: spec.context.evidence })!,
-        outputSchema: { type: "string", minLength: 1 }, assertActive: check, invoke: host.invoke,
+        outputSchema: { type: "string", minLength: 1 }, assertActive: check, invoke: host.invoke, replaySafeReads: host.replaySafeReads,
         validateResult(value) { if (typeof value !== "string" || !value.trim()) throw new Error("SUBTASK_EMPTY_REPORT"); },
         onProgress: async (_taskId, event) => {
           if (event.type === "progress") progress(event.status === "completed" ? "助手已交稿，正在核验结果" : "正在查找和核对资料");

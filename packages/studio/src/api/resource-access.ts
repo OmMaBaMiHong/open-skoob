@@ -8,6 +8,7 @@ import { ENTITLEMENTS, type Entitlement } from "./membership.js";
 import { readNovelSourceSelections } from "./novel-source-service.js";
 import { unlockInfoFor, unlockDenial } from "./book-unlock-policy.js";
 import { cloudResourceId, type CloudTemplates } from "./cloud-templates.js";
+import { CLOUD_MOTHER_LOCAL_PREFIX, readInstalledCloudMother } from "./template-contribution-reference.js";
 
 let cloudAgentReader: Pick<CloudTemplates, "accountResource"> | undefined;
 
@@ -112,6 +113,9 @@ async function bookAccessState(asset: AssetAccess, userId: string | null, metada
 }
 
 async function graphAccessState(graphId: string, userId: string | null, metadata = false, ownershipOnly = false): Promise<"allowed" | "denied" | Awaited<ReturnType<typeof unlockInfoFor>>> {
+  if (graphId.startsWith(CLOUD_MOTHER_LOCAL_PREFIX)) {
+    return !ownershipOnly && userId && await readInstalledCloudMother(userId,graphId) ? "allowed" : "denied";
+  }
   const screenplay=/^screenplay:([1-9]\d*)$/u.exec(graphId);
   if(screenplay) {
     if(!userId) return "denied";
@@ -220,18 +224,20 @@ export async function agentAccessGate(c: Context, uid: string): Promise<Response
 
 /** The same roster/graph/asset ownership rule for a durable background run. */
 export async function assertAgentAccessForUser(uid: string, userId: string): Promise<void> {
+  const [agent] = await queryStrict<{ owner_user_id: string | null; origin: string }>(
+    "SELECT owner_user_id, origin FROM agent WHERE uid=$1", [uid]);
+  if (agent) {
+    if (agent.origin.startsWith("book:")) return assertGraphAccessForUser(agent.origin.slice(5), userId, true);
+    if (agent.owner_user_id === userId) return;
+    if (agent.owner_user_id) throw new GeneralAgentError("RESOURCE_NOT_FOUND", `角色 ${uid} 归属其他用户，当前账号无权访问。`, 404);
+    return assertAssetAccessForUser("agent", uid, userId);
+  }
   if (uid.startsWith("cloud:") && cloudAgentReader) {
     const result = await cloudAgentReader.accountResource(userId, `/tianyan/agents/${encodeURIComponent(cloudResourceId(uid))}`);
     if ((result.agent as { uid?: string } | undefined)?.uid === uid) return;
-    throw new GeneralAgentError("RESOURCE_NOT_FOUND", "云端角色不存在或无权访问。", 404);
+    throw new GeneralAgentError("RESOURCE_NOT_FOUND", `云端角色 ${uid} 不存在或无权访问。`, 404);
   }
-  const [agent] = await queryStrict<{ owner_user_id: string | null; origin: string }>(
-    "SELECT owner_user_id, origin FROM agent WHERE uid=$1", [uid]);
-  if (!agent) throw new GeneralAgentError("RESOURCE_NOT_FOUND", "资源不存在或无权访问。", 404);
-  if (agent.origin.startsWith("book:")) return assertGraphAccessForUser(agent.origin.slice(5), userId, true);
-  if (agent.owner_user_id === userId) return;
-  if (agent.owner_user_id) throw new GeneralAgentError("RESOURCE_NOT_FOUND", "资源不存在或无权访问。", 404);
-  return assertAssetAccessForUser("agent", uid, userId);
+  throw new GeneralAgentError("RESOURCE_NOT_FOUND", `角色 ${uid} 在本地角色库中不存在，无法访问或引用。`, 404);
 }
 
 export async function visibleTemplateIds(type: string, userId: string | null): Promise<Set<string>> {

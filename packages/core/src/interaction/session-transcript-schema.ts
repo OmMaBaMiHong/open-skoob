@@ -59,7 +59,7 @@ export const MessageEventSchema = BaseEventSchema.extend({
   uuid: z.string().min(1),
   parentUuid: z.string().min(1).nullable(),
   role: TranscriptRoleSchema,
-  piDurable: z.literal(true).optional(),
+  piNative: z.literal(true).optional(),
   piTurnIndex: z.number().int().nonnegative().optional(),
   toolCallId: z.string().min(1).optional(),
   sourceToolAssistantUuid: z.string().min(1).optional(),

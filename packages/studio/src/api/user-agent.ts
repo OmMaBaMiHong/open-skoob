@@ -169,9 +169,9 @@ export async function bookAvatarSimConfigs(
     agent_type: "user_avatar",
     plot_participation: avatar.plotWeight,
     activity_level: avatar.plotWeight >= 90 ? 1.0 : avatar.plotWeight >= 70 ? 0.8 : 0.6,
-    // 化身和书中角色同等待遇：带上它跨书累积的记忆与手段。
+    // 化身和书中角色同等待遇：仅注入该化身的跨书仿真经历，严禁把用户私人助手任务/笔记泄露进共享小说仿真。
     memory_digest: [avatarMemory(avatar), currentIdentity().userId === avatar.userId
-      ? await new UserMemory(requirePool(), avatar.userId).recall("").catch(() => "") : ""].filter(Boolean).join("\n").slice(0, 1500),
+      ? await new UserMemory(requirePool(), avatar.userId).recall("", 900, { allowedKeyPrefixes: [`user:experience:${avatar.uid}:`] }).catch(() => "") : ""].filter(Boolean).join("\n").slice(0, 1500),
   })));
 }
 

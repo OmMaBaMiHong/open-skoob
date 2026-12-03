@@ -5,6 +5,7 @@ import ts from "typescript";
 import { beforeEach, expect, it, vi } from "vitest";
 import { requestThinkingOverride, withRequestThinkingOverride, type CreationLoopService, type WorkflowSnapshot } from "@skoob/core";
 import { advanceInBackground, claimReview, createCreationLoopControls, releaseReview } from "./creation-loop-routes.js";
+import { projectBookInteraction } from "./creation-pending-effects.js";
 import { assertPromptWorkflowOwner } from "./general-agent/prompt-references.js";
 
 const books = vi.hoisted(() => new Map<string, { ownerUserId: string; config: Record<string, unknown> }>());
@@ -69,6 +70,7 @@ function fixture(key: string, savedThinking: boolean, initialStatus: "paused" | 
   const reviewBookWorkflow = evaluate(review, server, { creationLoopRuntime: { service, controls }, root: "/tmp",
     loopStatusBroadcast: broadcast, broadcast, advanceInBackground, claimReview, releaseReview,
     ensureLoopWorkflow: async () => snapshot, afterLoopConfirmed: async () => {}, assertPromptWorkflowOwner,
+    storyWritesFor: () => undefined,
   });
   async function invokeRaw(entry: "resume" | "regenerate" | "loop_review" | "loop_advance", thinking?: boolean, suppliedLoopId = loopId) {
     return withRequestThinkingOverride(thinking, async () => {
@@ -79,9 +81,10 @@ function fixture(key: string, savedThinking: boolean, initialStatus: "paused" | 
           decision: "confirm", promptRefs: [], streamSessionId: "same-session", isRetry: false, replyText: "", loopSnapshot: undefined,
           c: {}, identityOf: async () => ({ userId: "owner" }), currentIdentity: () => ({ userId: "owner" }), writersRoomOf: assertCanDrive ? { assertCanDrive } : undefined,
           reviewBookWorkflow, creationLoopRuntime: { service, controls }, advanceInBackground, loopStatusBroadcast: broadcast, root: "/tmp",
+          storyWritesFor: () => undefined,
           state: { loadBookConfig: async () => books.get(bookId)!.config }, getTianyanEngine: async () => ({}), upsertAgents: async () => {}, seedCreationChapterPlan: async () => {},
           ensureLoopWorkflow: async () => snapshot, requestThinkingOverride, reqThinking: thinking,
-          updateBookFieldStrict: async (id: string, patch: { creationLoop: { thinking: boolean } }) => writes(id, patch.creationLoop.thinking),
+          writeBookCreationThinking: async (id: string, value: boolean) => { await writes(id, value); return true; },
         });
       } else {
         return app.request(`/api/v1/books/${bookId}/creation-loop/${entry}`, {
@@ -100,26 +103,19 @@ function fixture(key: string, savedThinking: boolean, initialStatus: "paused" | 
 }
 
 it.each((["resume", "regenerate", "loop_review"] as const).flatMap(entry => [false, true].map(thinking => ({ entry, thinking }))))(
-  "legacy $entry persists explicit thinking=$thinking before generation and a fresh host reuses the task value", async ({ entry, thinking }) => {
+  "legacy $entry persists explicit thinking=$thinking before advancing", async ({ entry, thinking }) => {
     const current = fixture(`${entry}-${thinking}`, !thinking);
     await current.invoke(entry, thinking);
     expect(current.seen).toEqual([{ requested: thinking, persisted: thinking }]);
     expect(current.writes).toHaveBeenCalledExactlyOnceWith(current.bookId, thinking);
     expect(books.get(current.bookId)!.config).toMatchObject({ title: "已有作品", partial: current.partial,
       creationLoop: { loopId: current.loopId, thinking, strategy: "fast" } });
-
-    // No request ALS survives a host restart; only the serializable task config does.
-    expect(requestThinkingOverride()).toBeUndefined();
-    const next = { ...current.service, advance: vi.fn(async () => ({ status: "awaiting_review", currentStepId: "outline", version: 2, steps: [], thinking: requestThinkingOverride() })) } as unknown as CreationLoopService;
-    advanceInBackground(current.bookId, `${current.loopId}-fresh-host`, next, () => {}, "/tmp", undefined, false);
-    await vi.waitFor(() => expect(next.advance).toHaveReturned());
-    expect(await vi.mocked(next.advance).mock.results[0]!.value).toMatchObject({ thinking });
 });
 
 it("legacy requests without thinking preserve the saved value and never write an invented default", async () => {
   const current = fixture("unspecified", false);
   await current.invoke("resume");
-  expect(current.seen).toEqual([{ requested: false, persisted: false }]);
+  expect(current.seen).toEqual([{ requested: undefined, persisted: false }]);
   expect(current.writes).not.toHaveBeenCalled();
 });
 
@@ -189,7 +185,7 @@ it("does not swallow workflow recovery failure or resume after the thinking choi
 it.each([false, true])("the injected writer rejects a book the actor cannot edit before saving thinking=%s", async thinking => {
   const write = vi.fn(), allowed = vi.fn(async () => false);
   const persist = evaluate(persistThinking, server, { canWriteBook: allowed, currentIdentity: () => ({ userId: "owner-a" }),
-    updateBookFieldStrict: write, ApiError: class extends Error { constructor(_status: number, _code: string, message: string) { super(message); } },
+    writeBookCreationThinking: write, ApiError: class extends Error { constructor(_status: number, _code: string, message: string) { super(message); } },
   });
   await expect(Promise.resolve().then(() => persist("book-b", thinking))).rejects.toThrow("作品不存在或不可编辑");
   expect(allowed).toHaveBeenCalledExactlyOnceWith("book-b", "owner-a");
@@ -270,7 +266,7 @@ it("a direct book interaction review uses command false rather than ambient true
   const execute = runInNewContext(code, { canWriteBook: async () => true, runAsUser: (_owner: string, run: () => unknown) => run(),
     bookWorkspaceRuntime: undefined, assertBookExecutionWritable: async () => {}, currentIdentity: () => ({ userId: "owner" }), writersRoomOf: undefined,
     updateBookFieldStrict: async (id: string, patch: { creationLoop: { thinking: boolean } }) => current.writes(id, patch.creationLoop.thinking),
-    reviewBookWorkflow: current.reviewBookWorkflow, withRequestThinkingOverride, requestThinkingOverride,
+    reviewBookWorkflow: current.reviewBookWorkflow, withRequestThinkingOverride, requestThinkingOverride, projectBookInteraction,
   });
   await withRequestThinkingOverride(true, () => execute("owner", { binding: { id: current.bookId }, kind: "confirm", thinking: false,
     target: { workflowId: current.loopId, stepId: "outline" } }));

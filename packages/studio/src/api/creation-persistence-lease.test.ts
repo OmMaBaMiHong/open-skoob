@@ -1,132 +1,140 @@
-import { readFileSync } from "node:fs";
-import { runInNewContext } from "node:vm";
-import { afterEach, expect, it, vi } from "vitest";
 import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import ts from "typescript";
-import { applyChapterFinalization, createChapterCheckpoints, isChapterCommitConflict, planChapterFinalization } from "../../../core/src/creation-loop/chapter-checkpoints.js";
-import { __resetBookPersistence, getBookPersistence, setBookPersistence, type BookChapterRecord } from "../../../core/src/state/book-persistence.js";
-import { StateManager } from "../../../core/src/state/manager.js";
-import { createBookFs } from "../../../core/src/state/book-fs.js";
-import { __setS3ForTest, saveBook, deleteBook } from "@skoob/core/db";
+import { afterEach, expect, it, vi } from "vitest";
+import { chapterFileName, countChapterLength, resolveLengthCountingMode } from "@skoob/core";
+import { __setS3ForTest, deleteBook, deleteChapterDraft, listChapters, loadChapterDraft, saveBook, upsertChapter } from "@skoob/core/db";
 import { fakeS3 } from "../../../core/src/__tests__/helpers/fake-s3.js";
+import { CreationCycleAgent } from "../../../core/src/agents/creation-cycle.js";
+import { runChapterWritingSession } from "../../../core/src/agents/chapter-writing-session.js";
+import { createBookFs } from "../../../core/src/state/book-fs.js";
+import { __resetBookPersistence, setBookPersistence, type BookChapterRecord } from "../../../core/src/state/book-persistence.js";
+import { StateManager } from "../../../core/src/state/manager.js";
 import { createBookPersistence } from "./book-persistence-adapter.js";
 
-afterEach(() => { __resetBookPersistence(); __setS3ForTest(null); });
+vi.mock("../../../core/src/agents/chapter-writing-session.js", () => ({ runChapterWritingSession: vi.fn() }));
+vi.mock("../../../core/src/agents/creation-settlement.js", () => ({ settleCreationChapter: vi.fn(async () => ({})) }));
 
-// Execute the actual host closure with bounded storage ports, without starting the server.
-function fixture(realStorage = false) {
-  const source = readFileSync(new URL("./server.ts", import.meta.url), "utf8");
-  const start = source.indexOf("  const persistCycleChapter = async");
-  const end = source.indexOf("  // 结算师:", start);
-  const code = ts.transpileModule(`${source.slice(start, end)}\nglobalThis.run = persistCycleChapter;`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  const writeFile = vi.fn(), saveChapterIndex = vi.fn(), check = vi.fn(async () => undefined);
-  const sandbox: Record<string, unknown> = {
-    state: { bookDir: () => "/books/test", loadChapterIndex: async () => [], saveChapterIndex },
-    join: (...parts: string[]) => parts.join("/"), mkdir: vi.fn(), readdir: async () => [], rm: vi.fn(), writeFile,
-    chapterFileName: (number: number, title: string) => `${String(number).padStart(4, "0")}_${title}.md`, backupManuscript: async () => undefined, root: "/fixture", console: { log: vi.fn() },
-    planChapterFinalization, applyChapterFinalization, isChapterCommitConflict,
-  };
-  if (realStorage) {
-    const state = new StateManager("/fixture");
-    const fs = createBookFs();
-    Object.assign(sandbox, { state, mkdir: fs.mkdir, readdir: fs.readdir, rm: fs.rm, writeFile: fs.writeFile });
-  }
-  runInNewContext(code, sandbox);
-  return { run: sandbox.run as (params: unknown) => Promise<void>, writeFile, saveChapterIndex, check };
-}
-it("refuses the host persistence path when the workflow is already inactive", async () => {
-  const f = fixture(); f.check.mockRejectedValue(new Error("lease lost"));
-  await expect(f.run({ bookId: "test", chapterNumber: 1, content: "# 测试\n正文", assertActive: f.check })).rejects.toThrow("lease lost");
-  expect(f.writeFile).not.toHaveBeenCalled(); expect(f.saveChapterIndex).not.toHaveBeenCalled();
-});
-
-it.runIf(Boolean(process.env.SKOOB_DATABASE_URL)).each(["new", "rename", "rename-same-content", "draft-empty-fields", "external-edit"])("replays the actual PG source-backed %s chapter index after a failed JSON materialization", async mode => {
-  const bookId = `finalize-${randomUUID()}`;
-  __setS3ForTest(fakeS3() as never);
-  await saveBook({ id: bookId, title: "收尾测试" }, randomUUID());
-  const store = createBookPersistence({ memorySources: true });
-  const oldPath = "chapters/0001_旧标题.md";
-  await store.putFile(bookId, oldPath, mode === "rename-same-content" ? "# 新标题\n新正文" : "# 旧标题\n历史正文");
-  await store.saveChapters(bookId, [{ meta: { number: 1, title: "旧标题", status: "confirmed", createdAt: "2026-09-01T00:00:00.000Z", updatedAt: "2026-09-01T00:00:00.000Z", fileName: "0001_旧标题.md" } as never, objectPath: oldPath, contentSha256: "" }]);
-  const confirmed = await store.listChapters(bookId);
-  if (mode === "rename-same-content") {
-    expect(confirmed[0].objectPath).toBe(oldPath);
-    expect(confirmed[0].contentSha256).toBe(createHash("sha256").update("# 新标题\n新正文").digest("hex"));
-  }
-  if (mode === "draft-empty-fields") await store.saveChapters(bookId, [...confirmed, {
-    meta: { number: 2, title: "待写章", status: "draft", createdAt: "2026-09-01T00:00:00.000Z", updatedAt: "2026-09-01T00:00:00.000Z", fileName: "0002_待写章.md" } as never,
-    objectPath: "", contentSha256: "",
-  }]);
-  let fail = true;
-  const put = vi.fn(async (id: string, path: string, content: string) => {
-    if (path === "chapters/index.json" && fail) { fail = false; throw new Error("JSON finalization failed"); }
-    await store.putFile(id, path, content);
-  });
-  const saveRows = vi.fn(store.saveChapters);
-  setBookPersistence({ ...store, putFile: put, saveChapters: saveRows });
-  const chapterNumber = mode.startsWith("rename") ? 1 : 2;
-  const options = { bookId, workflowId: `wf-${bookId}`, stepId: `chapter_write-${chapterNumber}`, chapterNumber, generationRevision: "initial", attempt: 1, signal: new AbortController().signal };
-  const first = createChapterCheckpoints(options);
-  const f = fixture(true);
-  try {
-    await expect(f.run({ bookId, chapterNumber, content: "# 新标题\n新正文", checkpoints: first })).rejects.toThrow("JSON finalization failed");
-    const plan = await first.readCompleted<{ chapters: { content: BookChapterRecord[] } }>("studio-finalization-plan");
-    expect(plan!.chapters.content.find(row => row.meta.number === chapterNumber)).toMatchObject({
-      objectPath: `chapters/${String(chapterNumber).padStart(4, "0")}_新标题.md`,
-      contentSha256: createHash("sha256").update("# 新标题\n新正文").digest("hex"),
-    });
-    expect(await store.listChapters(bookId)).toEqual(plan!.chapters.content);
-    if (mode === "external-edit") {
-      const path = "chapters/0002_新标题.md";
-      await store.putFile(bookId, path, "作者刚保存的正文");
-      const edited = await store.listChapters(bookId);
-      await expect(f.run({ bookId, chapterNumber, content: "# 新标题\n新正文", checkpoints: createChapterCheckpoints({ ...options, attempt: 2 }) })).rejects.toThrow("conflict");
-      expect(await store.readFile(bookId, path)).toBe("作者刚保存的正文");
-      expect(await store.listChapters(bookId)).toEqual(edited);
-      expect(saveRows).toHaveBeenCalledOnce();
-      return;
-    }
-    await f.run({ bookId, chapterNumber, content: "# 新标题\n新正文", checkpoints: createChapterCheckpoints({ ...options, attempt: 2 }) });
-    expect(await store.listChapters(bookId)).toEqual(plan!.chapters.content);
-    expect(saveRows).toHaveBeenCalledOnce();
-    if (!mode.startsWith("rename")) expect((await store.listChapters(bookId))[0]).toEqual(confirmed[0]);
-    else expect(await store.readFile(bookId, oldPath)).toBeNull();
-  } finally { await deleteBook(bookId); }
-});
-
-it("freezes host chapter metadata before a partial index failure and replays the same target on resume", async () => {
+afterEach(() => {
   __resetBookPersistence();
-  const store = getBookPersistence();
-  let fail = true;
-  const body = vi.fn(store.putFile), directory = vi.fn(store.saveChapters);
-  setBookPersistence(Object.assign(Object.create(store), {
-    saveChapters: directory,
-    async putFile(book: string, path: string, text: string) {
-      if (path === "chapters/index.json" && fail) { fail = false; throw new Error("index materialization failed"); }
-      await body(book, path, text);
-    },
-  }));
-  const f = fixture(true);
-  const options = { bookId: "test", workflowId: "wf", stepId: "chapter_write-1", chapterNumber: 1, generationRevision: "wf:initial", attempt: 1, signal: new AbortController().signal };
-  const generate = vi.fn(async () => "# 测试\n正文");
-  const first = createChapterCheckpoints(options);
-  const prose = (await first.stage("writer", { fixed: true }, generate)).value;
-  await expect(f.run({ bookId: "test", chapterNumber: 1, content: prose, assertActive: f.check, checkpoints: first })).rejects.toThrow("index materialization failed");
-  const plan = await first.readCompleted<{ chapters: { content: BookChapterRecord[] } }>("studio-finalization-plan");
-  expect(await getBookPersistence().listChapters("test")).toEqual(plan!.chapters.content);
-  const resumed = createChapterCheckpoints({ ...options, attempt: 2 });
-  const restored = (await resumed.stage("writer", { fixed: true }, generate)).value;
-  await f.run({ bookId: "test", chapterNumber: 1, content: restored, assertActive: f.check, checkpoints: resumed });
-  expect(generate).toHaveBeenCalledOnce();
-  expect(await getBookPersistence().listChapters("test")).toEqual(plan!.chapters.content);
-  expect(JSON.parse((await getBookPersistence().readFile("test", "chapters/index.json"))!)).toEqual(plan!.chapters.content.map(row => row.meta));
-  expect(body.mock.calls.filter(([, path]) => path === "chapters/0001_测试.md")).toHaveLength(1);
-  expect(directory).toHaveBeenCalledOnce();
+  __setS3ForTest(null);
+  vi.clearAllMocks();
 });
+
+// Select only the chapter persistence closure. Adjacent host declarations may have unrelated dependencies.
+const source = ts.createSourceFile("server.ts", readFileSync(new URL("./server.ts", import.meta.url), "utf8"), ts.ScriptTarget.ES2022, true);
+function findPersistChapter(node: ts.Node): ts.Expression | undefined {
+  if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === "persistCycleChapter") {
+    return node.initializer;
+  }
+  return ts.forEachChild(node, findPersistChapter);
+}
+const closure = findPersistChapter(source);
+if (!closure) throw new Error("Could not find persistCycleChapter in the Studio host");
+const code = ts.transpileModule(`(${closure.getText(source)})`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+
+function fixture(realStorage = false) {
+  const check = vi.fn(async () => undefined);
+  const writeFile = vi.fn();
+  const saveChapterIndex = vi.fn();
+  const persistChapter = vi.fn(realStorage ? upsertChapter : async () => undefined);
+  const fs = realStorage ? createBookFs() : { mkdir: vi.fn(), readdir: async () => [], rm: vi.fn(), writeFile };
+  const run = runInNewContext(code, {
+    state: realStorage ? new StateManager("/fixture") : { bookDir: () => "/books/test", loadChapterIndex: async () => [], saveChapterIndex },
+    mkdir: fs.mkdir, readdir: fs.readdir, rm: fs.rm, writeFile: fs.writeFile,
+    readFile: realStorage ? fs.readFile : vi.fn(), listChapters, upsertChapter: persistChapter,
+    join, createHash, chapterFileName, countChapterLength, resolveLengthCountingMode, currentProjectLanguage: async () => "zh",
+    deleteChapterDraft, backupManuscript: async () => undefined, root: "/fixture", console: { log: vi.fn() },
+  }) as (params: { bookId: string; chapterNumber: number; content: string; assertActive?: () => Promise<void> }) => Promise<void>;
+  return { run, writeFile, saveChapterIndex, persistChapter, check };
+}
+
+it("refuses the host persistence path when the workflow is already inactive", async () => {
+  const f = fixture();
+  f.check.mockRejectedValue(new Error("lease lost"));
+  await expect(f.run({ bookId: "test", chapterNumber: 1, content: "# 测试\n正文", assertActive: f.check })).rejects.toThrow("lease lost");
+  expect(f.writeFile).not.toHaveBeenCalled();
+  expect(f.saveChapterIndex).not.toHaveBeenCalled();
+});
+
+function seedChapter(number: number, title: string, status: "approved" | "planned"): BookChapterRecord {
+  const fileName = chapterFileName(number, title);
+  const savedAt = "2026-09-01T00:00:00.000Z";
+  return {
+    meta: { number, title, fileName, status, wordCount: 0, createdAt: savedAt, updatedAt: savedAt, auditIssues: [], lengthWarnings: [] },
+    objectPath: status === "approved" ? `chapters/${fileName}` : "",
+    contentSha256: "",
+  };
+}
+
+it.runIf(Boolean(process.env.SKOOB_DATABASE_URL)).each(["new", "rename", "rename-same-content", "planned", "author-edit", "first"])(
+  "resumes a committed chapter after its metadata acknowledgement is lost (%s)", async mode => {
+    const bookId = `finalize-${randomUUID()}`;
+    const chapterNumber = mode.startsWith("rename") || mode === "first" ? 1 : 2;
+    const generated = "# 新标题\n新正文";
+    const path = `chapters/${chapterFileName(chapterNumber, "新标题")}`;
+    const old = seedChapter(1, "旧标题", "approved");
+    const store = createBookPersistence({ memorySources: true });
+    __setS3ForTest(fakeS3() as never);
+    await saveBook({ id: bookId, title: "收尾测试" }, randomUUID());
+    try {
+      if (mode !== "first") {
+        await store.putFile(bookId, old.objectPath, mode === "rename-same-content" ? generated : "# 旧标题\n历史正文");
+        await store.saveChapters(bookId, mode === "planned" ? [old, seedChapter(2, "待写章", "planned")] : [old]);
+      }
+      const before = await store.listChapters(bookId);
+      setBookPersistence(store);
+      const host = fixture(true);
+      host.persistChapter.mockImplementationOnce(async (...args) => {
+        await upsertChapter(...args);
+        throw new Error("chapter metadata acknowledgement lost");
+      });
+      vi.mocked(runChapterWritingSession).mockResolvedValue({ content: generated, usage: { tokens: 100, costUsd: 0 } });
+      const runAttempt = async (attempt: number) => {
+        const writer = new CreationCycleAgent({ projectRoot: "/fixture", model: "fixture", client: {} as never });
+        const result = await writer.writeChapter({
+          input: { bookId, chapterNumber }, signal: new AbortController().signal, cyclePlan: { active_chapter: { title: "新标题" } },
+          parentExecution: { workflowId: bookId, stepId: `chapter_write-${chapterNumber}`, attempt }, tianyanContext: "",
+        });
+        await host.run({ bookId, chapterNumber, content: result.content, assertActive: host.check });
+      };
+
+      await expect(runAttempt(1)).rejects.toThrow("chapter metadata acknowledgement lost");
+      expect(await loadChapterDraft(bookId, chapterNumber)).toMatchObject({ content: generated, generationRevision: `${bookId}:initial` });
+      expect(await store.readFile(bookId, path)).toBe(generated);
+      const [partial] = await store.listChapters(bookId, chapterNumber);
+      const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+      expect(partial).toMatchObject({ objectPath: path, contentSha256: hash(generated), meta: { number: chapterNumber, status: "approved", title: "新标题" } });
+
+      const final = mode === "author-edit" ? "# 新标题\n作者刚保存的正文" : generated;
+      if (mode === "author-edit") await store.putFile(bookId, path, final);
+      await runAttempt(2);
+      expect(runChapterWritingSession).toHaveBeenCalledOnce();
+      expect(await store.readFile(bookId, path)).toBe(final);
+      expect(await loadChapterDraft(bookId, chapterNumber)).toBeNull();
+      const rows = await store.listChapters(bookId);
+      const saved = rows.find(row => row.meta.number === chapterNumber)!;
+      expect(saved).toMatchObject({ objectPath: path, contentSha256: hash(final), meta: {
+        createdAt: partial.meta.createdAt, wordCount: countChapterLength(final, resolveLengthCountingMode("zh")),
+      } });
+      expect(await new StateManager("/fixture").loadChapterIndex(bookId)).toEqual(rows.map(row => row.meta));
+      if (mode.startsWith("rename")) expect(await store.readFile(bookId, old.objectPath)).toBeNull();
+      if (chapterNumber === 2) expect(rows[0]).toEqual(before[0]);
+    } finally {
+      await deleteChapterDraft(bookId, chapterNumber);
+      await deleteBook(bookId);
+    }
+  },
+);
+
 it("rechecks after the body write and cannot update the index after cancellation", async () => {
-  const f = fixture(); let active = true;
+  const f = fixture();
+  let active = true;
   f.check.mockImplementation(async () => { if (!active) throw new Error("cancelled"); });
   f.writeFile.mockImplementation(async () => { active = false; });
   await expect(f.run({ bookId: "test", chapterNumber: 1, content: "# 测试\n正文", assertActive: f.check })).rejects.toThrow("cancelled");
-  expect(f.writeFile).toHaveBeenCalledOnce(); expect(f.saveChapterIndex).not.toHaveBeenCalled();
+  expect(f.writeFile).toHaveBeenCalledOnce();
+  expect(f.persistChapter).not.toHaveBeenCalled();
 });

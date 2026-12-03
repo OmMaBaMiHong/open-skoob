@@ -30,6 +30,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createBookFs, type BookFs } from "../state/book-fs.js";
 import { join, dirname } from "node:path";
 import { chatCompletion, type LLMClient } from "../llm/provider.js";
+import { withLlmCallScope } from "../llm/call-log.js";
+import { withMechanicalThinkingPolicy } from "../llm/thinking-policy.js";
 import { workflowUsageFromLLMUsage } from "../llm/usage-cost.js";
 import { mergeWorkflowUsage } from "../workflow/usage.js";
 import type { WorkflowUsage } from "../workflow/contracts.js";
@@ -406,7 +408,7 @@ export function renderAgentContent(card: AgentCard): string {
     `- 关系：${card.relationships}`,
     ...(card.growth ? [`- 成长弧线：${card.growth}`] : []),
     `- 剧情参与：${card.plot_weight}`,
-    ...(tags ? [`- 流派标签：${tags}`] : []),
+    ...(tags ? [`- 标签：${tags}`] : []),
     ...(card.belongsTo ? [`- 隶属：${card.belongsTo}`] : []),
     ...Object.entries(agentProfileExtra(card)).map(([key, value]) => `- ${key}：${typeof value === "string" ? value : JSON.stringify(value)}`),
   ];
@@ -833,19 +835,24 @@ export class AgentSync {
       : { client: this.deps.client!, model: this.deps.model! };
     await this.assertActive();
     const captured = await captureLlmCallIds(async () => {
-      try { return { response: await chatCompletion(
-      client,
-      model,
-      [
-        { role: "system", content: system },
-        { role: "user", content: user },
-      ],
-      {
-        temperature: 0.8,
-        signal: context?.options.signal,
-        responseFormat: { type: "json_object" },
-      },
-      ) }; } catch (error) { return { error }; }
+      try {
+        return {
+          response: await withLlmCallScope({ node: "chapter.agent-sync", stage: "chapter.agent-sync" }, () =>
+            withMechanicalThinkingPolicy("chapter.agent-sync", () => chatCompletion(
+              client,
+              model,
+              [
+                { role: "system", content: system },
+                { role: "user", content: user },
+              ],
+              {
+                temperature: 0.8,
+                signal: context?.options.signal,
+                responseFormat: { type: "json_object" },
+              },
+            ))),
+        };
+      } catch (error) { return { error }; }
     });
     if (context) captured.callIds.forEach(id => context.callIds.add(id));
     if (!("response" in captured.value) || !captured.value.response) {
@@ -1251,24 +1258,27 @@ export class AgentSync {
   private async syncStep(bookId: string, opts: SyncAfterStepOptions): Promise<SyncResult> {
     await this.assertActive();
     const context = this.execution.getStore()!;
-    if (opts.profileChanges?.length === 0) {
+    if (opts.profileChanges?.length === 0 && !opts.roles?.length) {
       return { added: 0, evolved: 0, derived: 0, skipped: 0, total: this.cachedCounts.get(bookId) ?? 0, status: "complete", items: [], usage: context.usage, callIds: [] };
     }
     const graph = await this.deps.graph?.forBatch?.({ bookId, ...opts }) ?? this.deps.graph;
     context.graph = graph;
     await this.assertActive();
-    const direct = opts.profileChanges ?? opts.roles;
+    const direct = opts.profileChanges?.length ? opts.profileChanges : opts.roles;
     const references = direct?.map(card => ({ uid: typeof card.uid === "string" ? card.uid : undefined, name: String(card.name ?? "") }));
     const agentUids = references?.flatMap(card => card.uid ? [card.uid] : []);
     const names = references?.filter(card => !card.uid).map(card => card.name);
-    const graphProfiles = [...(graph?.readProfilesByIdentity && references
-      ? await graph.readProfilesByIdentity({ bookId, agentUids, names, ...opts, fresh:true })
-      : await graph?.listProfiles?.({ bookId, ...opts, fresh:true }) ?? [])];
+    const [graphProfilesRaw, boundProfilesRaw, registeredOnlyRaw] = await Promise.all([
+      graph?.readProfilesByIdentity && references
+        ? graph.readProfilesByIdentity({ bookId, agentUids, names, ...opts, fresh: true })
+        : graph?.listProfiles?.({ bookId, ...opts, fresh: true }) ?? Promise.resolve([]),
+      graph?.listBoundProfiles ? graph.listBoundProfiles({ bookId, agentUids, names, ...opts, fresh: true }) : Promise.resolve(undefined),
+      graph?.readRegisteredProfiles ? graph.readRegisteredProfiles({ bookId, agentUids, names, ...opts, fresh: true }) : Promise.resolve([]),
+    ]);
     await this.assertActive();
-    const boundProfiles = graph?.listBoundProfiles ? [...await graph.listBoundProfiles({ bookId, agentUids, names, ...opts, fresh:true })] : undefined;
-    await this.assertActive();
-    const registeredProfiles = [...(boundProfiles ?? []), ...(graph?.readRegisteredProfiles ? await graph.readRegisteredProfiles({ bookId, agentUids, names, ...opts, fresh:true }) : [])];
-    await this.assertActive();
+    const graphProfiles = [...graphProfilesRaw];
+    const boundProfiles = boundProfilesRaw ? [...boundProfilesRaw] : undefined;
+    const registeredProfiles = [...(boundProfiles ?? []), ...registeredOnlyRaw];
     const records = await this.readAllRecords(bookId, graphProfiles, registeredProfiles);
     // Registered book profiles are current business facts; snapshots only supplement legacy rows.
     for (const profile of registeredProfiles ?? []) {

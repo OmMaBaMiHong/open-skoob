@@ -30,16 +30,21 @@ it("returns owner-scoped advisor methods and enabled ordinary Skills without col
   const other = await upsertCapability({ type: "skill", id: slug, title: "反派分析", creatorUserId: another, visibility: "private" });
   await requirePool().query("UPDATE asset SET catalog_group='strategist' WHERE id=$1", [own]);
   await requirePool().query("INSERT INTO user_asset_subscription(user_id,asset_id,enabled) VALUES($1,$2,true),($3,$4,true)", [owner, own, another, other]);
-  const list = () => app.request(`${base}/skills`, { headers: headers(owner) });
-  expect((await (await list()).json()).skills).toEqual([expect.objectContaining({ assetId: own, id: slug, catalogGroup: "strategist", version: 1 })]);
-  await requirePool().query("UPDATE asset SET visibility='public',review_status='approved' WHERE id=$1", [other]);
+  const listedMethods = async () => {
+    const response = await app.request(`${base}/skills`, { headers: headers(owner) });
+    expect(response.status).toBe(200);
+    const { skills } = await response.json();
+    return skills.filter((skill: { id: string }) => skill.id === slug);
+  };
   await requirePool().query("INSERT INTO user_asset_subscription(user_id,asset_id,enabled) VALUES($1,$2,true)", [owner, other]);
-  expect((await (await list()).json()).skills).toEqual(expect.arrayContaining([expect.objectContaining({ assetId: own, id: slug }), expect.objectContaining({ assetId: other, id: slug })]));
+  expect(await listedMethods()).toEqual([expect.objectContaining({ assetId: own, id: slug, catalogGroup: "strategist", version: 1 })]);
+  await requirePool().query("UPDATE asset SET visibility='public',review_status='approved' WHERE id=$1", [other]);
+  expect(await listedMethods()).toEqual(expect.arrayContaining([expect.objectContaining({ assetId: own, id: slug }), expect.objectContaining({ assetId: other, id: slug })]));
   await requirePool().query("UPDATE user_asset_subscription SET enabled=false WHERE user_id=$1 AND asset_id=$2", [owner, own]);
   // Advisors remain discoverable after legacy subscription disables (SkillLoader contract).
-  expect((await (await list()).json()).skills).toEqual(expect.arrayContaining([expect.objectContaining({ assetId: own, id: slug }),expect.objectContaining({ assetId: other, id: slug })]));
+  expect(await listedMethods()).toEqual(expect.arrayContaining([expect.objectContaining({ assetId: own, id: slug }),expect.objectContaining({ assetId: other, id: slug })]));
   await requirePool().query("UPDATE user_asset_subscription SET enabled=false WHERE user_id=$1 AND asset_id=$2", [owner, other]);
-  expect((await (await list()).json()).skills).toEqual([expect.objectContaining({ assetId: own, id: slug })]);
+  expect(await listedMethods()).toEqual([expect.objectContaining({ assetId: own, id: slug })]);
   expect((await app.request(`${base}/skills`)).status).toBe(401);
 });
 function headers(owner: string) { return { "X-Test-Owner": owner, "Content-Type": "application/json" }; }

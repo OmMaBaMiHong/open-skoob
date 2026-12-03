@@ -93,7 +93,7 @@ describe("native PG session host", () => {
     expect(await host.invoke({ op: "checkpoint" })).toEqual(checkpoint);
     expect((await f.store.readCheckpoint(f.lease.ownerId, checkpoint.reference)).content).toBe(f.content);
     await host.validateReference(checkpoint.reference);
-    await expect(host.validateReference("omp-pg:other")).rejects.toThrow("SESSION_CHECKPOINT_REFERENCE_MISMATCH");
+    await expect(host.validateReference("session-pg:other")).rejects.toThrow("SESSION_CHECKPOINT_REFERENCE_MISMATCH");
     await expect(host.invoke({ op: "append", path: f.binding.path, line: "late", mtimeMs: Date.now() })).rejects.toThrow("SESSION_ALREADY_CHECKPOINTED");
   });
 

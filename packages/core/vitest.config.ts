@@ -26,7 +26,7 @@ export default defineConfig({
       "@skoob/memory": resolve(__dirname, "../memory/src/index.ts"),
   } },
   test: {
-    include: ["src/__tests__/**/*.test.ts"],
+    include: ["src/**/*.test.ts"],
     globalSetup: ["./vitest.global-setup.ts"],
     setupFiles: ["./vitest.setup.ts"],
     // Some pipeline-runner tests can approach Vitest's default 5s timeout

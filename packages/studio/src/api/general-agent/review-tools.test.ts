@@ -34,7 +34,7 @@ it("runs the native review from the Skoob durable worker, commits a report and n
   const root = await mkdtemp(join(tmpdir(), "skoob-omp-worker-"));
   const store = new GeneralAgentStore(pool); const artifacts = new GeneralArtifactService(pool, root);
   const { sessionId } = await store.createSession(owner, randomUUID());
-  process.env.SKOOB_OMP_REVIEW_SESSIONS = sessionId;
+  process.env.SKOOB_CHAPTER_REVIEW_SESSIONS = sessionId;
   let count = 0;
   const server = createServer(async (req, res) => {
     let raw = ""; for await (const chunk of req) raw += chunk;
@@ -70,7 +70,7 @@ it("runs the native review from the Skoob durable worker, commits a report and n
       const called = context.messages.some(message => message.role === "toolResult");
       const output: AssistantMessage = { role: "assistant", model: model.id, provider: model.provider, api: model.api, timestamp: Date.now(),
         stopReason: called ? "stop" : "toolUse", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-        content: called ? [{ type: "text", text: "请查看审校工具的真实回执与报告。" }] : [{ type: "toolCall", id: "review-chapter", name: "omp_review_chapter", arguments: { bookId, chapter: 2, contextFromChapter: 1 } }] };
+        content: called ? [{ type: "text", text: "请查看审校工具的真实回执与报告。" }] : [{ type: "toolCall", id: "review-chapter", name: "review_chapter", arguments: { bookId, chapter: 2, contextFromChapter: 1 } }] };
       const stream = createAssistantMessageEventStream(); queueMicrotask(() => { stream.push({ type: "start", partial: output }); stream.push({ type: "done", reason: output.stopReason as "stop" | "toolUse", message: output }); stream.end(); }); return stream;
     },
   }, 1);
@@ -93,5 +93,5 @@ it("runs the native review from the Skoob durable worker, commits a report and n
       usage: calls[0].receipt.details.usageTotals, report: report.bytes.toString() };
     await writeFile(join(root, "acceptance.json"), JSON.stringify(evidence, null, 2));
     console.log(JSON.stringify({ kind: live ? "gaotk-native-skoob-worker" : "fixture-native-skoob-worker", root, sessionId, runId, result: "PASS" }));
-  } finally { await worker.stop(); delete process.env.SKOOB_OMP_REVIEW_SESSIONS; server.closeAllConnections(); await new Promise<void>(accept => server.close(() => accept())); }
+  } finally { await worker.stop(); delete process.env.SKOOB_CHAPTER_REVIEW_SESSIONS; server.closeAllConnections(); await new Promise<void>(accept => server.close(() => accept())); }
 }, 420000);

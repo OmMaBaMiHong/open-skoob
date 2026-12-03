@@ -29,7 +29,7 @@ export interface CastChapter {
 
 export function CastPanel({
   bookTitle, stepsDone, stateOf, attemptOf, activeType, activeStepId, onPick,
-  chapters, onPickChapter, graphHref, onOpenGraph, viewingGraph, viewingSettings, settingsNavigation, simulationEnabled = true, initialChaptersOpen = true,
+  chapters, onPickChapter, graphHref, onOpenGraph, viewingGraph, viewingSettings, settingsNavigation, headerActions, simulationEnabled = true, initialChaptersOpen = true,
 }: {
   readonly simulationEnabled?: boolean;
   readonly initialChaptersOpen?: boolean;
@@ -51,11 +51,12 @@ export function CastPanel({
   readonly viewingGraph?: boolean;
   readonly viewingSettings?: boolean;
   readonly settingsNavigation?: ReactNode;
+  readonly headerActions?: ReactNode;
 }) {
   const total = CREATION_LOOP_STEP_TYPES.length;
   const pct = Math.round((stepsDone / total) * 100);
   return (
-    <CreationDirectory title={bookTitle} summary={<>世界铸造中 · {stepsDone} / {total}</>} progress={pct}>
+    <CreationDirectory title={bookTitle} summary={<>世界铸造中 · {stepsDone} / {total}</>} progress={pct} headerActions={headerActions}>
       <div className="cast-cap">已铸档案</div>
       {CREATION_LOOP_STEP_TYPES.map((type) => {
         const st = stateOf(type);

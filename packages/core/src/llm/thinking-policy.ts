@@ -54,11 +54,51 @@ export function thinkingNodeOverrides(): Readonly<Record<string, boolean>> {
   return Object.fromEntries(nodeOverrides);
 }
 
-/** 本次调用是否允许思考：请求级开关 > 节点覆盖 > 平台开关。 */
+/**
+ * Pure mechanical / formatting / extraction / background summarization nodes.
+ * Default thinking=off even when global thinking is enabled, to avoid burning
+ * 10k+ reasoning tokens and 30-90s TTFT on JSON syntax repair, history compaction,
+ * simulation transcript compression, or routine chapter-card extraction.
+ * Explicit platform `nodeOverrides` can still re-enable thinking for any node.
+ */
+const BUILTIN_MECHANICAL_NODES = new Set<string>([
+  "chapter.format-repair",
+  "chapter.agent-sync",
+  "context.summary",
+  "deconstruct.chapter card batch",
+  "deconstruct.opening chapter",
+  "brainstorm.cover",
+]);
+
+export function isBuiltinMechanicalNode(node: string | undefined): boolean {
+  if (!node) return false;
+  return BUILTIN_MECHANICAL_NODES.has(node)
+    || node.startsWith("sim.digest.")
+    || node.endsWith(".format-repair")
+    || node.endsWith(".continuation");
+}
+
+/**
+ * Run an internal mechanical helper call with thinking off unless an admin
+ * explicitly enabled thinking for this node in `nodeOverrides`.
+ */
+export function withMechanicalThinkingPolicy<T>(node: string, run: () => T): T {
+  const explicitNode = nodeOverrides.get(node);
+  const current = requestThinkingOverride();
+  // When no request-level override forces thinking ON (current !== true) and no explicit node override is set,
+  // resolveThinkingEnabled({ node }) already returns false via isBuiltinMechanicalNode(node) without mutating ALS state.
+  if (explicitNode === undefined && current !== true) {
+    return run();
+  }
+  return withRequestThinkingOverride(explicitNode ?? false, run);
+}
+
+/** 本次调用是否允许思考：请求级开关 > 节点覆盖 > 内置机械节点默认关 > 平台开关。 */
 export function resolveThinkingEnabled(input: { readonly node?: string }): boolean {
   const requestOverride = requestThinkingOverride();
   if (requestOverride !== undefined) return requestOverride;
   const override = input.node ? nodeOverrides.get(input.node) : undefined;
   if (override !== undefined) return override;
+  if (isBuiltinMechanicalNode(input.node)) return false;
   return modelThinkingEnabled;
 }

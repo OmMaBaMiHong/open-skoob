@@ -88,12 +88,15 @@ it("searches and filters both bound and origin member pages without falling back
   for (const bound of [false, true]) {
     const slug = `search-${randomUUID()}`;
     await queryStrict("INSERT INTO book(slug,title,owner_user_id,config) VALUES ($1,'搜索作品',$2,'{}'::jsonb)", [slug, owner]);
-    const person = await upsertAgent({ name: "克莱恩", kind: "character", origin: `book:${slug}`, ownerUserId: owner });
+    const person = await upsertAgent({ name: "克莱恩", kind: "character", agentType: "protagonist",
+      flowTags: ["谨慎", "守密"], origin: `book:${slug}`, ownerUserId: owner });
     const place = await upsertAgent({ name: "贝克兰德", kind: "Location", origin: `book:${slug}`, ownerUserId: owner });
     if (bound) for (const a of [person, place]) await bindAgentToBook({ uid: a.uid, bookId: slug });
     const rows = async (q: string) => (await (await app.request(`/api/v1/tianyan/teams/${slug}/members?${q}`,
       { headers: { Authorization: "Bearer test-only", "X-Skoob-User": owner } })).json()).agents;
     expect(await rows(`q=${encodeURIComponent("克莱")}&kind=character`)).toMatchObject([{ uid: person.uid, kind: "character" }]);
+    expect(await rows(`q=${encodeURIComponent("主角")}&kind=character`)).toMatchObject([{ uid: person.uid, agentType: "protagonist" }]);
+    expect(await rows(`q=${encodeURIComponent("守密")}&kind=character`)).toMatchObject([{ uid: person.uid, flowTags: ["谨慎", "守密"] }]);
     expect(await rows(`q=${encodeURIComponent("贝克")}&kind=character`)).toEqual([]);
     expect(await rows("kind=Location")).toMatchObject([{ uid: place.uid, kind: "location" }]);
     expect(await rows(`q=${encodeURIComponent("克莱")}&offset=1`)).toEqual([]);

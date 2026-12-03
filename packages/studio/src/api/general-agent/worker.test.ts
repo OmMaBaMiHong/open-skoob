@@ -332,7 +332,7 @@ it("resolves the stored owner and finishes a queued request after creating a new
   expect(snapshot.runs[0]?.status).toBe("succeeded");
   expect(snapshot.messages[0]?.state).toBe("applied");
   expect(snapshot.events.some(e => e.type === "message" && e.payload.role === "assistant")).toBe(true);
-  expect(snapshot.runs[0]?.checkpoint.messages).toHaveLength(3);
+  expect(snapshot.runs[0]?.checkpoint.messages).toHaveLength(2);
 });
 
 it("applies a persisted follow-up at the next turn without losing its input or opening a second task", async () => {
@@ -374,11 +374,51 @@ it("recovers a prepared tool from its checkpoint with the original call ID and p
   expect((await pool.query("SELECT slug AS id FROM agent_tool_call WHERE run_id=$1", [runId])).rowCount).toBe(1);
 });
 
+const signedCallId = "gemini_fn:" + "x".repeat(242) + "|fc_0123456789abcdef0123";
+
+it.each(["not started", "succeeded", "failed"] as const)("recovers a signed provider call from its business checkpoint (%s)", async state => {
+  expect(signedCallId).toHaveLength(276);
+  const { owner, sessionId } = await session();
+  const input = message(sessionId);
+  const { runId } = await store.submitMessage(owner, input);
+  const old = (await store.claimRun(runId, "previous-worker", 60_000))!;
+  const request = { ...toolCall, id: signedCallId };
+  const receipt = generalTextResult({ message: "供应方实际回执" });
+  await store.saveRunCheckpoint(old, { messages: [
+    { role: "user", content: "执行一次并核对", timestamp: 1, generalMessageId: input.messageId, generalRunId: runId }, assistant([request]),
+  ] }, [input.messageId]);
+  if (state !== "not started") {
+    const saved = await store.prepareTool(old, { stepKey: request.id, tool: request.name, input: request.arguments, sideEffect: true });
+    await store.startTool(old, saved.id);
+    await store.finishTool(old, saved.id, { status: state, receipt });
+  }
+  await pool.query("UPDATE agent_run SET recovery_count=35537,lease_until=now()-interval '1 second' WHERE slug=$1", [runId]);
+  const execute = vi.fn(async () => receipt);
+  const answer = vi.fn((context: Context) => {
+    expect(context.messages).toContainEqual(expect.objectContaining({ role: "assistant", content: [request] }));
+    expect(context.messages.at(-1)).toMatchObject({ role: "toolResult", toolCallId: signedCallId,
+      isError: state === "failed", details: receipt.details });
+    return [{ type: "text" as const, text: "已核对回执" }];
+  });
+  const w = worker(host(answer, [{ ...read(execute), effect: "private_write" }]));
+  await w.tick(); await w.waitForIdle();
+  await w.tick(); await w.waitForIdle();
+  const snapshot = await store.readSnapshot(owner, sessionId);
+  expect(snapshot.runs[0]?.status).toBe("succeeded");
+  expect(execute).toHaveBeenCalledTimes(state === "not started" ? 1 : 0);
+  expect(answer).toHaveBeenCalledOnce();
+  const rows = await pool.query("SELECT slug,logical_step_key,status FROM agent_tool_call WHERE run_id=$1", [runId]);
+  expect(rows.rows).toEqual([{ slug: expect.any(String), logical_step_key: GeneralAgentStore.toolStepKey(signedCallId),
+    status: state === "failed" ? "failed" : "succeeded" }]);
+  expect(await store.readToolReceipt(owner, sessionId, runId, signedCallId)).toMatchObject({ receipt });
+  expect(snapshot.events.filter(event => event.type === "tool")).toHaveLength(2);
+});
+
 it("does not automatically repeat an external call whose success receipt was lost", async () => {
   const { owner, sessionId } = await session();
   const { runId } = await store.submitMessage(owner, message(sessionId));
   const old = (await store.claimRun(runId, "dead", 60_000))!;
-  const call = await store.prepareTool(old, { stepKey: "image-once", tool: "generate_image", input: { prompt: "moon" }, sideEffect: true });
+  const call = await store.prepareTool(old, { stepKey: signedCallId, tool: "generate_image", input: { prompt: "moon" }, sideEffect: true });
   await store.startTool(old, call.id);
   await pool.query("UPDATE agent_run SET lease_until=now()-interval '1 second' WHERE slug=$1", [runId]);
   const resolve = vi.fn(host(() => []).resolve);
@@ -785,7 +825,7 @@ it("selects interaction once for a new run and commits summary with raw history 
   try { await w.tick(); await w.waitForIdle(); } finally { saveSpy.mockRestore(); }
   const run = (await store.readSnapshot(owner, sessionId)).runs.find(run => run.id === next.runId)!;
   expect(run.status, JSON.stringify(run)).toBe("succeeded"); expect(enabled).toHaveBeenCalledOnce(); expect(run.checkpoint.interactionVersion).toBe(1);
-  expect(run.checkpoint.generalContext).toMatchObject({ version: 2, firstKept: 3, originalMessageCount: 4 });
+  expect(run.checkpoint.generalContext).toMatchObject({ version: 2, firstKept: 2, originalMessageCount: 3 });
   expect(JSON.stringify(run.checkpoint.messages)).toContain(rawEvidence);
   expect(models.length).toBeGreaterThan(2); expect(models.every(id => id === model.id)).toBe(true);
   expect(order.at(-2)).toBe("commit"); expect(order.at(-1)).toBe("model");
@@ -1220,7 +1260,7 @@ it("lets a user retry the same failed proposal message without replaying an unce
   const args = { action: "create_book", instruction: "融合方案", createBook: { titleCandidates: ["大道诡异行", "独行诡途", "诡仙问长生"] } };
   const call = await store.prepareTool(lease, { stepKey: "old-missing-title", tool: "propose_action", input: args, sideEffect: true });
   await store.startTool(lease, call.id);
-  await store.saveRunCheckpoint(lease, { piDurableVersion: 1, messages: [
+  await store.saveRunCheckpoint(lease, { messages: [
     { role: "user", content: "重新生成意图卡", timestamp: Date.now(), generalMessageId: input.messageId },
     assistant([{ type: "toolCall", id: "old-missing-title", name: "propose_action", arguments: args }]),
   ] }, [input.messageId]);

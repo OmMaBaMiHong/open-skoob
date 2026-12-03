@@ -18,7 +18,7 @@ import { withSimulationMaterial } from './material.js';
 import { loadBookSession } from "@skoob/core";
 import { isSafeBookId } from "../safety.js";
 import {
-  listBookChat, listChatMessages, getChatSession, ensureChatSession,
+  workbenchCursor, requirePool, listBookRoundSessions, listBookChat, listChatMessages, getChatSession, ensureChatSession,
   addChatParticipants, deleteChatSession, markChatRead,
 } from "@skoob/core/db";
 import { getChatShareToken, setChatShareToken } from "@skoob/core/db";
@@ -161,8 +161,10 @@ export function registerSimulationTheaterRoutes(
     try {
       // 旧 theater-groups.json 里的自建群与留痕：第一次列群时搬进 PG（幂等，原文件保留）。
       await importLegacyTheaterStore(root, bookId);
-      const sessions = await listBookChat(bookId, userId);
-      return c.json({ sessions });
+      const cursor = c.req.query("cursor") === "1" ? await workbenchCursor(requirePool(), bookId) : undefined;
+      const roundStage = c.req.query("roundStage");
+      const sessions = roundStage ? await listBookRoundSessions(bookId, roundStage) : await listBookChat(bookId, userId);
+      return c.json({ sessions, cursor });
     } catch (error) {
       console.error(`[chat] 群聊列表读取失败：${(error as Error).message}`);
       return c.json({ error: "仿真历史暂时无法读取，请重试" }, 503);

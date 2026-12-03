@@ -11,7 +11,7 @@ import { pickSharedSynopsisTemplate } from "../creation-loop/platform-templates.
 import { mergeWorkflowUsage } from "../workflow/usage.js";
 import { z } from "zod";
 import { completeStructured } from "../llm/structured-output.js";
-import type { AgentContext } from "./base.js";
+import { creationThinkingProgress, type AgentContext } from "./base.js";
 import type { WorkflowUsage } from "../workflow/contracts.js";
 import { readGenreProfile } from "./rules-reader.js";
 import { getModeSkill, getStepSkillProtocol, renderSkill } from "../creation-loop/skill-assembly.js";
@@ -26,6 +26,7 @@ import type {
   WorldviewFoundationOutput,
 } from "../creation-loop/foundation-adapter.js";
 import { chatCompletion, EmptyLLMResponseError, isRetryableLLMError, type LLMResponse } from "../llm/provider.js";
+import { withLlmCallScope } from "../llm/call-log.js";
 import { abortableDelay } from "../utils/abortable-delay.js";
 import { workflowUsageFromLLMUsage } from "../llm/usage-cost.js";
 import { PlatformSchema } from "../models/book.js";
@@ -171,7 +172,7 @@ function renderAgentCard(card: ParsedAgentCard, entityType?: string): CharacterF
     `- 关系：${card.relationships}`,
     ...(card.growth ? [`- ${entityType ? "成长与演变" : "成长弧线"}：${card.growth}`] : []),
     `- 剧情参与：${card.plot_weight}`,
-    ...(tags ? [`- 流派标签：${tags}`] : []),
+    ...(tags ? [`- 标签：${tags}`] : []),
     ...Object.entries(agentProfileExtra(card)).map(([key, value]) => `- ${key}：${typeof value === "string" ? value : JSON.stringify(value)}`),
   ];
   return {
@@ -657,7 +658,13 @@ ${skillMarkdown}`,
         await this.context.onStageText?.({ phase: "start", stage, label, structured: true, callId: activeCallId, dependencyKey });
         if (continuationPrefix) await this.context.onStageText?.({ phase: "delta", stage, text: continuationPrefix, structured: true, callId: activeCallId, dependencyKey });
         let response: LLMResponse;
-        try { response = await chatCompletion(...args); }
+        const callId = activeCallId;
+        try {
+          response = await withLlmCallScope({ node: `creation.${stage}`, stage: `creation.${stage}` }, () => chatCompletion(args[0], args[1], args[2], {
+            ...args[3],
+            onStreamProgress: creationThinkingProgress(this.context, callId),
+          }));
+        }
         catch (error) {
           // 空正文(思考吃光输出 / JSON 模式偶发空 content)没有向用户吐过任何文字,
           // 不论本阶段是否开启传输恢复都重试,而不是让整步直接失败。
@@ -701,7 +708,6 @@ ${skillMarkdown}`,
           {
             temperature: 0.8,
             ...(options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens }),
-            onStreamProgress: this.context.onStreamProgress,
             onTextDelta: text => this.context.onStageText?.({ phase: "delta", stage, text, structured: true, callId: activeCallId, dependencyKey }),
             signal: request.signal,
             requestId: request.requestId,

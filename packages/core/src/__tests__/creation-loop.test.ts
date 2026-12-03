@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildCreationLoopPlan,
   type CreationLoopStartInput,
@@ -11,6 +11,10 @@ import {
   createCreationLoopExecutors,
   type CreationLoopStepHandler,
 } from "../creation-loop/service.js";
+import { createChapterWriteHandler } from "../creation-loop/chapter-write-adapter.js";
+import { resolveThinkingEnabled, withRequestThinkingOverride } from "../llm/thinking-policy.js";
+import { __setS3ForTest } from "../db/source-store.js";
+import { fakeS3 } from "./helpers/fake-s3.js";
 import { ArtifactStore } from "../workflow/artifact-store.js";
 import { createPgTestStore, hasTestDatabase, type PgTestStore } from "./helpers/pg-store.js";
 import { WorkflowHarness } from "../workflow/harness.js";
@@ -72,7 +76,7 @@ describe("buildCreationLoopPlan", () => {
         { id: "chapter_write-2", output: { content: "two" }, sourceFiles: ["chapters/0002.md"], requiresReview: true },
       ],
     });
-    expect(plan.steps.map(s => s.id)).toEqual(["intent", "worldview", "title_synopsis", "outline", "chapter_write-1", "chapter_write-2", "chapter_plan-3", "chapter_write-3", "anchor"]);
+    expect(plan.steps.map(s => s.id)).toEqual(["intent", "worldview", "title_synopsis", "outline", "adopted-chapter-outlines", "chapter_write-1", "chapter_write-2", "chapter_plan-3", "chapter_write-3", "anchor"]);
     expect(plan.steps.find(s => s.id === "intent")?.requiresReview).toBe(false);
     expect(plan.steps.find(s => s.id === "chapter_write-2")?.requiresReview).toBe(true);
     expect(plan.steps.find(s => s.id === "chapter_plan-3")?.input.chapterNumber).toBe(3);
@@ -105,7 +109,57 @@ const stores: PgTestStore[] = [];
 // 事件存储在 Postgres：步骤确认与评审是事务性写入，假对象测不出中途失败的行为。
 describe.runIf(hasTestDatabase)("CreationLoopService", () => {
   afterEach(async () => {
+    __setS3ForTest(null);
     await Promise.all(stores.splice(0).map((s) => s.cleanup()));
+  });
+
+  it.each([true, false])("returns a missing chapter to its own plan and preserves the review policy (%s)", async requiresReview => {
+    __setS3ForTest(fakeS3() as never);
+    const pg = await createPgTestStore("missing-chapter-outline"); stores.push(pg);
+    const loop = "repair-existing-cycle";
+    const ninth = { chapter_num: 9, title: "已确认第九章", summary: "线索已交给证人" };
+    const tenth = { chapter_num: 10, title: "第十章", summary: "找到证人" };
+    const original = { chapter_range: "1-12", chapters: [ninth] };
+    let written = 0;
+    const run: CreationLoopStepHandler = async execution => {
+      if (execution.context.stepId === "chapter_plan-1") {
+        expect(execution.cycleToComplete).toEqual({ plan: original, missingChapter: 10 });
+        return { artifacts: [], output: { ...original, chapters: [ninth, tenth] } };
+      }
+      const writer = createChapterWriteHandler({ async writeChapter({ cyclePlan }) {
+        expect(cyclePlan.active_chapter).toEqual(tenth); written++;
+        return { content: "找到了证人。", usage: { tokens: 0, costUsd: 0 } };
+      } });
+      return writer.chapter_write(execution);
+    };
+    const reopen = () => new WorkflowHarness({ eventStore: pg.store, artifactStore: new ArtifactStore(),
+      executors: createCreationLoopExecutors(pg.store, { intent: run, worldview: run, title_synopsis: run,
+        outline: run, character: run, chapter_plan: run, chapter_write: run }) });
+    const ids = ["chapter_plan-1", "chapter_write-9", "chapter_write-10"];
+    const harness = reopen();
+    await harness.start({ id: loop, mode: "write", steps: ids.map((id, index) => ({
+      id, version: 1, type: index ? "chapter_write" : "chapter_plan", requiresReview,
+      input: { chapterNumber: index ? index + 8 : 1, targetChapters: 10, chapterPlanStepId: ids[0] },
+    })) });
+    for (const [index, id] of ids.slice(0, 2).entries()) {
+      await pg.store.append(loop, await pg.store.version(loop), [
+        { type: "step.output-written", data: { stepId: id, artifacts: [], output: index ? { title: ninth.title, wordCount: 510 } : original,
+          usage: { tokens: 0, costUsd: 0 } } }, { type: "step.confirmed", data: { stepId: id } },
+      ]);
+    }
+    const oldChapter = await pg.store.stepSnapshot(loop, ids[1]!);
+    const redirected = await harness.runNext(loop);
+    expect(redirected.currentStepId).toBe(ids[0]);
+    expect(redirected.status).toBe("running");
+    expect(written).toBe(0);
+    const planned = await reopen().runNext(loop);
+    if (requiresReview) {
+      expect(planned.status).toBe("awaiting_review");
+      await harness.review(loop, ids[0]!, { decision: "confirm" });
+    }
+    await reopen().runNext(loop);
+    expect(written).toBe(1);
+    expect(await pg.store.stepSnapshot(loop, ids[1]!)).toEqual(oldChapter);
   });
 
   it("connects every generative stage to the runner while keeping the persisted Plan order and review boundaries", async () => {
@@ -134,9 +188,53 @@ describe.runIf(hasTestDatabase)("CreationLoopService", () => {
     await service.review("loop-1", "worldview", { decision: "confirm" });
     expect((await makeService().advance("loop-1", { autoReview: true })).status).toBe("succeeded");
     expect(ran).toEqual(["intent", "worldview", "worldview", "title_synopsis", "outline", "chapter_plan-1", "chapter_write-1"]);
-    expect(bridged.map(item => item.step)).toEqual(["worldview", "worldview", "title_synopsis", "outline", "chapter_plan-1"]);
+    expect(bridged.map(item => item.step)).toEqual(ran.filter(step => step !== "intent"));
     expect((await pg.store.read("loop-1")).filter(event => event.type === "workflow.created")).toHaveLength(1);
     await pg.store.close();
+  });
+
+  it.each([undefined, true])("preserves a saved thinking=false on automatic retries with step thinking=%s", async stepThinking => {
+    const pg = await createPgTestStore("creation-thinking-retry");
+    stores.push(pg);
+    let savedThinking = false;
+    const readSavedThinking = vi.fn(async () => savedThinking);
+    const seen: boolean[] = [];
+    const handler: CreationLoopStepHandler = async () => {
+      seen.push(resolveThinkingEnabled({}));
+      if (seen.length < 3) throw new Error("503 temporarily unavailable");
+      return { artifacts: [], output: { title: "完成" } };
+    };
+    const reopen = () => {
+      const store = pg.reopen();
+      const harness = new WorkflowHarness({
+        eventStore: store, artifactStore: new ArtifactStore(),
+        executors: createCreationLoopExecutors(store, {
+          intent: handler, worldview: handler, title_synopsis: handler, outline: handler,
+          character: handler, chapter_plan: handler, chapter_write: handler,
+        }, undefined, readSavedThinking),
+      });
+      return { harness, service: new CreationLoopService(harness) };
+    };
+    const loop = "thinking-retry";
+    const { harness, service } = reopen();
+    await harness.start({ id: loop, mode: "write", steps: [{
+      id: "outline", type: "outline", version: 1, requiresReview: true,
+      input: { bookId: START_INPUT.bookId, thinking: stepThinking },
+    }] });
+    await expect(withRequestThinkingOverride(true, () => service.advance(loop))).rejects.toThrow("503");
+
+    const worker = reopen();
+    await worker.harness.resume(loop, { source: "automatic" });
+    await expect(worker.service.advance(loop)).rejects.toThrow("503");
+    expect(seen).toEqual([false, false]);
+    expect(readSavedThinking.mock.calls).toEqual([[START_INPUT.bookId], [START_INPUT.bookId]]);
+
+    savedThinking = true;
+    await worker.service.resume(loop);
+    const finished = await withRequestThinkingOverride(false, () => worker.service.advance(loop));
+    expect(finished.status).toBe("awaiting_review");
+    expect(seen).toEqual([false, false, true]);
+    expect(readSavedThinking).toHaveBeenCalledTimes(3);
   });
 
   it("requires real handlers for all six creation step types", async () => {
@@ -146,6 +244,45 @@ describe.runIf(hasTestDatabase)("CreationLoopService", () => {
 
     expect(() => createCreationLoopExecutors(eventStore, {})).toThrow(/intent/);
     await eventStore.close();
+  });
+
+  it("loads the referenced cycle once for a writer with multiple confirmed plans", async () => {
+    const pg = await createPgTestStore("creation-indexed-writer");
+    stores.push(pg);
+    const store = pg.store, loop = "indexed-writer";
+    const planIds = ["chapter_plan-1", "chapter_plan-8"];
+    const input = { chapterNumber: 10, chapterPlanStepId: planIds[1] };
+    const confirmedIntent = { intent: { instruction: "沿用作者确认的第一人称" } };
+    const run: CreationLoopStepHandler = async ({ confirmedOutputs, input }) => {
+      expect(confirmedOutputs).toEqual({ "chapter_plan-8": { title: "chapter_plan-8" }, intent: confirmedIntent });
+      expect(input.inspiration).toBe(confirmedIntent.intent.instruction);
+      return { artifacts: [], output: { title: "第十章" } };
+    };
+    const harness = new WorkflowHarness({ eventStore: store, artifactStore: new ArtifactStore(),
+      executors: createCreationLoopExecutors(store, { intent: run, worldview: run, title_synopsis: run,
+        outline: run, character: run, chapter_plan: run, chapter_write: run }) });
+    const steps = [
+      { id: "intent", type: "intent", version: 1, input: {}, requiresReview: true },
+      ...planIds.map(id => ({ id, type: "chapter_plan", version: 1, input: {}, requiresReview: true })),
+      { id: "chapter_write-10", type: "chapter_write", version: 1, input, requiresReview: true },
+    ];
+    await harness.start({ id: loop, mode: "write", steps });
+    for (const id of ["intent", ...planIds]) {
+      await store.append(loop, await store.version(loop), [
+        { type: "step.output-written", data: { stepId: id, artifacts: [], output: id === "intent" ? confirmedIntent : { title: id, catalog: [id], volumePlan: {} }, usage: { tokens: 0, costUsd: 0 } } },
+        { type: "step.confirmed", data: { stepId: id } },
+      ]);
+    }
+    const selected = vi.spyOn(store, "confirmedWriterPlan"), directory = vi.spyOn(store, "confirmedMaterialIds");
+    const stepHistory = vi.spyOn(store, "readStepEvents");
+    const allOutputs = vi.spyOn(store, "confirmedStepOutputs"), material = vi.spyOn(store, "confirmedMaterial");
+    expect((await harness.runNext(loop)).currentStepId).toBe("chapter_write-10");
+    expect(selected.mock.calls).toEqual([[loop, "chapter_plan-8"]]);
+    expect(allOutputs).not.toHaveBeenCalled();
+    expect(material).not.toHaveBeenCalled();
+    expect(directory).not.toHaveBeenCalled();
+    expect(stepHistory.mock.calls).toEqual([[loop, "chapter_write-10"]]);
+    await store.close();
   });
 
   it("stops for review and exposes only confirmed upstream outputs to the next handler", async () => {
@@ -342,7 +479,15 @@ describe.runIf(hasTestDatabase)("CreationLoopService", () => {
     const service = new CreationLoopService(harness);
     await service.start({ ...START_INPUT, targetChapters: 1, approvalPolicy: "auto" });
 
-    const result = await service.advance("loop-1");
+    const reads = vi.spyOn(eventStore, "snapshot");
+    const progress: string[][] = [];
+    const result = await service.advance("loop-1", { progressOnly: true, onSnapshot: snapshot => {
+      progress.push(snapshot.steps.map(step => step.id));
+    } });
+    expect(reads.mock.calls.every(([, options]) => options?.view !== undefined)).toBe(true);
+    expect(progress.every(steps => steps.length <= 1)).toBe(true);
+    expect(result.steps.map(step => step.id)).toEqual(["anchor"]);
+    expect((await service.status("loop-1")).steps).toHaveLength(7);
 
     expect(result.status).toBe("succeeded");
     expect(seen).toEqual([

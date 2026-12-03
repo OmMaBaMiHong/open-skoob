@@ -22,6 +22,7 @@ export function WorkTeamPanel({ conversation, selection, onSelectionChange }: {
   useEffect(() => {
     setTeams([]); setError(""); setOpen(false); setResource(null);
   }, [sessionId]);
+  const workTeamRevision = conversation.state?.workTeamRevision ?? 0;
   useEffect(() => {
     if (!open || !sessionId) return;
     const controller = new AbortController();
@@ -34,9 +35,9 @@ export function WorkTeamPanel({ conversation, selection, onSelectionChange }: {
       finally { fetching = false; if (!controller.signal.aborted) setLoading(false); }
     };
     void refresh();
-    const timer = open || conversation.activity?.running ? window.setInterval(() => { void refresh(); }, 4000) : undefined;
+    const timer = open || conversation.activity?.running ? window.setInterval(() => { void refresh(); }, 20_000) : undefined;
     return () => { controller.abort(); window.clearInterval(timer); };
-  }, [open, sessionId, revision, conversation.activity?.running]);
+  }, [open, sessionId, revision, workTeamRevision, conversation.activity?.running]);
   const stage = (text: string) => {
     const value = [text.trimEnd(), conversation.input?.text.trim()].filter(Boolean).join("\n\n");
     if (!conversation.changeText(value)) return false;

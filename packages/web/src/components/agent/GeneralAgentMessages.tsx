@@ -42,7 +42,7 @@ function ToolMessage({ sessionId, tool, content, onUseReferences, recommendation
   const data = (receipt?.receipt as {details?: {purpose?: string}} | null)?.details;
   const summary = content?.summary?.(tool);
   return <details className={`ga-resource${content?.className?.(tool) ? ` ${content.className(tool)}` : ""}`} data-run-id={tool.runId} data-call-id={tool.callId} open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>{summary ?? <>{tool.label} · {toolStatuses[tool.status]}</>}</summary>{summary == null && tool.summary && <p>{tool.summary}</p>}
+    <summary>{summary ?? <>{tool.label} · {toolStatuses[tool.status]}</>}</summary>{summary == null && tool.summary && <p role={tool.status === "failed" ? "alert" : undefined} className={tool.status === "failed" ? "ga-tool-error" : undefined}>{tool.summary}</p>}
     {open && loading && <p role="status">正在读取完整回执…</p>}
     {error && <p role="alert">{error} <button type="button" onClick={() => setAttempt(value => value + 1)}>重新读取回执</button></p>}
     {receipt && (content?.render?.(receipt, tool) ?? (recommendation ? <NovelReferenceRecommendations data={data} onUse={onUseReferences} />

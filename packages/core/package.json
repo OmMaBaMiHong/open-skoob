@@ -73,6 +73,7 @@
   ],
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json && node scripts/copy-assets.mjs",
+    "build:verify": "node ../../scripts/verify-package-build.mjs tsconfig.json scripts/copy-assets.mjs",
     "dev": "node scripts/copy-assets.mjs && tsc -p tsconfig.json --watch",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
@@ -82,10 +83,8 @@
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1120.0",
     "@aws-sdk/s3-request-presigner": "^3.1120.0",
-    "@earendil-works/chord": "1.2.0",
     "@earendil-works/pi-agent-core": "1.2.0",
     "@earendil-works/pi-ai": "1.2.0",
-    "@earendil-works/pi-durable": "1.2.0",
     "@electric-sql/pglite": "0.5.8",
     "@napi-rs/canvas": "0.1.100",
     "@sinclair/typebox": "0.34.49",
@@ -113,6 +112,8 @@
     "zod": "3.25.76"
   },
   "devDependencies": {
+    "@earendil-works/pi-durable": "1.2.0",
+    "esbuild": "0.28.2",
     "@types/js-yaml": "4.0.9",
     "@types/node": "26.6.3",
     "@types/pg": "^8.23.1",

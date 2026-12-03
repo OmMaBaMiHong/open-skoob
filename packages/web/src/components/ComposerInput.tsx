@@ -79,11 +79,15 @@ export function ComposerInput({ input, textareaRef, onSend, submitOn = "enter", 
         : onManageModels ? <button className="cp-model is-link" onClick={onManageModels}>配置模型 →</button> : null}
       {busy ? <button type="button" className={`cp-send is-stop ${sendClassName}`} onClick={onAbort} disabled={!onAbort}
         title={onAbort ? "停止生成" : "正在处理"} aria-label={onAbort ? "停止生成" : "正在处理"}>{onAbort ? <Square size={14} /> : <Loader2 size={14} className="cp-spin" />}{busyLabel}</button>
-        : <button type="button" className={`cp-send${sendLabel ? " has-label" : ""} ${sendClassName}`}
-          onClick={send} disabled={sendDisabled} title={sendLabel ?? "发送"}>
-          {sendLabel && <span>{sendLabel}</span>}
-          {expanded ? <ArrowRight size={18} /> : (presentation !== "home" || !sendLabel) && <Send size={15} />}
-        </button>}
+        : <>
+          {onAbort && <button type="button" className={`cp-send is-stop ${sendClassName}`} onClick={onAbort}
+            title="停止生成" aria-label="停止生成"><Square size={14} /></button>}
+          <button type="button" className={`cp-send${sendLabel ? " has-label" : ""} ${sendClassName}`}
+            onClick={send} disabled={sendDisabled} title={sendLabel ?? "发送"}>
+            {sendLabel && <span>{sendLabel}</span>}
+            {expanded ? <ArrowRight size={18} /> : (presentation !== "home" || !sendLabel) && <Send size={15} />}
+          </button>
+        </>}
     </div>
     {files && <input ref={picker} type="file" multiple hidden accept={files.accept}
       onChange={async event => { const el = event.currentTarget; try { await files.onPick(Array.from(el.files ?? [])); } finally { el.value = ""; } }} />}

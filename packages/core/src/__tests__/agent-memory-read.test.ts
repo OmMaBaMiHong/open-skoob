@@ -125,6 +125,8 @@ describe("frozen accepted-memory reads", () => {
     expect([...first.items,...second.items].some(item=>item.revisionId===late)).toBe(false);
     expect(first.items.every(item=>item.brief.length<=160 && item.contentHash===hash(`shared phrase ${item.logicalKey}`))).toBe(true);
     expect(first.snapshotDigest).toBe(frozen.digest);
+    const recent = await store().searchRead(frozen, "", { limit: 2 });
+    expect(recent.items.map(item => item.logicalKey)).toEqual(["bravo", "alpha"]);
     expect(ids.size).toBe(3);
   });
 
